@@ -53,7 +53,7 @@ export default function App() {
   const [screen, setScreen] = useState<AppScreen>('title');
   const [previousScreen, setPreviousScreen] = useState<AppScreen>('title');
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [selectedMapId, setSelectedMapId] = useState<string>('ironbox');
+  const [selectedMapId, setSelectedMapId] = useState<string>('canyon_killhouse');
   const [selectedModeId, setSelectedModeId] = useState<GameModeId>('tdm');
   const [botCount, setBotCount] = useState<number>(6);
   const [localTeam, setLocalTeam] = useState<TeamId>('alpha');
@@ -253,7 +253,7 @@ export default function App() {
       engineRef.current?.setMatchXpSummary(breakdown);
     };
 
-    const engine = new VanguardFPSEngine(mount, 'ironbox', activeLoadout, settings, {
+    const engine = new VanguardFPSEngine(mount, 'canyon_killhouse', activeLoadout, settings, {
       onHudUpdate: (snapshot) => setHud(snapshot),
       onPauseRequested: () => {
         if (latestStateRef.current.screen === 'playing') {

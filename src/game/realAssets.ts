@@ -6,8 +6,10 @@ import { MapBiome, TeamId } from '../types/game';
 import {
   getHdriAssetUrl,
   getModelAssetUrl,
+  getWeaponModelAssetUrl,
   hasHdriAsset,
   hasModelAsset,
+  hasWeaponModelAsset,
   loadAssetManifest,
 } from '../utils/assetManifest';
 
@@ -330,4 +332,92 @@ export function createFittedPropInstance(
 
   wrapper.add(clone);
   return wrapper;
+}
+
+const weaponModelCache = new Map<string, Promise<LoadedPropTemplate | null>>();
+
+/**
+ * Loads and caches a sculpted 3D weapon GLB from `/assets/models/weapons/<weaponId>.glb`.
+ * Manifest-gated via `hasWeaponModelAsset` so zero 404s occur before Colab 3D weapon assets exist.
+ */
+export function loadWeaponModelTemplate(weaponId: string): Promise<LoadedPropTemplate | null> {
+  const existing = weaponModelCache.get(weaponId);
+  if (existing) return existing;
+
+  const promise = (async (): Promise<LoadedPropTemplate | null> => {
+    await loadAssetManifest();
+    if (!hasWeaponModelAsset(weaponId)) return null;
+    try {
+      const gltf = await gltfLoader.loadAsync(getWeaponModelAssetUrl(weaponId));
+      const root = gltf.scene;
+      root.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(root);
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      box.getSize(size);
+      box.getCenter(center);
+      return {
+        slug: weaponId,
+        scene: root,
+        size,
+        center,
+        minY: box.min.y,
+      };
+    } catch {
+      return null;
+    }
+  })();
+
+  weaponModelCache.set(weaponId, promise);
+  return promise;
+}
+
+/**
+ * Instantiates a sculpted 3D weapon GLB normalized to targetLength along -Z (camera forward),
+ * centered cleanly for first-person viewmodel & Armory turntable display.
+ */
+export function createFittedWeaponModelInstance(
+  tpl: LoadedPropTemplate,
+  targetLength: number,
+  camoHex?: string,
+): { group: THREE.Group; dispose: () => void } {
+  const wrapper = new THREE.Group();
+  const clone = tpl.scene.clone(true);
+  const ownedMaterials: THREE.Material[] = [];
+
+  const maxSpan = Math.max(tpl.size.x, tpl.size.y, tpl.size.z, 0.001);
+  const s = targetLength / maxSpan;
+  clone.scale.setScalar(s);
+  clone.position.set(-tpl.center.x * s, -tpl.center.y * s, -tpl.center.z * s);
+
+  const tintColor = camoHex ? new THREE.Color(camoHex) : null;
+  clone.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      const mesh = obj as THREE.Mesh;
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      const srcMat = mesh.material;
+      if (srcMat && !Array.isArray(srcMat)) {
+        const mat = srcMat.clone();
+        if (mat instanceof THREE.MeshStandardMaterial) {
+          mat.envMapIntensity = Math.max(mat.envMapIntensity, 1.45);
+          mat.roughness = Math.min(mat.roughness, 0.58);
+          mat.metalness = Math.max(mat.metalness, 0.35);
+          if (tintColor) {
+            mat.color.lerp(tintColor, 0.42);
+          }
+        }
+        mesh.material = mat;
+        ownedMaterials.push(mat);
+      }
+    }
+  });
+
+  wrapper.add(clone);
+  return {
+    group: wrapper,
+    dispose: () => {
+      ownedMaterials.forEach((m) => m.dispose());
+    },
+  };
 }

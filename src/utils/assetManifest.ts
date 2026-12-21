@@ -4,6 +4,7 @@ export interface AssetManifest {
   audio: string[];
   hdris: string[];
   models: string[];
+  weaponModels: string[];
 }
 
 const EMPTY_MANIFEST: AssetManifest = {
@@ -12,6 +13,7 @@ const EMPTY_MANIFEST: AssetManifest = {
   audio: [],
   hdris: [],
   models: [],
+  weaponModels: [],
 };
 
 const textureSet = new Set<string>();
@@ -19,6 +21,7 @@ const mapSet = new Set<string>();
 const audioSet = new Set<string>();
 const hdriSet = new Set<string>();
 const modelSet = new Set<string>();
+const weaponModelSet = new Set<string>();
 
 let cachedManifest: AssetManifest = {
   textures: [],
@@ -26,6 +29,7 @@ let cachedManifest: AssetManifest = {
   audio: [],
   hdris: [],
   models: [],
+  weaponModels: [],
 };
 let manifestLoaded = false;
 let loadPromise: Promise<AssetManifest> | null = null;
@@ -68,7 +72,8 @@ function applyManifestData(data: unknown): AssetManifest {
   const audio = populateSet(audioSet, obj.audio);
   const hdris = populateSet(hdriSet, obj.hdris);
   const models = populateSet(modelSet, obj.models);
-  cachedManifest = { textures, maps, audio, hdris, models };
+  const weaponModels = populateSet(weaponModelSet, obj.weaponModels);
+  cachedManifest = { textures, maps, audio, hdris, models, weaponModels };
   manifestLoaded = true;
   listeners.forEach((cb) => {
     try {
@@ -126,6 +131,7 @@ export function getAssetManifest(): AssetManifest {
     audio: [...cachedManifest.audio],
     hdris: [...cachedManifest.hdris],
     models: [...cachedManifest.models],
+    weaponModels: [...cachedManifest.weaponModels],
   };
 }
 
@@ -168,6 +174,11 @@ export function hasModelAsset(slug: string): boolean {
   return modelSet.has(slug);
 }
 
+/** Synchronous check: returns true only when 3D weapon GLB `<weaponId>.glb` is listed in manifest.json. */
+export function hasWeaponModelAsset(weaponId: string): boolean {
+  return weaponModelSet.has(weaponId);
+}
+
 export function getTextureAssetUrls(name: string): { albedo: string; normal: string; roughness: string } {
   return {
     albedo: `/assets/textures/${name}_albedo.webp`,
@@ -193,6 +204,10 @@ export function getHdriAssetUrl(slug: string): string {
 
 export function getModelAssetUrl(slug: string): string {
   return `/assets/models/${slug}.glb`;
+}
+
+export function getWeaponModelAssetUrl(weaponId: string): string {
+  return `/assets/models/weapons/${weaponId}.glb`;
 }
 
 // Eagerly begin loading manifest in browser environments so sync checks become ready quickly.

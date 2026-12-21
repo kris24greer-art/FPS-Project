@@ -1,7 +1,29 @@
 import { MapBoxCollider, MapPreset, MapSpawnPoint, MapZoneDef } from '../types/game';
 
 export const MAP_REGISTRY: MapPreset[] = [
-  // ========= PHASE 1 FEATURED MAPS (5 — 4 Handcrafted + Skyline Terminal) =========
+  // ========= PHASE 1 FEATURED MAPS (5 — All Handcrafted Launch Maps) =========
+  {
+    id: 'canyon_killhouse',
+    name: 'Canyon Killhouse',
+    location: 'Redrock Tactical Proving Ground',
+    size: 'Medium',
+    biome: 'desert',
+    handcrafted: true,
+    featured: true,
+    description: 'Sun-baked desert training compound ringed by red-rock canyon cliffs, featuring Junkyard Lane, twin shipping containers with overhead catwalks, Helicopter Courtyard, and Shanty Town Flank.',
+    recommendedPlayers: '4–12',
+    skyColor: '#d9b584',
+    fogColor: '#d4b282',
+    fogDensity: 0.0072,
+    sunColor: '#ffe0a8',
+    sunIntensity: 2.55,
+    hemiSky: '#f5dcba',
+    hemiGround: '#7a593a',
+    groundMaterial: 'sandstone',
+    accentColor: '#c93b2b',
+    bounds: { minX: -32, maxX: 32, minZ: -26, maxZ: 26 },
+    seed: 100,
+  },
   {
     id: 'ironbox',
     name: 'Ironbox',
@@ -97,7 +119,7 @@ export const MAP_REGISTRY: MapPreset[] = [
     size: 'Medium',
     biome: 'urban',
     handcrafted: false,
-    featured: true,
+    featured: false,
     description: 'Elevated transit concourse with security checkpoints, glass jetways, and sleek flanking corridors.',
     recommendedPlayers: '6–12',
     skyColor: '#1f2b3d',
@@ -202,28 +224,6 @@ export const MAP_REGISTRY: MapPreset[] = [
     bounds: { minX: -34, maxX: 34, minZ: -26, maxZ: 26 },
     seed: 211,
   },
-  {
-    id: 'firing_range',
-    name: 'Redline Range',
-    location: 'Sierra Proving Grounds',
-    size: 'Small',
-    biome: 'forest',
-    handcrafted: false,
-    featured: false,
-    description: 'Military live-fire training compound with steel target bunkers, trailer office, and central tower.',
-    recommendedPlayers: '4–10',
-    skyColor: '#87acc9',
-    fogColor: '#91b3cc',
-    fogDensity: 0.0085,
-    sunColor: '#ffebc7',
-    sunIntensity: 2.2,
-    hemiSky: '#b4d1e6',
-    hemiGround: '#544a38',
-    groundMaterial: 'sandstone',
-    accentColor: '#ef4444',
-    bounds: { minX: -28, maxX: 28, minZ: -24, maxZ: 24 },
-    seed: 212,
-  },
 ];
 
 export const MAP_BY_ID: Record<string, MapPreset> = Object.fromEntries(
@@ -251,6 +251,8 @@ function seededRand(seed: number): () => number {
 export function getMapLayout(mapId: string): MapLayoutData {
   const preset = MAP_BY_ID[mapId] ?? MAP_REGISTRY[0];
   switch (preset.id) {
+    case 'canyon_killhouse':
+      return buildCanyonKillhouseLayout(preset);
     case 'ironbox':
       return buildIronboxLayout(preset);
     case 'culdesac':
@@ -262,6 +264,122 @@ export function getMapLayout(mapId: string): MapLayoutData {
     default:
       return buildProceduralLayout(preset);
   }
+}
+
+// 0. CANYON KILLHOUSE — Handcrafted 3-lane desert tactical training compound (Junkyard, Center Catwalk, Heli Courtyard, Shanty Flank)
+function buildCanyonKillhouseLayout(preset: MapPreset): MapLayoutData {
+  const colliders: MapBoxCollider[] = [];
+  const { minX, maxX, minZ, maxZ } = preset.bounds;
+
+  // Perimeter concrete/plywood security compound walls
+  const wallH = 3.8;
+  colliders.push(
+    { x: 0, y: 0, z: minZ - 0.5, w: maxX - minX + 2, h: wallH, d: 1, material: 'concrete' },
+    { x: 0, y: 0, z: maxZ + 0.5, w: maxX - minX + 2, h: wallH, d: 1, material: 'concrete' },
+    { x: minX - 0.5, y: 0, z: 0, w: 1, h: wallH, d: maxZ - minZ + 2, material: 'concrete' },
+    { x: maxX + 0.5, y: 0, z: 0, w: 1, h: wallH, d: maxZ - minZ + 2, material: 'concrete' },
+  );
+
+  // EAST — Two-story Command Building (Helicopter Courtyard anchor, red-striped facade + rooftop helicopter)
+  colliders.push(
+    { x: 15.5, y: 0, z: -2.0, w: 10.5, h: 6.4, d: 13.5, material: 'concrete' },
+  );
+
+  // NORTH — Shanty Town Flank two-story plywood & cinderblock office row
+  colliders.push(
+    { x: -12.0, y: 0, z: -17.5, w: 14.0, h: 5.6, d: 5.5, material: 'wood' },
+    { x: 4.5, y: 0, z: -17.5, w: 11.0, h: 5.6, d: 5.5, material: 'stucco' },
+  );
+
+  // CENTER — Twin double-stacked shipping containers framing Center Lane
+  const ch = 3.1;
+  colliders.push(
+    { x: -5.2, y: 0, z: 3.5, w: 3.1, h: ch, d: 7.4, material: 'container_olive' },
+    { x: -5.2, y: ch, z: 3.5, w: 3.1, h: ch, d: 7.4, material: 'container_red' },
+    { x: 5.2, y: 0, z: 3.5, w: 3.1, h: ch, d: 7.4, material: 'container_olive' },
+    { x: 5.2, y: ch, z: 3.5, w: 3.1, h: ch, d: 7.4, material: 'container_olive' },
+    // North-mid shipping container divider (red/blue)
+    { x: 0.0, y: 0, z: -6.5, w: 3.1, h: ch, d: 7.0, material: 'container_red' },
+    { x: -16.5, y: 0, z: -10.5, w: 6.4, h: ch, d: 3.0, material: 'container_blue' },
+  );
+
+  // WEST — Junkyard Lane plywood shacks & shooting-range dividers
+  colliders.push(
+    { x: -15.5, y: 0, z: 2.5, w: 4.2, h: 3.4, d: 7.8, material: 'wood' },
+    { x: -19.5, y: 0, z: -4.5, w: 5.5, h: 3.2, d: 4.0, material: 'wood' },
+  );
+
+  // SOUTH — Compound entry divider walls & concrete Jersey barriers
+  colliders.push(
+    { x: -10.5, y: 0, z: 16.5, w: 7.5, h: 2.6, d: 0.7, material: 'wood' },
+    { x: 9.5, y: 0, z: 16.5, w: 7.5, h: 2.6, d: 0.7, material: 'wood' },
+    // Scanned concrete Jersey road barriers (auto-upgraded to concrete_road_barrier.glb)
+    { x: 0.0, y: 0, z: 12.2, w: 4.2, h: 1.15, d: 0.9, material: 'concrete' },
+    { x: 14.5, y: 0, z: 11.5, w: 4.0, h: 1.15, d: 0.9, material: 'concrete' },
+    { x: 24.5, y: 0, z: 2.5, w: 0.9, h: 1.15, d: 4.0, material: 'concrete' },
+    { x: -22.5, y: 0, z: 12.5, w: 3.8, h: 1.15, d: 0.9, material: 'concrete' },
+    { x: -8.5, y: 0, z: -10.5, w: 3.6, h: 1.15, d: 0.9, material: 'concrete' },
+    // Scanned military wooden crates (auto-upgraded to wooden_military_crate.glb)
+    { x: 0.0, y: 0, z: 4.2, w: 1.6, h: 1.4, d: 1.6, material: 'crate' },
+    { x: -11.5, y: 0, z: 8.5, w: 1.8, h: 1.45, d: 1.8, material: 'crate' },
+    { x: 11.2, y: 0, z: -11.5, w: 1.7, h: 1.4, d: 1.7, material: 'crate' },
+    { x: 23.2, y: 0, z: -11.5, w: 1.8, h: 1.5, d: 1.8, material: 'crate' },
+    { x: -24.0, y: 0, z: 1.5, w: 1.7, h: 1.4, d: 1.7, material: 'crate' },
+  );
+
+  const spawns: MapSpawnPoint[] = [
+    // South / Compound Entry spawns (Alpha)
+    { x: -18, y: 0, z: 21.5, yaw: 0, team: 'alpha' },
+    { x: -4, y: 0, z: 21.5, yaw: 0, team: 'alpha' },
+    { x: 8, y: 0, z: 21.5, yaw: 0, team: 'alpha' },
+    { x: 22, y: 0, z: 20.5, yaw: -0.35, team: 'alpha' },
+    // North / Shanty Town spawns (Bravo)
+    { x: -22, y: 0, z: -22.0, yaw: Math.PI, team: 'bravo' },
+    { x: -6, y: 0, z: -22.5, yaw: Math.PI, team: 'bravo' },
+    { x: 10, y: 0, z: -22.5, yaw: Math.PI, team: 'bravo' },
+    { x: 24, y: 0, z: -20.5, yaw: Math.PI + 0.3, team: 'bravo' },
+    // FFA flank spawns
+    { x: -26, y: 0, z: -3, yaw: Math.PI * 0.5, team: 'any' },
+    { x: 26, y: 0, z: 10, yaw: -Math.PI * 0.5, team: 'any' },
+  ];
+
+  const zones: MapZoneDef[] = [
+    { id: 'A', label: 'Junkyard', x: -22, y: 0, z: 8, radius: 4.2 },
+    { id: 'B', label: 'Center Lane', x: 0, y: 0, z: 0.5, radius: 4.2 },
+    { id: 'C', label: 'Heli Courtyard', x: 22, y: 0, z: -8, radius: 4.2 },
+    { id: 'HP1', label: 'Center Lane', x: 0, y: 0, z: 0.5, radius: 4.2 },
+    { id: 'HP2', label: 'Junkyard Lane', x: -23, y: 0, z: 6, radius: 4.2 },
+    { id: 'HP3', label: 'Heli Courtyard', x: 24, y: 0, z: 8, radius: 4.2 },
+    { id: 'HP4', label: 'Shanty Flank', x: -2, y: 0, z: -12, radius: 4.2 },
+  ];
+
+  const waypoints = [
+    { x: 0, z: 0 },
+    { x: 0, z: 10 },
+    { x: 0, z: -12 },
+    { x: -11, z: 0 },
+    { x: -23, z: 6 },
+    { x: -23, z: -10 },
+    { x: 11, z: 10 },
+    { x: 24, z: 8 },
+    { x: 24, z: -10 },
+    { x: -10, z: 20 },
+    { x: 10, z: -21 },
+  ];
+
+  return {
+    preset,
+    colliders,
+    spawns,
+    zones,
+    waypoints,
+    landmarks: [
+      { type: 'tree', x: -38, z: -28, scale: 1.2 },
+      { type: 'tree', x: 36, z: -32, scale: 1.3 },
+      { type: 'tree', x: -40, z: 18, scale: 1.1 },
+      { type: 'tree', x: 42, z: 20, scale: 1.15 },
+    ],
+  };
 }
 
 // 1. IRONBOX — Compact 4-container shipping-yard killbox (Shipment-inspired)

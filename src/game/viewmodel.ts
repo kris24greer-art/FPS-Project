@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CAMO_OPTIONS } from '../data/weapons';
 import { WeaponAttachments, WeaponDef } from '../types/game';
+import { createFittedWeaponModelInstance, loadWeaponModelTemplate } from './realAssets';
 import { getSharedCombatTextures } from './textures';
 
 export interface BuiltWeaponModel {
@@ -14,6 +15,8 @@ export interface BuiltWeaponModel {
 export interface BuildWeaponOptions {
   /** Include gloved first-person operator arms & hands gripping the weapon (true in FPS view, false in Armory preview). */
   showArms?: boolean;
+  /** Optional callback fired when a sculpted 3D weapon GLB finishes async mount (used by on-demand Armory preview). */
+  onGlbMounted?: () => void;
 }
 
 /**
@@ -1152,9 +1155,33 @@ export function buildWeaponViewmodel(
   const muzzlePoint = new THREE.Vector3(0, isLauncher ? 0.01 : g.bodyHeight * 0.14, muzzleEndZ - 0.02);
   muzzleFlashGroup.position.copy(muzzlePoint);
   muzzleFlashGroup.visible = false;
+  muzzleFlashGroup.name = '__muzzle_flash__';
   root.add(muzzleFlashGroup);
 
   const ejectionPoint = new THREE.Vector3(g.bodyWidth * 0.62, g.bodyHeight * 0.24, -0.02);
+
+  // If a sculpted 3D weapon GLB exists in manifest (`public/assets/models/weapons/<id>.glb`),
+  // mount it cleanly while preserving the muzzle flash and first-person gloved arms!
+  let disposed = false;
+  let glbDispose: (() => void) | null = null;
+  if (typeof window !== 'undefined') {
+    const targetLen = Math.max(0.32, g.bodyLength + g.barrelLength + 0.18);
+    const camoHex = camo && camo.colorHex ? camo.colorHex : undefined;
+    void loadWeaponModelTemplate(weapon.id).then((tpl) => {
+      if (disposed || !tpl) return;
+      const fitted = createFittedWeaponModelInstance(tpl, targetLen, camoHex);
+      glbDispose = fitted.dispose;
+      // Hide procedural gun parts while keeping muzzle flash & arms visible
+      for (const child of root.children) {
+        if (child === muzzleFlashGroup) continue;
+        // Keep arms group (last group added when showArms is true)
+        if (options.showArms && child.children.length >= 4 && child.type === 'Group') continue;
+        child.visible = false;
+      }
+      root.add(fitted.group);
+      options.onGlbMounted?.();
+    });
+  }
 
   return {
     root,
@@ -1162,6 +1189,9 @@ export function buildWeaponViewmodel(
     muzzleFlashMesh: muzzleFlashGroup,
     ejectionPoint,
     dispose: () => {
+      disposed = true;
+      glbDispose?.();
+      glbDispose = null;
       geometries.forEach((geo) => geo.dispose());
       materials.forEach((mat) => mat.dispose());
     },
