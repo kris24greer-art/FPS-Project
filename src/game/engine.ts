@@ -11,21 +11,27 @@ import {
   GameModeId,
   GameSettings,
   HudSnapshot,
+  InputDeviceKind,
   KillFeedItem,
   LoadoutSlot,
   LobbyPlayer,
+  MatchXpBreakdown,
   MinimapBlip,
   TeamId,
   Vec3,
+  XpFeedItem,
 } from '../types/game';
 import { soundEngine } from './audio';
 import { BotEntity, CombatTarget, createBotEntity, stepBotAI } from './botAI';
+import { AimAssistTarget, GamepadActionState, gamepadManager } from './gamepad';
 import { buildMap3D, buildOperatorAvatar, BuiltMapScene } from './mapBuilder';
 import { multiplayerNet, RemotePlayerSnapshot } from './network';
+import { XP_REWARDS } from './progression';
 import {
   ActorOccupancy,
   computeShotDamage,
   createInitialModeState,
+  hasLineOfSight,
   MatchModeState,
   rayHitActor,
   rayIntersectsBox,
@@ -98,6 +104,7 @@ interface ActiveProjectile {
   damage: number;
   blastRadius: number;
   weaponName: string;
+  weaponId?: string;
 }
 
 interface RemotePeerActor {
@@ -134,6 +141,54 @@ function detectSoftwareWebGL(): boolean {
   }
 }
 
+export type CareerMatchEventKind =
+  | 'kill'
+  | 'headshot_kill'
+  | 'assist'
+  | 'double_kill'
+  | 'multi_kill'
+  | 'bomb_plant'
+  | 'bomb_defuse'
+  | 'zone_capture';
+
+export interface CareerMatchEvent {
+  kind: CareerMatchEventKind;
+  xp: number;
+  label: string;
+  accent: 'amber' | 'sky' | 'emerald' | 'rose';
+  weaponId?: string;
+  headshot?: boolean;
+}
+
+export interface MatchCareerDelta {
+  won: boolean;
+  draw: boolean;
+  kills: number;
+  deaths: number;
+  assists: number;
+  headshots: number;
+  shotsFired: number;
+  shotsHit: number;
+  plants: number;
+  defuses: number;
+  captures: number;
+  doubleKills: number;
+  multiKills: number;
+  timePlayedSec: number;
+  weaponKills: Record<string, number>;
+  matchBonusXp: number;
+  totalXpEarnedInMatch: number;
+  xpItems: { label: string; count: number; xp: number }[];
+}
+
+export interface VanguardEngineCallbacks {
+  onHudUpdate: (hud: HudSnapshot) => void;
+  onPauseRequested: () => void;
+  onMatchOver: (hud: HudSnapshot) => void;
+  onCareerEvent?: (ev: CareerMatchEvent) => void;
+  onMatchSummary?: (summary: MatchCareerDelta) => void;
+}
+
 export interface MatchStartOptions {
   mapId: string;
   modeId: GameModeId;
@@ -141,6 +196,8 @@ export interface MatchStartOptions {
   localTeam: TeamId;
   localName: string;
   loadout: LoadoutSlot;
+  localPrestige?: number;
+  localLevel?: number;
   remotePlayers?: LobbyPlayer[];
 }
 
@@ -155,6 +212,12 @@ export class VanguardFPSEngine {
   private rimLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
   private muzzleLight: THREE.PointLight;
+  private explosionLight: THREE.PointLight;
+  private explosionLightIntensity = 0;
+  private bombLight: THREE.PointLight;
+  private bombMesh: THREE.Group;
+  private bombLedMat: THREE.MeshStandardMaterial;
+  private bombBlinkPulse = 0;
 
   // Map & World
   private layout: MapLayoutData;
@@ -197,6 +260,8 @@ export class VanguardFPSEngine {
   private matchElapsed = 0;
   private localName = 'OPERATOR';
   private localTeam: TeamId = 'alpha';
+  private localPrestige = 0;
+  private localLevel = 1;
   private localLoadout!: LoadoutSlot;
   private settings: GameSettings;
 
@@ -211,18 +276,37 @@ export class VanguardFPSEngine {
   private crouching = false;
   private crouchLerp = 0;
   private leanLerp = 0;
+  private slideTimer = 0;
+  private slideDirX = 0;
+  private slideDirZ = -1;
+  private wasSprintingLastFrame = false;
+  private sprintToFireTimer = 0;
+  private meleeTimer = 0;
+  private meleeCooldown = 0;
   private playerHealth = 100;
   private playerAlive = true;
   private respawnTimer = 0;
   private regenDelay = 0;
   private localKills = 0;
   private localDeaths = 0;
+  private localAssists = 0;
+  private localHeadshots = 0;
   private localScore = 0;
   private localStreak = 0;
+  private shotsFired = 0;
+  private shotsHit = 0;
+  private localPlants = 0;
+  private localDefuses = 0;
+  private localCaptures = 0;
+  private localDoubleKills = 0;
+  private localMultiKills = 0;
+  private weaponKills: Record<string, number> = {};
+  private localDamageOnBots: Map<string, number> = new Map();
+  private recentKillTimestamps: number[] = [];
   private footstepAccum = 0;
   private weaponBobPhase = 0;
 
-  // Weapon slot state
+  // Weapon slot state & recoil pattern recovery
   private activeSlot: 0 | 1 = 0;
   private slotAmmo: [number, number] = [30, 12];
   private slotReserve: [number, number] = [120, 48];
@@ -232,6 +316,10 @@ export class VanguardFPSEngine {
   private reloadTimer = 0;
   private reloadDuration = 2.0;
   private adsFactor = 0;
+  private burstShotIndex = 0;
+  private timeSinceLastShot = 1;
+  private pendingRecoilPitch = 0;
+  private pendingRecoilYaw = 0;
   private recoilKickPos = 0;
   private recoilKickPitch = 0;
   private weaponStrafeRoll = 0;
@@ -246,7 +334,7 @@ export class VanguardFPSEngine {
   private bombHoldProgress = 0;
   private bombBeepAccum = 0;
 
-  // Feedback & HUD
+  // Feedback, XP Feed & HUD Callbacks
   private hitMarker: 'none' | 'hit' | 'headshot' | 'kill' = 'none';
   private hitMarkerTime = 0;
   private damageIndicatorAngle: number | null = null;
@@ -254,14 +342,29 @@ export class VanguardFPSEngine {
   private announcement: string | null = null;
   private announcementTimer = 0;
   private killFeed: KillFeedItem[] = [];
+  private xpFeed: XpFeedItem[] = [];
+  private xpItemAgg: Map<string, { label: string; count: number; xp: number }> = new Map();
+  private matchLiveXpEarned = 0;
+  private levelUpToast: { level: number; prestige: number; timestamp: number } | null = null;
+  private matchXpSummary: MatchXpBreakdown | null = null;
   private onHudUpdate: (hud: HudSnapshot) => void;
   private onPauseRequested: () => void;
   private onMatchOver: (hud: HudSnapshot) => void;
+  private onCareerEvent?: (ev: CareerMatchEvent) => void;
+  private onMatchSummary?: (summary: MatchCareerDelta) => void;
 
-  // Input tracking
+  // Input & Gamepad tracking
   private keys = new Set<string>();
   private mouseDownLeft = false;
   private mouseDownRight = false;
+  private adsToggled = false;
+  private sprintToggled = false;
+  private activeInputDevice: InputDeviceKind = 'kbm';
+  private controllerConnected = false;
+  private gamepadScoreboardHeld = false;
+  private gamepadInteractHeld = false;
+  private prevGamepadJumpHeld = false;
+  private pauseDebounceTimer = 0;
   private pointerLocked = false;
   private dragAimActive = false;
   private lastMouseX: number | null = null;
@@ -294,11 +397,7 @@ export class VanguardFPSEngine {
     initialMapId: string,
     initialLoadout: LoadoutSlot,
     initialSettings: GameSettings,
-    callbacks: {
-      onHudUpdate: (hud: HudSnapshot) => void;
-      onPauseRequested: () => void;
-      onMatchOver: (hud: HudSnapshot) => void;
-    },
+    callbacks: VanguardEngineCallbacks,
   ) {
     this.container = container;
     this.settings = { ...initialSettings };
@@ -306,6 +405,8 @@ export class VanguardFPSEngine {
     this.onHudUpdate = callbacks.onHudUpdate;
     this.onPauseRequested = callbacks.onPauseRequested;
     this.onMatchOver = callbacks.onMatchOver;
+    this.onCareerEvent = callbacks.onCareerEvent;
+    this.onMatchSummary = callbacks.onMatchSummary;
 
     this.isSoftwareGl = detectSoftwareWebGL();
 
@@ -317,7 +418,8 @@ export class VanguardFPSEngine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
     this.applyPixelRatio();
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl && this.settings.shadows;
+    const initialShadowRes = this.getShadowResolution();
+    this.renderer.shadowMap.enabled = initialShadowRes > 0;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     const width = container.clientWidth || window.innerWidth;
@@ -349,8 +451,9 @@ export class VanguardFPSEngine {
 
     this.keyLight = new THREE.DirectionalLight(0xffe7c4, 2.2);
     this.keyLight.position.set(32, 48, 24);
-    this.keyLight.castShadow = !this.isSoftwareGl && this.settings.shadows;
-    this.keyLight.shadow.mapSize.set(2048, 2048);
+    this.keyLight.castShadow = initialShadowRes > 0;
+    const initMapSize = initialShadowRes > 0 ? initialShadowRes : 2048;
+    this.keyLight.shadow.mapSize.set(initMapSize, initMapSize);
     this.keyLight.shadow.camera.near = 2;
     this.keyLight.shadow.camera.far = 160;
     const d = 42;
@@ -371,7 +474,36 @@ export class VanguardFPSEngine {
     // Dynamic muzzle flash light attached to camera
     this.muzzleLight = new THREE.PointLight(0xffb347, 0, 16, 1.8);
     this.muzzleLight.position.set(0.22, -0.1, -0.95);
+    this.muzzleLight.visible = false;
     this.camera.add(this.muzzleLight);
+
+    // Pooled dynamic explosion flash light (bursts & decays smoothly on grenade/rocket/bomb detonation)
+    this.explosionLight = new THREE.PointLight(0xff9238, 0, 28, 1.5);
+    this.explosionLight.visible = false;
+    this.scene.add(this.explosionLight);
+
+    // Planted S&D tactical charge mesh + blinking red tick PointLight
+    this.bombMesh = new THREE.Group();
+    const bombCase = new THREE.Mesh(
+      new THREE.BoxGeometry(0.42, 0.16, 0.28),
+      new THREE.MeshStandardMaterial({ color: 0x22262e, roughness: 0.65, metalness: 0.5 }),
+    );
+    this.bombMesh.add(bombCase);
+    this.bombLedMat = new THREE.MeshStandardMaterial({
+      color: 0xff2b2b,
+      emissive: 0xff1e1e,
+      emissiveIntensity: 1.5,
+      roughness: 0.2,
+    });
+    const bombLed = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), this.bombLedMat);
+    bombLed.position.set(0, 0.1, 0);
+    this.bombMesh.add(bombLed);
+    this.bombMesh.visible = false;
+    this.scene.add(this.bombMesh);
+
+    this.bombLight = new THREE.PointLight(0xff2626, 0, 14, 1.6);
+    this.bombLight.visible = false;
+    this.scene.add(this.bombLight);
 
     // Pooled Spark / Impact InstancedMesh (64 slots, zero GC)
     const sparkGeo = new THREE.BoxGeometry(0.045, 0.045, 0.095);
@@ -500,6 +632,8 @@ export class VanguardFPSEngine {
       this.keys.clear();
       this.mouseDownLeft = false;
       this.mouseDownRight = false;
+      this.adsToggled = false;
+      this.sprintToggled = false;
       this.dragAimActive = false;
       this.lastMouseX = null;
       this.lastMouseY = null;
@@ -527,8 +661,66 @@ export class VanguardFPSEngine {
     if (this.isSoftwareGl) {
       this.renderer.setPixelRatio(1);
     } else {
-      const scaled = Math.min(2, Math.max(0.5, window.devicePixelRatio * this.settings.resolutionScale));
+      const scale = Math.max(0.5, Math.min(2.0, this.settings.resolutionScale || 1.0));
+      const scaled = Math.min((window.devicePixelRatio || 1) * scale, 2.5);
       this.renderer.setPixelRatio(scaled);
+    }
+  }
+
+  private getShadowResolution(): number {
+    if (this.isSoftwareGl) return 0;
+    const quality = this.settings.shadowQuality;
+    if (quality === 'off' || (!quality && !this.settings.shadows)) return 0;
+    if (quality === 'medium') return 1024;
+    if (quality === 'ultra') return 4096;
+    return 2048;
+  }
+
+  private applyShadowSettings(): void {
+    const res = this.getShadowResolution();
+    const shadowsOn = res > 0;
+    const prevEnabled = this.renderer.shadowMap.enabled;
+    this.renderer.shadowMap.enabled = shadowsOn;
+    this.keyLight.castShadow = shadowsOn;
+
+    if (
+      shadowsOn &&
+      (this.keyLight.shadow.mapSize.width !== res || this.keyLight.shadow.mapSize.height !== res)
+    ) {
+      this.keyLight.shadow.map?.dispose();
+      this.keyLight.shadow.map = null;
+      this.keyLight.shadow.mapSize.set(res, res);
+      this.renderer.shadowMap.needsUpdate = true;
+    } else if (prevEnabled !== shadowsOn) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+
+    if (this.builtMap && prevEnabled !== shadowsOn) {
+      this.builtMap.group.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.receiveShadow = shadowsOn;
+          if (obj.geometry && !(obj.geometry instanceof THREE.PlaneGeometry)) {
+            obj.castShadow = shadowsOn;
+          }
+        }
+      });
+    }
+  }
+
+  private applyAtmosphereSettings(): void {
+    const preset = this.layout.preset;
+    this.scene.fog = this.settings.fogParticles
+      ? new THREE.FogExp2(preset.fogColor, preset.fogDensity)
+      : null;
+    this.builtMap?.updateAtmosphere(0, this.settings.fogParticles, this.settings.dynamicLighting);
+    if (!this.settings.dynamicLighting) {
+      this.muzzleLight.intensity = 0;
+      this.muzzleLight.visible = false;
+      this.explosionLight.intensity = 0;
+      this.explosionLight.visible = false;
+      this.explosionLightIntensity = 0;
+      this.bombLight.intensity = 0;
+      this.bombLight.visible = false;
     }
   }
 
@@ -536,9 +728,11 @@ export class VanguardFPSEngine {
     this.settings = { ...newSettings };
     soundEngine.updateSettings(this.settings);
     this.applyPixelRatio();
-    const shadowsOn = !this.isSoftwareGl && this.settings.shadows;
-    this.renderer.shadowMap.enabled = shadowsOn;
-    this.keyLight.castShadow = shadowsOn;
+    const width = this.container.clientWidth || window.innerWidth;
+    const height = this.container.clientHeight || window.innerHeight;
+    this.renderer.setSize(width, height, false);
+    this.applyShadowSettings();
+    this.applyAtmosphereSettings();
     if (this.adsFactor < 0.05) {
       this.camera.fov = this.settings.fov;
       this.camera.updateProjectionMatrix();
@@ -556,7 +750,9 @@ export class VanguardFPSEngine {
     const preset = this.layout.preset;
 
     this.scene.background = new THREE.Color(preset.skyColor);
-    this.scene.fog = new THREE.FogExp2(preset.fogColor, preset.fogDensity);
+    this.scene.fog = this.settings.fogParticles
+      ? new THREE.FogExp2(preset.fogColor, preset.fogDensity)
+      : null;
     this.keyLight.color.set(preset.sunColor);
     this.keyLight.intensity = preset.sunIntensity;
     this.hemiLight.color.set(preset.hemiSky);
@@ -578,7 +774,14 @@ export class VanguardFPSEngine {
     this.resetCombatPools();
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
-    this.builtMap = buildMap3D(this.layout, maxAniso, !this.isSoftwareGl && this.settings.shadows);
+    const shadowsOn = this.getShadowResolution() > 0;
+    this.builtMap = buildMap3D(
+      this.layout,
+      maxAniso,
+      shadowsOn,
+      this.settings.dynamicLighting,
+      this.settings.fogParticles,
+    );
     this.scene.add(this.builtMap.group);
   }
 
@@ -593,18 +796,44 @@ export class VanguardFPSEngine {
     this.modeId = opts.modeId;
     this.localTeam = opts.localTeam;
     this.localName = opts.localName;
+    if (typeof opts.localPrestige === 'number') this.localPrestige = opts.localPrestige;
+    if (typeof opts.localLevel === 'number') this.localLevel = opts.localLevel;
     this.localLoadout = opts.loadout;
     this.modeState = createInitialModeState(this.modeId, this.layout.zones);
     this.matchElapsed = 0;
     this.killFeed = [];
+    this.xpFeed = [];
+    this.xpItemAgg.clear();
+    this.matchLiveXpEarned = 0;
+    this.levelUpToast = null;
+    this.matchXpSummary = null;
     this.localKills = 0;
     this.localDeaths = 0;
+    this.localAssists = 0;
+    this.localHeadshots = 0;
     this.localScore = 0;
     this.localStreak = 0;
+    this.shotsFired = 0;
+    this.shotsHit = 0;
+    this.localPlants = 0;
+    this.localDefuses = 0;
+    this.localCaptures = 0;
+    this.localDoubleKills = 0;
+    this.localMultiKills = 0;
+    this.weaponKills = {};
+    this.localDamageOnBots.clear();
+    this.recentKillTimestamps = [];
     this.activeSlot = 0;
     this.flashAlpha = 0;
     this.hitMarker = 'none';
     this.damageIndicatorAlpha = 0;
+    this.bombMesh.visible = false;
+    this.bombLight.visible = false;
+    this.bombLight.intensity = 0;
+    this.explosionLight.visible = false;
+    this.explosionLight.intensity = 0;
+    this.explosionLightIntensity = 0;
+    this.pauseDebounceTimer = 0.25;
 
     // Spawn local player at team spawn facing open arena
     this.respawnLocalPlayer();
@@ -655,12 +884,14 @@ export class VanguardFPSEngine {
     this.keys.clear();
     this.mouseDownLeft = false;
     this.mouseDownRight = false;
+    this.adsToggled = false;
+    this.sprintToggled = false;
     this.dragAimActive = false;
     this.lastMouseX = null;
     this.lastMouseY = null;
     this.playerPitch = 0;
     this.showAnnouncement(`${this.layout.preset.name.toUpperCase()} · ${this.modeId.toUpperCase()}`);
-    soundEngine.playAnnouncerStinger('start');
+    soundEngine.playAnnouncerCallout(this.modeId);
     this.updateZoneVisuals();
 
     // Immediately snap camera & weapon viewmodel to spawned first-person pose and render frame 0
@@ -673,14 +904,41 @@ export class VanguardFPSEngine {
     this.publishHudSnapshot();
   }
 
+  public notifyLevelUp(level: number, prestige: number): void {
+    this.localLevel = level;
+    this.localPrestige = prestige;
+    this.levelUpToast = { level, prestige, timestamp: performance.now() };
+    this.publishHudSnapshot();
+  }
+
+  public setMatchXpSummary(summary: MatchXpBreakdown | null): void {
+    this.matchXpSummary = summary;
+    if (this.enginePhase === 'gameover') {
+      this.publishHudSnapshot();
+    }
+  }
+
+  public setLocalCareerMeta(level: number, prestige: number): void {
+    this.localLevel = level;
+    this.localPrestige = prestige;
+  }
+
   public setTourMode(): void {
     this.exitPointerLock();
     this.clearDynamicEntities();
     this.enginePhase = 'tour';
     this.weaponHolder.visible = false;
+    this.bombMesh.visible = false;
+    this.bombLight.visible = false;
+    this.bombLight.intensity = 0;
+    this.explosionLight.visible = false;
+    this.explosionLight.intensity = 0;
+    this.explosionLightIntensity = 0;
     this.keys.clear();
     this.mouseDownLeft = false;
     this.mouseDownRight = false;
+    this.adsToggled = false;
+    this.sprintToggled = false;
   }
 
   public setPaused(paused: boolean): void {
@@ -690,13 +948,17 @@ export class VanguardFPSEngine {
       this.keys.clear();
       this.mouseDownLeft = false;
       this.mouseDownRight = false;
+      this.adsToggled = false;
+      this.sprintToggled = false;
       this.dragAimActive = false;
       this.lastMouseX = null;
       this.lastMouseY = null;
+      this.pauseDebounceTimer = 0.25;
     } else if (!paused && this.enginePhase === 'paused') {
       this.enginePhase = 'playing';
       this.matchStartTimestamp = performance.now();
       this.lastTime = performance.now();
+      this.pauseDebounceTimer = 0.3;
     }
   }
 
@@ -843,6 +1105,12 @@ export class VanguardFPSEngine {
       this.shellInstanced.setMatrixAt(i, this.dummyMatrix);
     }
     this.shellInstanced.instanceMatrix.needsUpdate = true;
+    this.explosionLightIntensity = 0;
+    this.explosionLight.intensity = 0;
+    this.explosionLight.visible = false;
+    this.bombLight.intensity = 0;
+    this.bombLight.visible = false;
+    this.bombMesh.visible = false;
   }
 
   private getCurrentWeaponAndAttachments() {
@@ -863,7 +1131,7 @@ export class VanguardFPSEngine {
       this.viewModel = null;
     }
 
-    const { weapon, attachments, stats } = this.getCurrentWeaponAndAttachments();
+    const { weapon, attachments } = this.getCurrentWeaponAndAttachments();
     this.viewModel = buildWeaponViewmodel(weapon, attachments, { showArms: true });
     this.weaponHolder.add(this.viewModel.root);
 
@@ -902,6 +1170,14 @@ export class VanguardFPSEngine {
     this.playerAlive = true;
     this.respawnTimer = 0;
     this.crouching = false;
+    this.slideTimer = 0;
+    this.adsToggled = false;
+    this.sprintToggled = false;
+    this.meleeTimer = 0;
+    this.meleeCooldown = 0;
+    this.burstShotIndex = 0;
+    this.pendingRecoilPitch = 0;
+    this.pendingRecoilYaw = 0;
     this.flashAlpha = 0;
     this.equipCurrentWeapon(true);
   }
@@ -919,8 +1195,163 @@ export class VanguardFPSEngine {
     this.renderer.setSize(width, height);
   }
 
+  private triggerCrouchOrSlide(isCurrentlySprinting: boolean): void {
+    if (!this.crouching && this.grounded && isCurrentlySprinting && this.slideTimer <= 0) {
+      this.crouching = true;
+      this.slideTimer = 0.52;
+      this.sprintToggled = false;
+      const vx = this.playerVel.x;
+      const vz = this.playerVel.z;
+      const speed = Math.hypot(vx, vz);
+      if (speed > 0.5) {
+        this.slideDirX = vx / speed;
+        this.slideDirZ = vz / speed;
+      } else {
+        this.slideDirX = -Math.sin(this.playerYaw);
+        this.slideDirZ = -Math.cos(this.playerYaw);
+      }
+      this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.08);
+      soundEngine.playSlide();
+      gamepadManager.rumble(this.settings.controllerVibration, 0.22, 0.35, 140);
+    } else {
+      this.crouching = !this.crouching;
+      if (!this.crouching) {
+        this.slideTimer = 0;
+      }
+    }
+  }
+
+  private performQuickMelee(): void {
+    if (!this.playerAlive || this.meleeCooldown > 0) return;
+    this.isReloading = false;
+    this.adsToggled = false;
+    this.sprintToggled = false;
+    this.meleeTimer = 0.36;
+    this.meleeCooldown = 0.55;
+
+    const fwdX = -Math.sin(this.playerYaw);
+    const fwdZ = -Math.cos(this.playerYaw);
+    if (this.grounded) {
+      this.playerVel.x += fwdX * 5.6;
+      this.playerVel.z += fwdZ * 5.6;
+    }
+
+    const eyeY = this.playerPos.y + (this.crouching ? 1.15 : 1.56);
+    const eyePos: Vec3 = { x: this.playerPos.x, y: eyeY, z: this.playerPos.z };
+    const meleeRange = 2.65;
+
+    let bestBot: BotEntity | null = null;
+    let bestPeer: RemotePeerActor | null = null;
+    let bestDist = meleeRange;
+
+    for (const bot of this.bots) {
+      if (!bot.alive) continue;
+      if (this.modeId !== 'ffa' && bot.team === this.localTeam) continue;
+      const dx = bot.x - this.playerPos.x;
+      const dz = bot.z - this.playerPos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > bestDist || d < 0.01) continue;
+      const dot = (dx * fwdX + dz * fwdZ) / d;
+      if (dot < 0.48) continue;
+      if (!hasLineOfSight(eyePos, { x: bot.x, y: bot.y + 1.15, z: bot.z }, this.layout.colliders)) continue;
+      bestDist = d;
+      bestBot = bot;
+      bestPeer = null;
+    }
+
+    for (const peer of this.remotePeers.values()) {
+      if (!peer.alive) continue;
+      if (this.modeId !== 'ffa' && peer.team === this.localTeam) continue;
+      const dx = peer.currentPos.x - this.playerPos.x;
+      const dz = peer.currentPos.z - this.playerPos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > bestDist || d < 0.01) continue;
+      const dot = (dx * fwdX + dz * fwdZ) / d;
+      if (dot < 0.48) continue;
+      if (
+        !hasLineOfSight(
+          eyePos,
+          { x: peer.currentPos.x, y: peer.currentPos.y + 1.15, z: peer.currentPos.z },
+          this.layout.colliders,
+        )
+      ) {
+        continue;
+      }
+      bestDist = d;
+      bestPeer = peer;
+      bestBot = null;
+    }
+
+    if (bestBot) {
+      const dx = bestBot.x - this.playerPos.x;
+      const dz = bestBot.z - this.playerPos.z;
+      const invD = 1 / Math.max(0.01, Math.hypot(dx, dz));
+      const targetFwdX = -Math.sin(bestBot.yaw);
+      const targetFwdZ = -Math.cos(bestBot.yaw);
+      const fromBehind = dx * invD * targetFwdX + dz * invD * targetFwdZ > 0.35;
+      const dmg = fromBehind ? 100 : 75;
+
+      const killed = this.damageBot(
+        bestBot,
+        dmg,
+        this.localName,
+        this.localTeam,
+        fromBehind ? 'Takedown Blade' : 'Tactical Knife',
+        false,
+        true,
+        'melee',
+      );
+      soundEngine.playMeleeSwing(true);
+      this.hitMarker = killed ? 'kill' : 'hit';
+      this.hitMarkerTime = performance.now();
+      soundEngine.playHitMarker(this.hitMarker);
+      if (killed) this.hitstopTimer = 0.04;
+      this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.22);
+      gamepadManager.rumble(this.settings.controllerVibration, 0.78, 0.42, 135);
+      for (let s = 0; s < 7; s++) {
+        this.spawnSpark(
+          bestBot.x,
+          bestBot.y + 1.15,
+          bestBot.z,
+          (Math.random() - 0.5) * 4.5,
+          1.4 + Math.random() * 2.5,
+          (Math.random() - 0.5) * 4.5,
+          0.26,
+          1.2,
+        );
+      }
+    } else if (bestPeer) {
+      const dx = bestPeer.currentPos.x - this.playerPos.x;
+      const dz = bestPeer.currentPos.z - this.playerPos.z;
+      const invD = 1 / Math.max(0.01, Math.hypot(dx, dz));
+      const targetFwdX = -Math.sin(bestPeer.currentYaw);
+      const targetFwdZ = -Math.cos(bestPeer.currentYaw);
+      const fromBehind = dx * invD * targetFwdX + dz * invD * targetFwdZ > 0.35;
+      const dmg = fromBehind ? 100 : 75;
+
+      multiplayerNet.sendHitEvent({
+        targetId: bestPeer.id,
+        attackerId: multiplayerNet.getLocalId(),
+        damage: dmg,
+        headshot: false,
+        weaponName: fromBehind ? 'Takedown Blade' : 'Tactical Knife',
+      });
+      soundEngine.playMeleeSwing(true);
+      this.hitMarker = 'hit';
+      this.hitMarkerTime = performance.now();
+      soundEngine.playHitMarker('hit');
+      this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.2);
+      gamepadManager.rumble(this.settings.controllerVibration, 0.75, 0.4, 130);
+    } else {
+      soundEngine.playMeleeSwing(false);
+      gamepadManager.rumble(this.settings.controllerVibration, 0.18, 0.14, 65);
+    }
+  }
+
   private onKeyDown(e: KeyboardEvent): void {
     if (this.enginePhase !== 'playing') return;
+    this.activeInputDevice = 'kbm';
+
     if (e.code === 'Escape' || e.code === 'KeyP') {
       e.preventDefault();
       this.onPauseRequested();
@@ -936,22 +1367,37 @@ export class VanguardFPSEngine {
     if (!wasHeld) {
       if (e.code === 'Space') {
         this.jumpBufferTimer = 0.14;
+        this.slideTimer = 0;
       } else if (e.code === 'KeyR') {
         this.startReload();
       } else if (e.code === 'Digit1' && this.activeSlot !== 0) {
         this.activeSlot = 0;
+        this.adsToggled = false;
         this.equipCurrentWeapon(false);
         soundEngine.playReload('bolt');
       } else if (e.code === 'Digit2' && this.activeSlot !== 1) {
         this.activeSlot = 1;
+        this.adsToggled = false;
         this.equipCurrentWeapon(false);
         soundEngine.playReload('bolt');
       } else if (e.code === 'KeyQ') {
         this.useLethal();
       } else if (e.code === 'KeyE') {
         this.useTactical();
+      } else if (e.code === 'KeyV') {
+        this.performQuickMelee();
+      } else if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && this.settings.sprintMode === 'toggle') {
+        this.sprintToggled = !this.sprintToggled;
       } else if (e.code === 'KeyC' || e.code === 'ControlLeft') {
-        this.crouching = !this.crouching;
+        if (this.settings.crouchMode === 'hold') {
+          if (this.wasSprintingLastFrame && this.grounded && this.slideTimer <= 0) {
+            this.triggerCrouchOrSlide(true);
+          } else {
+            this.crouching = true;
+          }
+        } else {
+          this.triggerCrouchOrSlide(this.wasSprintingLastFrame);
+        }
       }
     }
   }
@@ -961,6 +1407,11 @@ export class VanguardFPSEngine {
     if (e.code === 'Space' && this.playerVel.y > 2.2) {
       // Variable jump cut
       this.playerVel.y *= 0.55;
+    }
+    if ((e.code === 'KeyC' || e.code === 'ControlLeft') && this.settings.crouchMode === 'hold') {
+      if (this.slideTimer <= 0) {
+        this.crouching = false;
+      }
     }
   }
 
@@ -985,15 +1436,33 @@ export class VanguardFPSEngine {
       return;
     }
 
-    const sensBase = 0.0021 * this.settings.mouseSensitivity;
-    const sens = this.adsFactor > 0.4 ? sensBase * this.settings.adsSensitivity : sensBase;
+    if (dx !== 0 || dy !== 0) {
+      this.activeInputDevice = 'kbm';
+    }
+
+    const { stats } = this.getCurrentWeaponAndAttachments();
+    const isHighZoom = stats.adsZoomFov < 42;
+    const adsZoomMult = isHighZoom
+      ? (this.settings.adsSensHighZoom ?? this.settings.adsSensitivity ?? 0.55)
+      : (this.settings.adsSensLowZoom ?? this.settings.adsSensitivity ?? 0.72);
+    const zoomScale = THREE.MathUtils.lerp(1, adsZoomMult, this.adsFactor);
+
+    const sensX = 0.0021 * (this.settings.mouseSensX ?? this.settings.mouseSensitivity ?? 1.0) * zoomScale;
+    const sensY = 0.0021 * (this.settings.mouseSensY ?? this.settings.mouseSensitivity ?? 1.0) * zoomScale;
     const inv = this.settings.invertY ? -1 : 1;
 
-    this.playerYaw -= dx * sens;
+    const dPitch = dy * sensY * inv;
+    this.playerYaw -= dx * sensX;
     this.playerPitch = Math.max(
       -Math.PI * 0.47,
-      Math.min(Math.PI * 0.47, this.playerPitch - dy * sens * inv),
+      Math.min(Math.PI * 0.47, this.playerPitch - dPitch),
     );
+
+    // Pulling down manually compensates pending auto recoil recovery smoothly
+    if (dPitch > 0 && this.pendingRecoilPitch > 0) {
+      this.pendingRecoilPitch = Math.max(0, this.pendingRecoilPitch - dPitch);
+    }
+
     // Subtle inertial weapon sway lagging behind look rotation
     const swayMult = 1 - this.adsFactor * 0.72;
     this.weaponSwayX = THREE.MathUtils.clamp(this.weaponSwayX - dx * 0.00028 * swayMult, -0.022, 0.022);
@@ -1005,6 +1474,7 @@ export class VanguardFPSEngine {
     if (performance.now() - this.matchStartTimestamp < 120) return;
     // Ignore clicks on interactive HUD buttons
     if ((e.target as HTMLElement)?.closest('button')) return;
+    this.activeInputDevice = 'kbm';
     soundEngine.unlock();
     if (e.target === this.renderer.domElement) {
       if (!this.pointerLocked) {
@@ -1019,6 +1489,9 @@ export class VanguardFPSEngine {
       this.semiLocked = false;
     } else if (e.button === 2) {
       this.mouseDownRight = true;
+      if (this.settings.adsMode === 'toggle') {
+        this.adsToggled = !this.adsToggled;
+      }
     }
   }
 
@@ -1044,6 +1517,7 @@ export class VanguardFPSEngine {
 
     const sleightMult = this.localLoadout.perk2 === 'sleight_of_hand' ? 0.75 : 1.0;
     this.isReloading = true;
+    this.adsToggled = false;
     this.reloadDuration = Math.max(0.7, stats.reloadTime * sleightMult);
     this.reloadTimer = this.reloadDuration;
     soundEngine.playReload('out');
@@ -1078,6 +1552,7 @@ export class VanguardFPSEngine {
       damage: 125,
       blastRadius: 6.2,
       weaponName: lethalDef?.name ?? 'Frag Grenade',
+      weaponId: this.localLoadout.lethal,
     });
     soundEngine.playReload('bolt');
   }
@@ -1135,20 +1610,73 @@ export class VanguardFPSEngine {
       this.semiLocked = true;
     }
 
+    this.shotsFired += 1;
     this.slotAmmo[this.activeSlot] -= 1;
     this.fireCooldown = 60 / weapon.rpm;
     this.muzzleFlashTimer = 0.052;
-    this.muzzleLight.intensity = stats.suppressed ? 1.8 : 7.5;
+    if (this.settings.dynamicLighting) {
+      this.muzzleLight.visible = true;
+      this.muzzleLight.intensity = stats.suppressed ? 1.8 : 7.5;
+    } else {
+      this.muzzleLight.visible = false;
+      this.muzzleLight.intensity = 0;
+    }
+
+    // Apply balanced per-shot recoilPattern scaled by attachment vertical & horizontal recoil multipliers
+    if (this.timeSinceLastShot > 0.28) {
+      this.burstShotIndex = 0;
+    }
+    let stepPitchDeg = stats.recoilVertical;
+    let stepYawDeg = (Math.random() - 0.5) * stats.recoilHorizontal;
+    const pat = weapon.recoilPattern;
+    if (pat && pat.length > 0) {
+      if (this.burstShotIndex < pat.length) {
+        const cur = pat[this.burstShotIndex];
+        const prev = this.burstShotIndex > 0 ? pat[this.burstShotIndex - 1] : { x: 0, y: 0 };
+        stepPitchDeg = Math.max(0.15, (cur.y - prev.y) * stats.recoilVerticalMult);
+        stepYawDeg = (cur.x - prev.x) * stats.recoilHorizontalMult;
+      } else {
+        stepPitchDeg = stats.recoilVertical * 0.65;
+        stepYawDeg = (Math.random() - 0.5) * stats.recoilHorizontal * 1.15;
+      }
+      // Subtle organic micro-variation (+/- 6%) while staying true to the Gunsmith recoil signature
+      stepPitchDeg *= 0.94 + Math.random() * 0.12;
+      stepYawDeg *= 0.92 + Math.random() * 0.16;
+    }
+    this.burstShotIndex += 1;
+    this.timeSinceLastShot = 0;
+
+    const pitchKickRad = THREE.MathUtils.degToRad(stepPitchDeg * 0.4);
+    const yawKickRad = THREE.MathUtils.degToRad(stepYawDeg * 0.36);
+
     this.recoilKickPos = Math.min(0.115, this.recoilKickPos + 0.048);
-    this.recoilKickPitch += THREE.MathUtils.degToRad(stats.recoilVertical * 0.52);
-    this.playerPitch = Math.min(
-      Math.PI * 0.47,
-      this.playerPitch + THREE.MathUtils.degToRad(stats.recoilVertical * 0.35),
+    this.recoilKickPitch += THREE.MathUtils.degToRad(stepPitchDeg * 0.52);
+    this.playerPitch = Math.min(Math.PI * 0.47, this.playerPitch + pitchKickRad);
+    this.playerYaw += yawKickRad;
+    this.pendingRecoilPitch = Math.min(0.24, this.pendingRecoilPitch + pitchKickRad);
+    this.pendingRecoilYaw = THREE.MathUtils.clamp(this.pendingRecoilYaw + yawKickRad, -0.14, 0.14);
+
+    this.cameraTrauma = Math.min(
+      1,
+      this.cameraTrauma + (weapon.weaponClass === 'Sniper' || weapon.weaponClass === 'Shotgun' ? 0.32 : 0.1),
     );
-    this.playerYaw += THREE.MathUtils.degToRad((Math.random() - 0.5) * stats.recoilHorizontal);
-    this.cameraTrauma = Math.min(1, this.cameraTrauma + (weapon.weaponClass === 'Sniper' || weapon.weaponClass === 'Shotgun' ? 0.32 : 0.1));
 
     soundEngine.playGunshot(weapon.weaponClass, stats.suppressed, 0);
+
+    // Controller vibration pulse matched to weapon recoil weight
+    if (this.settings.controllerVibration && this.controllerConnected) {
+      if (
+        weapon.weaponClass === 'Sniper' ||
+        weapon.weaponClass === 'Shotgun' ||
+        weapon.weaponClass === 'Launcher'
+      ) {
+        gamepadManager.rumble(true, 0.72, 0.45, 110);
+      } else if (weapon.weaponClass === 'SMG' || weapon.weaponClass === 'Handgun') {
+        gamepadManager.rumble(true, 0.2, 0.14, 42);
+      } else {
+        gamepadManager.rumble(true, 0.34, 0.22, 58);
+      }
+    }
 
     // Eject spinning brass casing + subtle floating muzzle smoke puff
     if (this.viewModel && weapon.weaponClass !== 'Launcher') {
@@ -1201,9 +1729,9 @@ export class VanguardFPSEngine {
         x: mesh.position.x,
         y: mesh.position.y,
         z: mesh.position.z,
-        vx: dir.x * weapon.muzzleVelocity,
-        vy: dir.y * weapon.muzzleVelocity,
-        vz: dir.z * weapon.muzzleVelocity,
+        vx: dir.x * stats.muzzleVelocity,
+        vy: dir.y * stats.muzzleVelocity,
+        vz: dir.z * stats.muzzleVelocity,
         life: 3.5,
         kind: 'rocket',
         ownerId: multiplayerNet.getLocalId(),
@@ -1212,6 +1740,7 @@ export class VanguardFPSEngine {
         damage: weapon.damage,
         blastRadius: weapon.blastRadius ?? 5.0,
         weaponName: weapon.name,
+        weaponId: weapon.id,
       });
       return;
     }
@@ -1220,6 +1749,7 @@ export class VanguardFPSEngine {
     const steadyMult = this.localLoadout.perk3 === 'steady_aim' ? 0.75 : 1.0;
     const spreadDeg = THREE.MathUtils.lerp(stats.hipSpread * steadyMult, stats.adsSpread, this.adsFactor);
     const spreadRad = THREE.MathUtils.degToRad(spreadDeg);
+    const rangeMult = stats.rangeFalloffStart / Math.max(1, weapon.rangeFalloffStart);
 
     let bestMarker: 'none' | 'hit' | 'headshot' | 'kill' = 'none';
 
@@ -1341,13 +1871,22 @@ export class VanguardFPSEngine {
       }
 
       if (hitBot) {
-        const dmg = computeShotDamage(weapon, hitDist, isHead);
-        const killed = this.damageBot(hitBot, dmg, this.localName, this.localTeam, weapon.name, isHead, true);
+        const dmg = computeShotDamage(weapon, hitDist, isHead, rangeMult);
+        const killed = this.damageBot(
+          hitBot,
+          dmg,
+          this.localName,
+          this.localTeam,
+          weapon.name,
+          isHead,
+          true,
+          weapon.id,
+        );
         if (killed) bestMarker = 'kill';
         else if (isHead && bestMarker !== 'kill') bestMarker = 'headshot';
         else if (bestMarker === 'none') bestMarker = 'hit';
       } else if (hitPeer) {
-        const dmg = computeShotDamage(weapon, hitDist, isHead);
+        const dmg = computeShotDamage(weapon, hitDist, isHead, rangeMult);
         multiplayerNet.sendHitEvent({
           targetId: hitPeer.id,
           attackerId: multiplayerNet.getLocalId(),
@@ -1361,6 +1900,7 @@ export class VanguardFPSEngine {
     }
 
     if (bestMarker !== 'none') {
+      this.shotsHit += 1;
       this.hitMarker = bestMarker;
       this.hitMarkerTime = performance.now();
       soundEngine.playHitMarker(bestMarker);
@@ -1382,10 +1922,16 @@ export class VanguardFPSEngine {
     weaponName: string,
     headshot: boolean,
     isLocalAttacker: boolean,
+    weaponId?: string,
   ): boolean {
     if (!bot.alive) return false;
     bot.health -= damage;
     bot.hitFlashTimer = 0.06;
+
+    const nowMs = performance.now();
+    if (isLocalAttacker) {
+      this.localDamageOnBots.set(bot.id, nowMs);
+    }
 
     if (bot.health <= 0) {
       bot.health = 0;
@@ -1395,12 +1941,55 @@ export class VanguardFPSEngine {
       bot.respawnTimer = this.modeId === 'snd' ? 9999 : 3.2;
 
       if (isLocalAttacker) {
+        this.localDamageOnBots.delete(bot.id);
         this.localKills += 1;
         this.localStreak += 1;
-        this.localScore += headshot ? 125 : 100;
+        this.localScore += headshot ? 150 : 100;
+
+        if (weaponId) {
+          this.weaponKills[weaponId] = (this.weaponKills[weaponId] ?? 0) + 1;
+        }
+
+        this.awardCareerEvent('kill', XP_REWARDS.kill, 'ELIMINATION', 'amber', { weaponId, headshot });
+
+        if (headshot) {
+          this.localHeadshots += 1;
+          this.awardCareerEvent('headshot_kill', XP_REWARDS.headshotBonus, 'HEADSHOT', 'rose', {
+            weaponId,
+            headshot: true,
+          });
+          soundEngine.playAnnouncerCallout('headshot');
+        }
+
+        // Rapid Double-Kill / Multi-Kill streak window (4.5 seconds)
+        this.recentKillTimestamps = this.recentKillTimestamps.filter((ts) => nowMs - ts <= 4500);
+        this.recentKillTimestamps.push(nowMs);
+        if (this.recentKillTimestamps.length === 2) {
+          this.localDoubleKills += 1;
+          this.localScore += 100;
+          this.showAnnouncement('DOUBLE KILL');
+          this.awardCareerEvent('double_kill', XP_REWARDS.doubleKill, 'DOUBLE KILL', 'sky');
+          soundEngine.playAnnouncerCallout('double_kill');
+        } else if (this.recentKillTimestamps.length >= 3) {
+          this.localMultiKills += 1;
+          this.localScore += 200;
+          this.showAnnouncement(`${this.recentKillTimestamps.length}x MULTI-KILL`);
+          this.awardCareerEvent('multi_kill', XP_REWARDS.multiKill, 'MULTI-KILL', 'rose');
+          soundEngine.playAnnouncerCallout('multi_kill');
+        }
+
         if (this.localLoadout.perk1 === 'scavenger') {
           const { stats } = this.getCurrentWeaponAndAttachments();
           this.slotReserve[this.activeSlot] += stats.magSize;
+        }
+      } else if (this.modeId !== 'ffa' && attackerTeam === this.localTeam) {
+        // Award Assist if local player damaged this bot within the last 5 seconds
+        const lastHitMs = this.localDamageOnBots.get(bot.id);
+        if (lastHitMs !== undefined && nowMs - lastHitMs <= 5000) {
+          this.localDamageOnBots.delete(bot.id);
+          this.localAssists += 1;
+          this.localScore += 50;
+          this.awardCareerEvent('assist', XP_REWARDS.assist, 'ASSIST', 'sky');
         }
       }
 
@@ -1411,7 +2000,15 @@ export class VanguardFPSEngine {
         this.modeState.alphaScore = this.localKills;
       }
 
-      this.pushKillFeed(attackerName, attackerTeam, bot.name, bot.team, weaponName, headshot);
+      this.pushKillFeed(
+        attackerName,
+        attackerTeam,
+        bot.name,
+        bot.team,
+        weaponName,
+        headshot,
+        isLocalAttacker ? this.localPrestige : undefined,
+      );
       return true;
     }
     return false;
@@ -1429,6 +2026,7 @@ export class VanguardFPSEngine {
     this.playerHealth -= damage;
     this.regenDelay = this.localLoadout.perk3 === 'tracker' ? 2.8 : 4.2;
     this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.25);
+    gamepadManager.rumble(this.settings.controllerVibration, 0.52, 0.36, 115);
 
     if (attackerPos) {
       const dx = attackerPos.x - this.playerPos.x;
@@ -1445,6 +2043,9 @@ export class VanguardFPSEngine {
       this.localStreak = 0;
       this.respawnTimer = this.modeId === 'snd' ? 9999 : 3.0;
       this.isReloading = false;
+      this.adsToggled = false;
+      this.sprintToggled = false;
+      this.slideTimer = 0;
 
       if (this.modeId === 'tdm') {
         if (attackerTeam === 'alpha') this.modeState.alphaScore += 1;
@@ -1462,11 +2063,13 @@ export class VanguardFPSEngine {
     victimTeam: TeamId,
     weaponName: string,
     headshot: boolean,
+    killerPrestige?: number,
   ): void {
     this.killFeed.unshift({
       id: `${Date.now()}-${Math.random()}`,
       killerName,
       killerTeam,
+      killerPrestige,
       victimName,
       victimTeam,
       weaponName,
@@ -1474,6 +2077,45 @@ export class VanguardFPSEngine {
       timestamp: performance.now(),
     });
     if (this.killFeed.length > 5) this.killFeed.pop();
+  }
+
+  private awardCareerEvent(
+    kind: CareerMatchEventKind,
+    xp: number,
+    label: string,
+    accent: 'amber' | 'sky' | 'emerald' | 'rose',
+    extra?: { weaponId?: string; headshot?: boolean },
+  ): void {
+    const nowMs = performance.now();
+    this.xpFeed.unshift({
+      id: `xp-${nowMs}-${Math.random().toString(36).slice(2, 7)}`,
+      label,
+      amount: xp,
+      accent,
+      timestamp: nowMs,
+    });
+    if (this.xpFeed.length > 6) {
+      this.xpFeed.pop();
+    }
+
+    const aggKey = kind === 'zone_capture' ? 'Zone Captures' : label;
+    const prev = this.xpItemAgg.get(aggKey);
+    if (prev) {
+      prev.count += 1;
+      prev.xp += xp;
+    } else {
+      this.xpItemAgg.set(aggKey, { label: aggKey, count: 1, xp });
+    }
+    this.matchLiveXpEarned += xp;
+
+    this.onCareerEvent?.({
+      kind,
+      xp,
+      label,
+      accent,
+      weaponId: extra?.weaponId,
+      headshot: extra?.headshot,
+    });
   }
 
   private spawnSpark(
@@ -1629,8 +2271,16 @@ export class VanguardFPSEngine {
 
     // Explosive detonation (Frag / Rocket)
     soundEngine.playExplosion(distToLocal);
-    if (distToLocal < 12) {
-      this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.55 * (1 - distToLocal / 12));
+    if (this.settings.dynamicLighting) {
+      this.explosionLight.position.set(pr.x, Math.max(0.5, pr.y + 0.65), pr.z);
+      this.explosionLightIntensity = pr.kind === 'rocket' ? 85 : 68;
+      this.explosionLight.intensity = this.explosionLightIntensity;
+      this.explosionLight.visible = true;
+    }
+    if (distToLocal < 14) {
+      const prox = 1 - distToLocal / 14;
+      this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.55 * prox);
+      gamepadManager.rumble(this.settings.controllerVibration, 0.85 * prox, 0.55 * prox, 240);
     }
 
     for (let i = 0; i < 18; i++) {
@@ -1647,12 +2297,14 @@ export class VanguardFPSEngine {
     }
 
     // Damage nearby bots
+    let scoredLocalSplashHit = false;
     for (const b of this.bots) {
       if (!b.alive) continue;
       if (this.modeId !== 'ffa' && b.team === pr.ownerTeam && pr.ownerId !== b.id) continue;
       const d = Math.hypot(b.x - pr.x, b.z - pr.z);
       if (d < pr.blastRadius) {
         const dmg = Math.round(pr.damage * (1 - d / pr.blastRadius));
+        const isLocalOwner = pr.ownerId === multiplayerNet.getLocalId();
         const killed = this.damageBot(
           b,
           dmg,
@@ -1660,9 +2312,14 @@ export class VanguardFPSEngine {
           pr.ownerTeam,
           pr.weaponName,
           false,
-          pr.ownerId === multiplayerNet.getLocalId(),
+          isLocalOwner,
+          pr.weaponId,
         );
-        if (pr.ownerId === multiplayerNet.getLocalId()) {
+        if (isLocalOwner) {
+          if (!scoredLocalSplashHit) {
+            scoredLocalSplashHit = true;
+            if (pr.kind === 'rocket') this.shotsHit += 1;
+          }
           this.hitMarker = killed ? 'kill' : 'hit';
           this.hitMarkerTime = performance.now();
           soundEngine.playHitMarker(killed ? 'kill' : 'hit');
@@ -1782,9 +2439,28 @@ export class VanguardFPSEngine {
       Math.sin(this.tourAngle) * radius,
     );
     this.camera.lookAt(0, 2.0, 0);
+    this.builtMap?.updateAtmosphere(dt, this.settings.fogParticles, this.settings.dynamicLighting);
   }
 
   private updateGameplay(dt: number, nowMs: number): void {
+    // Poll HTML5 Gamepad API once per frame
+    const gp = gamepadManager.poll(this.settings);
+    this.controllerConnected = gp.connected;
+    if (gamepadManager.hasActiveInput(gp)) {
+      this.activeInputDevice = gp.deviceKind;
+    }
+    this.gamepadScoreboardHeld = gp.scoreboardHeld;
+    this.gamepadInteractHeld = gp.reloadHeld;
+
+    if (this.pauseDebounceTimer > 0) {
+      this.pauseDebounceTimer = Math.max(0, this.pauseDebounceTimer - dt);
+    }
+    if (gp.pausePressed && this.pauseDebounceTimer <= 0) {
+      this.pauseDebounceTimer = 0.3;
+      this.onPauseRequested();
+      return;
+    }
+
     // Hitstop ticks visual juice while briefly pausing simulation physics
     if (this.hitstopTimer > 0) {
       this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
@@ -1800,14 +2476,17 @@ export class VanguardFPSEngine {
     if (this.damageIndicatorAlpha > 0) this.damageIndicatorAlpha = Math.max(0, this.damageIndicatorAlpha - dt * 1.4);
     if (this.cameraTrauma > 0) this.cameraTrauma = Math.max(0, this.cameraTrauma - dt * 2.2);
 
-    // 1. Update Local Player Movement & Weapons
-    this.updateLocalPlayer(simDt, dt);
+    // 0. Animate biome dust/snow/ash particles & dynamic fixture lights
+    this.builtMap?.updateAtmosphere(dt, this.settings.fogParticles, this.settings.dynamicLighting);
+
+    // 1. Update Local Player Movement, Gamepad, Aim Assist & Weapons
+    this.updateLocalPlayer(simDt, dt, gp);
 
     // 2. Update Bots & Remote Peers
     this.updateBots(simDt, nowMs / 1000);
     this.updateRemotePeers(dt);
 
-    // 3. Update Projectiles, Sparks, Tracers, Smoke
+    // 3. Update Projectiles, Sparks, Tracers, Smoke, Explosion Flash
     this.updateEffects(simDt);
 
     // 4. Step Game Mode Rules (TDM, Domination, Hardpoint, S&D, FFA)
@@ -1846,7 +2525,7 @@ export class VanguardFPSEngine {
     }
   }
 
-  private updateLocalPlayer(simDt: number, realDt: number): void {
+  private updateLocalPlayer(simDt: number, realDt: number, gp: GamepadActionState): void {
     const { weapon, stats } = this.getCurrentWeaponAndAttachments();
 
     if (!this.playerAlive) {
@@ -1860,10 +2539,14 @@ export class VanguardFPSEngine {
       this.camera.position.set(this.playerPos.x, this.playerPos.y + 0.55, this.playerPos.z);
       this.camera.rotation.set(-0.25, this.playerYaw, 0.35);
       this.weaponHolder.visible = false;
+      this.muzzleLight.intensity = 0;
       return;
     }
 
     this.weaponHolder.visible = true;
+    this.timeSinceLastShot += realDt;
+    if (this.meleeTimer > 0) this.meleeTimer = Math.max(0, this.meleeTimer - realDt);
+    if (this.meleeCooldown > 0) this.meleeCooldown = Math.max(0, this.meleeCooldown - realDt);
 
     // Health regeneration after delay
     if (this.playerHealth < 100) {
@@ -1873,48 +2556,237 @@ export class VanguardFPSEngine {
       }
     }
 
+    // Gamepad edge-triggered combat & movement actions
+    if (gp.connected) {
+      if (gp.jumpPressed) {
+        this.jumpBufferTimer = 0.14;
+        this.slideTimer = 0;
+      }
+      if (this.prevGamepadJumpHeld && !gp.jumpHeld && this.playerVel.y > 2.2) {
+        this.playerVel.y *= 0.55;
+      }
+      this.prevGamepadJumpHeld = gp.jumpHeld;
+
+      if (gp.crouchPressed) {
+        this.triggerCrouchOrSlide(this.wasSprintingLastFrame);
+      }
+      if (gp.sprintPressed) {
+        this.sprintToggled = !this.sprintToggled;
+      }
+      if (gp.swapPressed) {
+        this.activeSlot = this.activeSlot === 0 ? 1 : 0;
+        this.adsToggled = false;
+        this.equipCurrentWeapon(false);
+        soundEngine.playReload('bolt');
+      }
+      if (gp.tacticalPressed) {
+        this.useTactical();
+      }
+      if (gp.lethalPressed) {
+        this.useLethal();
+      }
+      if (gp.meleePressed) {
+        this.performQuickMelee();
+      }
+      if (gp.reloadPressed) {
+        const nearBombSite =
+          this.modeId === 'snd' &&
+          this.modeState.zones.some((z) => Math.hypot(this.playerPos.x - z.x, this.playerPos.z - z.z) <= 3.8);
+        if (!nearBombSite) {
+          this.startReload();
+        }
+      }
+    } else {
+      this.prevGamepadJumpHeld = false;
+    }
+
     // Keyboard turning fallback (ArrowLeft / ArrowRight) for accessibility & non-pointerlock testing
     const keyTurnSpeed = 2.2;
     if (this.keys.has('ArrowLeft')) this.playerYaw += keyTurnSpeed * simDt;
     if (this.keys.has('ArrowRight')) this.playerYaw -= keyTurnSpeed * simDt;
 
-    // Movement input
-    let inputForward = 0;
-    let inputRight = 0;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) inputForward += 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) inputForward -= 1;
-    if (this.keys.has('KeyD')) inputRight += 1;
-    if (this.keys.has('KeyA')) inputRight -= 1;
+    // Combined KBM + Left-Stick Movement Input
+    let kbForward = 0;
+    let kbRight = 0;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) kbForward += 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) kbForward -= 1;
+    if (this.keys.has('KeyD')) kbRight += 1;
+    if (this.keys.has('KeyA')) kbRight -= 1;
 
-    const isMoving = inputForward !== 0 || inputRight !== 0;
+    const inputForward = THREE.MathUtils.clamp(kbForward - gp.moveY, -1, 1);
+    const inputRight = THREE.MathUtils.clamp(kbRight + gp.moveX, -1, 1);
+    const moveMag = Math.min(1, Math.hypot(inputForward, inputRight));
+    const isMoving = moveMag > 0.08;
+
+    // ADS desire (Hold or Toggle on mouse, LT/L2 on controller)
+    const kbAds = this.settings.adsMode === 'toggle' ? this.adsToggled : this.mouseDownRight;
+    const wantsAds = (kbAds || gp.ads) && !this.isReloading && this.meleeTimer <= 0;
+
+    // Sprint desire (Hold or Toggle on keyboard, L3 toggle/hold on controller)
+    if (inputForward <= 0.25 || wantsAds || this.crouching || this.isReloading || this.meleeTimer > 0) {
+      this.sprintToggled = false;
+    }
+    const kbSprintHeld = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const wantsSprint =
+      this.settings.sprintMode === 'toggle'
+        ? this.sprintToggled || gp.sprintHeld
+        : kbSprintHeld || this.sprintToggled || gp.sprintHeld;
     const isSprinting =
-      (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) &&
-      inputForward > 0 &&
+      wantsSprint &&
+      inputForward > 0.25 &&
       !this.crouching &&
-      !this.mouseDownRight;
+      !wantsAds &&
+      !this.isReloading &&
+      this.meleeTimer <= 0 &&
+      this.slideTimer <= 0;
+    this.wasSprintingLastFrame = isSprinting;
 
+    // Sprint-to-fire transition window
+    if (isSprinting) {
+      const stfSec = Math.max(0.05, (stats.sprintToFireMs || 160) / 1000) * 0.55;
+      this.sprintToFireTimer = Math.max(this.sprintToFireTimer, stfSec);
+    } else if (this.sprintToFireTimer > 0) {
+      this.sprintToFireTimer = Math.max(0, this.sprintToFireTimer - simDt);
+    }
+
+    // Controller-Only Rotational + Slowdown Aim Assist & Right-Stick Look
+    let aimAssistSlowdown = 1.0;
+    if (gp.connected && this.activeInputDevice !== 'kbm') {
+      const eyeHeightNow = THREE.MathUtils.lerp(1.58, 1.12, this.crouchLerp);
+      const eyePos: Vec3 = {
+        x: this.playerPos.x,
+        y: this.playerPos.y + eyeHeightNow,
+        z: this.playerPos.z,
+      };
+
+      if (this.settings.controllerAimAssist) {
+        const aaTargets: AimAssistTarget[] = [];
+        for (let i = 0; i < this.bots.length; i++) {
+          const b = this.bots[i];
+          if (!b.alive) continue;
+          if (this.modeId !== 'ffa' && b.team === this.localTeam) continue;
+          const targetPt = { x: b.x, y: b.y + 1.15, z: b.z };
+          if (hasLineOfSight(eyePos, targetPt, this.layout.colliders)) {
+            aaTargets.push(targetPt);
+          }
+        }
+        this.remotePeers.forEach((p) => {
+          if (!p.alive) return;
+          if (this.modeId !== 'ffa' && p.team === this.localTeam) return;
+          const targetPt = { x: p.currentPos.x, y: p.currentPos.y + 1.15, z: p.currentPos.z };
+          if (hasLineOfSight(eyePos, targetPt, this.layout.colliders)) {
+            aaTargets.push(targetPt);
+          }
+        });
+
+        const isMovingOrAiming =
+          Math.hypot(gp.moveX, gp.moveY) > 0.08 || Math.hypot(gp.lookX, gp.lookY) > 0.05;
+        const aa = gamepadManager.computeAimAssistDelta({
+          eyePos,
+          playerYaw: this.playerYaw,
+          playerPitch: this.playerPitch,
+          targets: aaTargets,
+          isAds: this.adsFactor > 0.35,
+          isMovingOrAiming,
+          strength: this.settings.controllerAimAssistStrength ?? 0.75,
+          dt: realDt,
+        });
+        this.playerYaw += aa.yawDelta;
+        this.playerPitch = Math.max(
+          -Math.PI * 0.47,
+          Math.min(Math.PI * 0.47, this.playerPitch + aa.pitchDelta),
+        );
+        aimAssistSlowdown = aa.slowdownFactor;
+      }
+
+      if (Math.abs(gp.lookX) > 0.001 || Math.abs(gp.lookY) > 0.001) {
+        const gpSensX = 2.65 * (this.settings.controllerSensX ?? 1.5);
+        const gpSensY = 2.15 * (this.settings.controllerSensY ?? 1.3);
+        const gpAdsScale = THREE.MathUtils.lerp(1, this.settings.controllerAdsMult ?? 0.65, this.adsFactor);
+        const gpInv = this.settings.controllerInvertY ? -1 : 1;
+
+        const dYaw = gp.lookX * gpSensX * gpAdsScale * aimAssistSlowdown * realDt;
+        const dPitch = gp.lookY * gpSensY * gpAdsScale * aimAssistSlowdown * gpInv * realDt;
+        this.playerYaw -= dYaw;
+        this.playerPitch = Math.max(
+          -Math.PI * 0.47,
+          Math.min(Math.PI * 0.47, this.playerPitch - dPitch),
+        );
+
+        // Manual pull-down cancels pending auto recoil recovery cleanly
+        if (dPitch > 0 && this.pendingRecoilPitch > 0) {
+          this.pendingRecoilPitch = Math.max(0, this.pendingRecoilPitch - dPitch);
+        }
+
+        const swayMult = 1 - this.adsFactor * 0.72;
+        this.weaponSwayX = THREE.MathUtils.clamp(this.weaponSwayX - gp.lookX * 0.009 * swayMult, -0.022, 0.022);
+        this.weaponSwayY = THREE.MathUtils.clamp(this.weaponSwayY + gp.lookY * 0.007 * swayMult, -0.016, 0.016);
+      }
+    }
+
+    // Balanced Recoil Recovery (snaps smoothly back after burst pause)
+    if (this.timeSinceLastShot > 0.28) {
+      this.burstShotIndex = 0;
+    }
+    if (
+      this.timeSinceLastShot > 0.1 &&
+      (Math.abs(this.pendingRecoilPitch) > 0.0004 || Math.abs(this.pendingRecoilYaw) > 0.0004)
+    ) {
+      const nextPitch = THREE.MathUtils.damp(this.pendingRecoilPitch, 0, 11, realDt);
+      const nextYaw = THREE.MathUtils.damp(this.pendingRecoilYaw, 0, 11, realDt);
+      const deltaP = this.pendingRecoilPitch - nextPitch;
+      const deltaY = this.pendingRecoilYaw - nextYaw;
+      this.playerPitch = Math.max(
+        -Math.PI * 0.47,
+        Math.min(Math.PI * 0.47, this.playerPitch - deltaP * 0.72),
+      );
+      this.playerYaw -= deltaY * 0.72;
+      this.pendingRecoilPitch = nextPitch;
+      this.pendingRecoilYaw = nextYaw;
+    }
+
+    // Movement Velocity (with Tactical Forward Slide Impulse)
     const perkSpeedMult =
       (this.localLoadout.perk1 === 'lightweight' ? 1.07 : 1.0) *
       (isSprinting && this.localLoadout.perk1 === 'double_time' ? 1.1 : 1.0);
     const adsSlow = this.adsFactor > 0.3 ? 0.72 : 1.0;
     const crouchSlow = this.crouching ? 0.58 : 1.0;
     const sprintMult = isSprinting ? 1.42 : 1.0;
-    const moveSpeed = 5.4 * weapon.mobility * perkSpeedMult * sprintMult * adsSlow * crouchSlow;
+    const baseMoveSpeed = stats.movementSpeedMs > 0 ? stats.movementSpeedMs : 5.4 * weapon.mobility;
+    const moveSpeed = baseMoveSpeed * perkSpeedMult * sprintMult * adsSlow * crouchSlow;
 
-    const sinY = Math.sin(this.playerYaw);
-    const cosY = Math.cos(this.playerYaw);
-    let wishX = -sinY * inputForward + cosY * inputRight;
-    let wishZ = -cosY * inputForward - sinY * inputRight;
-    const wishLen = Math.hypot(wishX, wishZ);
-    if (wishLen > 0.001) {
-      wishX /= wishLen;
-      wishZ /= wishLen;
+    if (this.slideTimer > 0) {
+      this.slideTimer = Math.max(0, this.slideTimer - simDt);
+      const slideFrac = this.slideTimer / 0.52;
+      const slideSpeed = THREE.MathUtils.lerp(3.6, 10.2, slideFrac) * (baseMoveSpeed / 5.4);
+      this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, this.slideDirX * slideSpeed, 14, simDt);
+      this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, this.slideDirZ * slideSpeed, 14, simDt);
+      this.leanLerp = THREE.MathUtils.damp(this.leanLerp, -1.15, 12, realDt);
+      if (
+        this.slideTimer <= 0 &&
+        this.settings.crouchMode === 'hold' &&
+        !this.keys.has('KeyC') &&
+        !this.keys.has('ControlLeft')
+      ) {
+        this.crouching = false;
+      }
+    } else {
+      const sinY = Math.sin(this.playerYaw);
+      const cosY = Math.cos(this.playerYaw);
+      let wishX = -sinY * inputForward + cosY * inputRight;
+      let wishZ = -cosY * inputForward - sinY * inputRight;
+      const wishLen = Math.hypot(wishX, wishZ);
+      if (wishLen > 1) {
+        wishX /= wishLen;
+        wishZ /= wishLen;
+      }
+
+      // Crisp arcade acceleration
+      const accel = this.grounded ? 18 : 6;
+      this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, wishX * moveSpeed, accel, simDt);
+      this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, wishZ * moveSpeed, accel, simDt);
+      this.leanLerp = THREE.MathUtils.damp(this.leanLerp, 0, 10, realDt);
     }
-
-    // Crisp arcade acceleration
-    const accel = this.grounded ? 18 : 6;
-    this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, wishX * moveSpeed, accel, simDt);
-    this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, wishZ * moveSpeed, accel, simDt);
 
     // Coyote time & jump buffer
     if (this.grounded) this.coyoteTimer = 0.1;
@@ -1928,6 +2800,7 @@ export class VanguardFPSEngine {
       this.coyoteTimer = 0;
       this.jumpBufferTimer = 0;
       this.crouching = false;
+      this.slideTimer = 0;
     }
 
     // Gravity
@@ -1953,7 +2826,7 @@ export class VanguardFPSEngine {
 
     // Footstep synth synced to horizontal distance traveled
     const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
-    if (this.grounded && horizSpeed > 1.2) {
+    if (this.grounded && horizSpeed > 1.2 && this.slideTimer <= 0) {
       const distStep = horizSpeed * simDt;
       this.footstepAccum += distStep;
       this.weaponBobPhase += distStep * 2.1;
@@ -1985,20 +2858,33 @@ export class VanguardFPSEngine {
       }
     }
 
-    // Fire weapon
+    // Fire weapon (Mouse LMB or Gamepad RT)
+    const wantsFire = this.mouseDownLeft || gp.fire;
+    if (!wantsFire) {
+      this.semiLocked = false;
+    }
     if (this.fireCooldown > 0) this.fireCooldown -= simDt;
-    if (this.mouseDownLeft && !this.isReloading && this.fireCooldown <= 0 && !this.semiLocked) {
-      this.fireLocalWeapon();
+    if (
+      wantsFire &&
+      !this.isReloading &&
+      this.fireCooldown <= 0 &&
+      !this.semiLocked &&
+      this.meleeTimer <= 0
+    ) {
+      this.sprintToggled = false;
+      if (this.sprintToFireTimer <= 0.01) {
+        this.fireLocalWeapon();
+      }
     }
 
     // Smooth ADS & FOV zoom interpolation
     const quickdrawMult = this.localLoadout.perk2 === 'quickdraw' ? 1.28 : 1.0;
-    const adsTarget = this.mouseDownRight && !this.isReloading ? 1 : 0;
+    const adsTarget = wantsAds ? 1 : 0;
     const adsRate = (1 / Math.max(0.08, stats.adsTime)) * 1.7 * quickdrawMult;
     this.adsFactor = THREE.MathUtils.damp(this.adsFactor, adsTarget, adsRate, realDt);
 
     const targetFov = THREE.MathUtils.lerp(
-      this.settings.fov + (isSprinting ? 5 : 0),
+      this.settings.fov + (isSprinting ? 5 : this.slideTimer > 0 ? 7 : 0),
       stats.adsZoomFov,
       this.adsFactor,
     );
@@ -2007,19 +2893,20 @@ export class VanguardFPSEngine {
       this.camera.updateProjectionMatrix();
     }
 
-    // Crouch eye height & lean interpolation
+    // Crouch / Slide eye height interpolation
     this.crouchLerp = THREE.MathUtils.damp(this.crouchLerp, this.crouching ? 1 : 0, 14, realDt);
-    const eyeHeight = THREE.MathUtils.lerp(1.58, 1.12, this.crouchLerp);
+    const eyeHeight = THREE.MathUtils.lerp(1.58, this.slideTimer > 0 ? 0.96 : 1.12, this.crouchLerp);
 
-    // Camera trauma shake
-    const shake = this.cameraTrauma * this.cameraTrauma * 0.028;
+    // Camera trauma shake scaled by settings.screenShakeScale
+    const shakeScale = Math.max(0, Math.min(1, this.settings.screenShakeScale ?? 1));
+    const shake = this.cameraTrauma * this.cameraTrauma * 0.028 * shakeScale;
     const shakeX = (Math.random() - 0.5) * shake;
     const shakeY = (Math.random() - 0.5) * shake;
 
     this.camera.position.set(this.playerPos.x, this.playerPos.y + eyeHeight, this.playerPos.z);
     this.camera.rotation.set(this.playerPitch + shakeX, this.playerYaw + shakeY, this.leanLerp * 0.06);
 
-    // Viewmodel positioning: Hip -> ADS optic center alignment + walk bob + strafe tilt + mouse sway + sprint cant
+    // Viewmodel positioning: Hip -> ADS optic center alignment + walk bob + strafe tilt + mouse sway + sprint cant + melee lunge
     this.recoilKickPos = THREE.MathUtils.damp(this.recoilKickPos, 0, 16, realDt);
     this.recoilKickPitch = THREE.MathUtils.damp(this.recoilKickPitch, 0, 14, realDt);
     this.weaponStrafeRoll = THREE.MathUtils.damp(
@@ -2039,23 +2926,44 @@ export class VanguardFPSEngine {
     const adsY = -(weapon.geometry.bodyHeight * 0.5 + 0.042);
     const adsZ = -0.28;
 
-    const bobScale = (1 - this.adsFactor * 0.8) * (isMoving && this.grounded ? 1 : 0.12);
+    const bobScale =
+      (1 - this.adsFactor * 0.8) * (isMoving && this.grounded && this.slideTimer <= 0 ? 1 : 0.12) * shakeScale;
     const bobX = Math.cos(this.weaponBobPhase) * 0.011 * bobScale;
     const bobY = Math.abs(Math.sin(this.weaponBobPhase)) * 0.014 * bobScale;
     const reloadDip = this.isReloading ? Math.sin((1 - this.reloadTimer / this.reloadDuration) * Math.PI) * -0.18 : 0;
 
+    // Quick melee slash & forward lunge animation
+    let meleeX = 0;
+    let meleeY = 0;
+    let meleeZ = 0;
+    let meleeRotX = 0;
+    let meleeRotY = 0;
+    let meleeRotZ = 0;
+    if (this.meleeTimer > 0) {
+      const mFrac = 1 - this.meleeTimer / 0.36;
+      const swing = Math.sin(mFrac * Math.PI);
+      meleeX = -swing * 0.18;
+      meleeY = swing * 0.05;
+      meleeZ = -swing * 0.24;
+      meleeRotX = -swing * 0.42;
+      meleeRotY = swing * 0.92;
+      meleeRotZ = swing * 0.58;
+    }
+
+    const slideCant = this.slideTimer > 0 ? 0.22 : 0;
+
     this.weaponHolder.position.set(
-      THREE.MathUtils.lerp(hipX, adsX, this.adsFactor) + bobX + this.weaponSwayX - this.sprintBlend * 0.05,
-      THREE.MathUtils.lerp(hipY, adsY, this.adsFactor) - bobY + reloadDip + this.weaponSwayY - this.sprintBlend * 0.045,
-      THREE.MathUtils.lerp(hipZ, adsZ, this.adsFactor) + this.recoilKickPos + this.sprintBlend * 0.03,
+      THREE.MathUtils.lerp(hipX, adsX, this.adsFactor) + bobX + this.weaponSwayX - this.sprintBlend * 0.05 + meleeX,
+      THREE.MathUtils.lerp(hipY, adsY, this.adsFactor) - bobY + reloadDip + this.weaponSwayY - this.sprintBlend * 0.045 + meleeY,
+      THREE.MathUtils.lerp(hipZ, adsZ, this.adsFactor) + this.recoilKickPos + this.sprintBlend * 0.03 + meleeZ,
     );
     this.weaponHolder.rotation.set(
-      this.recoilKickPitch + (this.isReloading ? -0.35 : 0) - this.sprintBlend * 0.18,
-      this.sprintBlend * 0.34 + this.weaponSwayX * 1.4,
-      this.weaponStrafeRoll + this.sprintBlend * 0.22,
+      this.recoilKickPitch + (this.isReloading ? -0.35 : 0) - this.sprintBlend * 0.18 + meleeRotX,
+      this.sprintBlend * 0.34 + this.weaponSwayX * 1.4 + meleeRotY,
+      this.weaponStrafeRoll + this.sprintBlend * 0.22 + slideCant + meleeRotZ,
     );
 
-    // Muzzle flash star sprite & dynamic light fade
+    // Muzzle flash star sprite & dynamic light fade (respects settings.dynamicLighting)
     if (this.muzzleFlashTimer > 0) {
       this.muzzleFlashTimer -= realDt;
       if (this.viewModel) {
@@ -2064,9 +2972,16 @@ export class VanguardFPSEngine {
         const flashScale = 0.85 + Math.random() * 0.45;
         this.viewModel.muzzleFlashMesh.scale.setScalar(flashScale);
       }
-      this.muzzleLight.intensity = Math.max(0, this.muzzleLight.intensity * Math.exp(-realDt * 24));
+      if (this.settings.dynamicLighting) {
+        this.muzzleLight.visible = true;
+        this.muzzleLight.intensity = Math.max(0, this.muzzleLight.intensity * Math.exp(-realDt * 24));
+      } else {
+        this.muzzleLight.visible = false;
+        this.muzzleLight.intensity = 0;
+      }
     } else {
       this.muzzleLight.intensity = 0;
+      this.muzzleLight.visible = false;
       if (this.viewModel) this.viewModel.muzzleFlashMesh.visible = false;
     }
   }
@@ -2411,22 +3326,38 @@ export class VanguardFPSEngine {
         (s.mesh.material as THREE.MeshStandardMaterial).opacity = (s.life / 2) * 0.82;
       }
     }
+
+    // Pooled explosion flash PointLight smooth decay
+    if (this.explosionLightIntensity > 0) {
+      this.explosionLightIntensity *= Math.exp(-simDt * 9.5);
+      if (!this.settings.dynamicLighting || this.explosionLightIntensity < 0.18) {
+        this.explosionLightIntensity = 0;
+        this.explosionLight.intensity = 0;
+        this.explosionLight.visible = false;
+      } else {
+        this.explosionLight.visible = true;
+        this.explosionLight.intensity = this.explosionLightIntensity;
+      }
+    } else if (this.explosionLight.visible) {
+      this.explosionLight.intensity = 0;
+      this.explosionLight.visible = false;
+    }
   }
 
   private updateModeRules(simDt: number): void {
-    // Handle Search & Destroy interactive bomb plant/defuse (Hold F)
+    // Handle Search & Destroy interactive bomb plant/defuse (Hold F or Gamepad X/Square)
     if (this.modeId === 'snd' && this.playerAlive) {
       const nearSite = this.modeState.zones.find(
         (z) => Math.hypot(this.playerPos.x - z.x, this.playerPos.z - z.z) <= 3.8,
       );
-      const holdingF = this.keys.has('KeyF');
+      const holdingInteract = this.keys.has('KeyF') || this.gamepadInteractHeld;
       const speedMult = this.localLoadout.perk2 === 'hardline' ? 1.25 : 1.0;
 
       if (
         this.localTeam === 'alpha' &&
         this.modeState.bomb.status === 'unplanted' &&
         nearSite &&
-        holdingF
+        holdingInteract
       ) {
         this.bombHoldProgress += simDt * 0.35 * speedMult;
         this.modeState.bomb.actionProgress = Math.min(1, this.bombHoldProgress);
@@ -2435,16 +3366,22 @@ export class VanguardFPSEngine {
           this.modeState.bomb.site = nearSite.id as 'A' | 'B';
           this.modeState.bomb.timer = 40;
           this.modeState.bomb.actionProgress = 0;
+          this.modeState.bomb.plantPos = { x: nearSite.x, y: 0, z: nearSite.z };
           this.bombHoldProgress = 0;
+          this.bombBlinkPulse = 1.0;
+          this.localPlants += 1;
+          this.localScore += 250;
           this.showAnnouncement(`BOMB PLANTED AT SITE ${nearSite.id}`);
           soundEngine.playBombBeep(true);
+          soundEngine.playAnnouncerCallout('bomb_planted');
+          this.awardCareerEvent('bomb_plant', XP_REWARDS.bombPlant, 'BOMB PLANTED', 'emerald');
         }
       } else if (
         this.localTeam === 'bravo' &&
         this.modeState.bomb.status === 'planted' &&
         nearSite &&
         nearSite.id === this.modeState.bomb.site &&
-        holdingF
+        holdingInteract
       ) {
         this.bombHoldProgress += simDt * 0.32 * speedMult;
         this.modeState.bomb.actionProgress = Math.min(1, this.bombHoldProgress);
@@ -2452,10 +3389,13 @@ export class VanguardFPSEngine {
           this.modeState.bomb.status = 'defused';
           this.modeState.bomb.actionProgress = 0;
           this.bombHoldProgress = 0;
+          this.localDefuses += 1;
+          this.localScore += 250;
           this.modeState.bravoRounds += 1;
           this.modeState.bravoScore = this.modeState.bravoRounds;
           this.showAnnouncement('BOMB DEFUSED · BRAVO WINS ROUND');
-          soundEngine.playAnnouncerStinger('capture');
+          soundEngine.playAnnouncerCallout('bomb_defused');
+          this.awardCareerEvent('bomb_defuse', XP_REWARDS.bombDefuse, 'BOMB DEFUSED', 'emerald');
           this.advanceSndRoundOrFinish();
         }
       } else {
@@ -2468,8 +3408,37 @@ export class VanguardFPSEngine {
         this.bombBeepAccum += simDt;
         if (this.bombBeepAccum >= interval) {
           this.bombBeepAccum = 0;
+          this.bombBlinkPulse = 1.0;
           soundEngine.playBombBeep(this.modeState.bomb.timer < 10);
         }
+      }
+    }
+
+    // Update planted S&D bomb visual & blinking red dynamic PointLight
+    const bombActive =
+      this.modeId === 'snd' &&
+      (this.modeState.bomb.status === 'planted' || this.modeState.bomb.status === 'defusing');
+    if (bombActive) {
+      const siteZone = this.modeState.zones.find((z) => z.id === this.modeState.bomb.site);
+      const bx = this.modeState.bomb.plantPos?.x ?? siteZone?.x ?? 0;
+      const bz = this.modeState.bomb.plantPos?.z ?? siteZone?.z ?? 0;
+      this.bombMesh.visible = true;
+      this.bombMesh.position.set(bx, 0.14, bz);
+      this.bombBlinkPulse = Math.max(0, this.bombBlinkPulse - simDt * 5.0);
+      this.bombLedMat.emissiveIntensity = 0.45 + this.bombBlinkPulse * 3.8;
+      if (this.settings.dynamicLighting) {
+        this.bombLight.visible = true;
+        this.bombLight.position.set(bx, 0.52, bz);
+        this.bombLight.intensity = 2.5 + this.bombBlinkPulse * 24;
+      } else {
+        this.bombLight.visible = false;
+        this.bombLight.intensity = 0;
+      }
+    } else {
+      if (this.bombMesh.visible) this.bombMesh.visible = false;
+      if (this.bombLight.visible) {
+        this.bombLight.visible = false;
+        this.bombLight.intensity = 0;
       }
     }
 
@@ -2497,6 +3466,20 @@ export class VanguardFPSEngine {
 
     const res = stepMatchModeState(this.modeState, simDt, actors, this.layout.zones);
 
+    if (res.zoneCaptured && res.zoneCaptured.team === this.localTeam && this.playerAlive) {
+      const capZone = this.layout.zones.find((z) => z.id === res.zoneCaptured!.zoneId);
+      if (capZone && Math.hypot(this.playerPos.x - capZone.x, this.playerPos.z - capZone.z) <= capZone.radius + 1.5) {
+        this.localCaptures += 1;
+        this.localScore += 150;
+        this.awardCareerEvent(
+          'zone_capture',
+          XP_REWARDS.zoneCapture,
+          `CAPTURED ${res.zoneCaptured.zoneId}`,
+          'emerald',
+        );
+      }
+    }
+
     if (res.announcement) {
       this.showAnnouncement(res.announcement);
       soundEngine.playAnnouncerStinger('capture');
@@ -2504,6 +3487,17 @@ export class VanguardFPSEngine {
 
     if (res.bombEvent === 'exploded') {
       soundEngine.playExplosion(0);
+      const siteZone = this.modeState.zones.find((z) => z.id === this.modeState.bomb.site);
+      const ex = this.modeState.bomb.plantPos?.x ?? siteZone?.x ?? 0;
+      const ez = this.modeState.bomb.plantPos?.z ?? siteZone?.z ?? 0;
+      if (this.settings.dynamicLighting) {
+        this.explosionLight.position.set(ex, 1.8, ez);
+        this.explosionLightIntensity = 95;
+        this.explosionLight.intensity = 95;
+        this.explosionLight.visible = true;
+      }
+      this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.75);
+      gamepadManager.rumble(this.settings.controllerVibration, 0.9, 0.6, 320);
     }
 
     if (res.roundEnded && !this.modeState.matchOver) {
@@ -2518,7 +3512,38 @@ export class VanguardFPSEngine {
       this.exitPointerLock();
       const won =
         this.modeState.winner === this.localTeam || this.modeState.winner === this.localName;
-      soundEngine.playAnnouncerStinger(won ? 'victory' : 'defeat');
+      const draw = this.modeState.winner === 'draw';
+      soundEngine.playAnnouncerCallout(won ? 'match_won' : 'match_lost');
+
+      const matchBonusXp = XP_REWARDS.matchComplete + (won ? XP_REWARDS.matchWin : 0);
+      const xpItems = Array.from(this.xpItemAgg.values()).map((it) => ({ ...it }));
+      xpItems.push({ label: 'Match Complete', count: 1, xp: XP_REWARDS.matchComplete });
+      if (won) {
+        xpItems.push({ label: 'Match Victory', count: 1, xp: XP_REWARDS.matchWin });
+      }
+
+      const summary: MatchCareerDelta = {
+        won,
+        draw,
+        kills: this.localKills,
+        deaths: this.localDeaths,
+        assists: this.localAssists,
+        headshots: this.localHeadshots,
+        shotsFired: this.shotsFired,
+        shotsHit: this.shotsHit,
+        plants: this.localPlants,
+        defuses: this.localDefuses,
+        captures: this.localCaptures,
+        doubleKills: this.localDoubleKills,
+        multiKills: this.localMultiKills,
+        timePlayedSec: Math.max(1, Math.round(this.matchElapsed)),
+        weaponKills: { ...this.weaponKills },
+        matchBonusXp,
+        totalXpEarnedInMatch: this.matchLiveXpEarned + matchBonusXp,
+        xpItems,
+      };
+      this.onMatchSummary?.(summary);
+
       const finalSnap = this.buildHudSnapshot();
       this.onHudUpdate(finalSnap);
       this.onMatchOver(finalSnap);
@@ -2528,6 +3553,9 @@ export class VanguardFPSEngine {
   private advanceSndRoundOrFinish(): void {
     if (this.modeState.matchOver) return;
     resetSndRound(this.modeState);
+    this.bombMesh.visible = false;
+    this.bombLight.visible = false;
+    this.bombLight.intensity = 0;
     this.respawnLocalPlayer();
     this.bots.forEach((b) => {
       const sp = selectBestSpawn(this.layout.spawns, b.team, true, []);
@@ -2543,6 +3571,7 @@ export class VanguardFPSEngine {
     const { weapon, stats } = this.getCurrentWeaponAndAttachments();
     const lethalDef = LETHAL_OPTIONS.find((l) => l.id === this.localLoadout.lethal);
     const tacDef = TACTICAL_OPTIONS.find((t) => t.id === this.localLoadout.tactical);
+    const nowMs = performance.now();
 
     const scoreboard: LobbyPlayer[] = [
       {
@@ -2556,9 +3585,11 @@ export class VanguardFPSEngine {
         weaponId: weapon.id,
         kills: this.localKills,
         deaths: this.localDeaths,
-        assists: 0,
+        assists: this.localAssists,
         score: this.localScore,
         alive: this.playerAlive,
+        prestige: this.localPrestige,
+        level: this.localLevel,
       },
       ...this.bots.map((b) => ({
         id: b.id,
@@ -2595,7 +3626,7 @@ export class VanguardFPSEngine {
       });
     });
 
-    const nowSec = performance.now() / 1000;
+    const nowSec = nowMs / 1000;
     const minimapBlips: MinimapBlip[] = [
       {
         id: multiplayerNet.getLocalId(),
@@ -2604,7 +3635,7 @@ export class VanguardFPSEngine {
         yaw: this.playerYaw,
         team: this.localTeam,
         isLocal: true,
-        isFiring: this.muzzleFlashTimer > 0,
+        isFiring: this.muzzleFlashTimer > 0 && !stats.suppressed,
         alive: this.playerAlive,
       },
       ...this.bots.map((b) => ({
@@ -2624,29 +3655,40 @@ export class VanguardFPSEngine {
       const nearSite = this.modeState.zones.find(
         (z) => Math.hypot(this.playerPos.x - z.x, this.playerPos.z - z.z) <= 3.8,
       );
+      const interactKey =
+        this.activeInputDevice === 'kbm'
+          ? 'F'
+          : gamepadManager.getActionGlyph('reload', this.activeInputDevice, this.settings.controllerLayout);
       if (nearSite && this.localTeam === 'alpha' && this.modeState.bomb.status === 'unplanted') {
-        interactPrompt = `Hold [F] to Plant Bomb at Site ${nearSite.id}`;
+        interactPrompt = `Hold [${interactKey}] to Plant Bomb at Site ${nearSite.id}`;
       } else if (
         nearSite &&
         this.localTeam === 'bravo' &&
         this.modeState.bomb.status === 'planted' &&
         this.modeState.bomb.site === nearSite.id
       ) {
-        interactPrompt = `Hold [F] to Defuse Bomb at Site ${nearSite.id}`;
+        interactPrompt = `Hold [${interactKey}] to Defuse Bomb at Site ${nearSite.id}`;
       }
     }
 
-    const hitAge = performance.now() - this.hitMarkerTime;
+    const hitAge = nowMs - this.hitMarkerTime;
     const activeHitMarker = hitAge < 190 ? this.hitMarker : 'none';
     const spreadPx = Math.round(
       THREE.MathUtils.lerp(stats.hipSpread * 9 + this.recoilKickPos * 120, 4, this.adsFactor),
     );
+
+    // Prune expired XP feed items (>4.2s) and expired level-up toast (>4.0s)
+    this.xpFeed = this.xpFeed.filter((item) => nowMs - item.timestamp <= 4200);
+    if (this.levelUpToast && nowMs - this.levelUpToast.timestamp > 4000) {
+      this.levelUpToast = null;
+    }
 
     return {
       health: Math.round(this.playerHealth),
       maxHealth: 100,
       alive: this.playerAlive,
       respawnTimer: Math.max(0, this.respawnTimer),
+      weaponId: weapon.id,
       weaponName: weapon.name,
       weaponClass: weapon.weaponClass,
       slotIndex: this.activeSlot,
@@ -2657,6 +3699,7 @@ export class VanguardFPSEngine {
       reloadProgress: this.isReloading ? 1 - this.reloadTimer / Math.max(0.1, this.reloadDuration) : 0,
       isAds: this.adsFactor > 0.5,
       adsFactor: this.adsFactor,
+      adsZoomFov: stats.adsZoomFov,
       crosshairSpread: spreadPx,
       lethalCount: this.lethalCount,
       lethalName: lethalDef?.name ?? 'Frag',
@@ -2675,6 +3718,8 @@ export class VanguardFPSEngine {
       localTeam: this.localTeam,
       localKills: this.localKills,
       localDeaths: this.localDeaths,
+      localAssists: this.localAssists,
+      localHeadshots: this.localHeadshots,
       localStreak: this.localStreak,
       hitMarker: activeHitMarker,
       hitMarkerTimestamp: this.hitMarkerTime,
@@ -2682,6 +3727,12 @@ export class VanguardFPSEngine {
       damageIndicatorAlpha: this.damageIndicatorAlpha,
       announcement: this.announcement,
       interactPrompt,
+      xpFeed: [...this.xpFeed],
+      levelUpToast: this.levelUpToast ? { ...this.levelUpToast } : null,
+      inputDevice: this.activeInputDevice,
+      controllerConnected: this.controllerConnected,
+      controllerLayout: this.settings.controllerLayout,
+      scoreboardToggleFromGamepad: this.gamepadScoreboardHeld,
       pointerLocked: this.pointerLocked,
       fps: this.currentFps,
       ping: multiplayerNet.getPing(),
@@ -2693,6 +3744,7 @@ export class VanguardFPSEngine {
       mapBounds: this.layout.preset.bounds,
       matchOver: this.modeState.matchOver,
       winner: this.modeState.winner,
+      matchXpSummary: this.matchXpSummary,
     };
   }
 
@@ -2728,6 +3780,13 @@ export class VanguardFPSEngine {
     if (this.envTexture) {
       this.envTexture.dispose();
     }
+    this.bombMesh.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+        else obj.material.dispose();
+      }
+    });
     this.sparkInstanced.geometry.dispose();
     (this.sparkInstanced.material as THREE.Material).dispose();
     this.shellInstanced.geometry.dispose();

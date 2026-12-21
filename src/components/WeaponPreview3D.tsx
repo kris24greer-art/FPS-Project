@@ -1,21 +1,38 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RotateCcw } from 'lucide-react';
 import { WeaponAttachments, WeaponDef } from '../types/game';
 import { buildWeaponViewmodel, BuiltWeaponModel } from '../game/viewmodel';
 
-interface WeaponPreview3DProps {
+export interface WeaponPreview3DProps {
   weapon: WeaponDef;
   attachments: WeaponAttachments;
+  isPreviewing?: boolean;
+  previewLabel?: string;
+  className?: string;
 }
 
+const DEFAULT_ROT_Y = Math.PI * 0.42;
+const DEFAULT_ROT_X = 0.06;
+
 /**
- * Interactive 3D Weapon Turntable Preview for Create-a-Class Armory.
- * Uses on-demand rendering (drag to inspect + instant update on weapon/attachment change)
- * so it stays fast and never competes with the background WebGL context on software WebGL.
+ * Interactive UHD 3D Weapon Turntable Preview for Create-a-Class Armory.
+ * - Mounts a single WebGL context once (never torn down during hover previews).
+ * - Renders at crisp HiDPI pixel ratio `Math.min(window.devicePixelRatio || 1, 2)`.
+ * - Coalesces rapid hover-preview attachment swaps on animation frames and disposes
+ *   previous geometry cleanly with zero flicker.
  */
-export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({ weapon, attachments }) => {
+export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({
+  weapon,
+  attachments,
+  isPreviewing = false,
+  previewLabel,
+  className = 'h-52',
+}) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const lastModelKeyRef = useRef<string>('');
+  const pendingRafRef = useRef<number | null>(null);
   const sceneRef = useRef<{
     renderer: THREE.WebGLRenderer;
     scene: THREE.Scene;
@@ -32,13 +49,18 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({ weapon, attach
     const el = mountRef.current;
     if (!el) return;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+      powerPreference: 'high-performance',
+    });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.25;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-    const w = el.clientWidth || 420;
-    const h = el.clientHeight || 240;
+    renderer.toneMappingExposure = 1.28;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+
+    const w = el.clientWidth || 480;
+    const h = el.clientHeight || 220;
     renderer.setSize(w, h);
     el.appendChild(renderer.domElement);
 
@@ -48,32 +70,50 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({ weapon, attach
     scene.environment = envTex;
     pmrem.dispose();
 
-    const camera = new THREE.PerspectiveCamera(32, w / h, 0.05, 20);
-    camera.position.set(0, 0.13, 1.08);
+    const camera = new THREE.PerspectiveCamera(31, w / h, 0.05, 20);
+    camera.position.set(0, 0.12, 1.06);
     camera.lookAt(0, 0.01, 0);
 
-    const hemi = new THREE.HemisphereLight(0xd0e4ff, 0x262b35, 1.15);
+    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x202633, 1.2);
     scene.add(hemi);
-    const key = new THREE.DirectionalLight(0xfff0d4, 2.5);
-    key.position.set(2.8, 3.4, 2.6);
+
+    const key = new THREE.DirectionalLight(0xfff1d6, 2.7);
+    key.position.set(2.8, 3.5, 2.6);
     scene.add(key);
-    const rim = new THREE.DirectionalLight(0x68b0ff, 1.45);
-    rim.position.set(-2.6, 1.8, -2.4);
+
+    const rim = new THREE.DirectionalLight(0x38bdf8, 1.65);
+    rim.position.set(-2.7, 1.9, -2.5);
     scene.add(rim);
 
-    // Subtle matte turntable pedestal disc with chamfered metallic rim
-    const discGeo = new THREE.CylinderGeometry(0.46, 0.5, 0.024, 36);
+    const warmUnder = new THREE.DirectionalLight(0xf59e0b, 0.55);
+    warmUnder.position.set(0.4, -1.6, 1.2);
+    scene.add(warmUnder);
+
+    // Sleek matte studio turntable pedestal with machined metallic rim ring
+    const discGeo = new THREE.CylinderGeometry(0.47, 0.52, 0.022, 48);
     const discMat = new THREE.MeshStandardMaterial({
-      color: 0x161b24,
-      roughness: 0.52,
-      metalness: 0.48,
+      color: 0x121722,
+      roughness: 0.46,
+      metalness: 0.58,
     });
     const disc = new THREE.Mesh(discGeo, discMat);
-    disc.position.y = -0.22;
+    disc.position.y = -0.215;
     scene.add(disc);
 
+    const ringGeo = new THREE.RingGeometry(0.41, 0.432, 48);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      transparent: true,
+      opacity: 0.34,
+    });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.position.y = -0.202;
+    scene.add(ring);
+
     const holder = new THREE.Group();
-    holder.rotation.y = Math.PI * 0.42;
+    holder.rotation.y = DEFAULT_ROT_Y;
+    holder.rotation.x = DEFAULT_ROT_X;
     scene.add(holder);
 
     const renderOnce = () => {
@@ -86,8 +126,8 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({ weapon, attach
       camera,
       holder,
       model: null,
-      rotY: Math.PI * 0.42,
-      rotX: 0.06,
+      rotY: DEFAULT_ROT_Y,
+      rotX: DEFAULT_ROT_X,
       renderOnce,
     };
 
@@ -106,7 +146,7 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({ weapon, attach
       lastX = e.clientX;
       lastY = e.clientY;
       sceneRef.current.rotY += dx * 0.012;
-      sceneRef.current.rotX = Math.max(-0.45, Math.min(0.45, sceneRef.current.rotX + dy * 0.008));
+      sceneRef.current.rotX = Math.max(-0.48, Math.min(0.48, sceneRef.current.rotX + dy * 0.008));
       sceneRef.current.holder.rotation.y = sceneRef.current.rotY;
       sceneRef.current.holder.rotation.x = sceneRef.current.rotX;
       sceneRef.current.renderOnce();
@@ -122,8 +162,9 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({ weapon, attach
 
     const ro = new ResizeObserver(() => {
       if (!el) return;
-      const nw = el.clientWidth || 420;
-      const nh = el.clientHeight || 240;
+      const nw = el.clientWidth || 480;
+      const nh = el.clientHeight || 220;
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       camera.aspect = nw / nh;
       camera.updateProjectionMatrix();
       renderer.setSize(nw, nh);
@@ -132,6 +173,10 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({ weapon, attach
     ro.observe(el);
 
     return () => {
+      if (pendingRafRef.current !== null) {
+        cancelAnimationFrame(pendingRafRef.current);
+        pendingRafRef.current = null;
+      }
       ro.disconnect();
       dom.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
@@ -142,41 +187,143 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({ weapon, attach
       }
       discGeo.dispose();
       discMat.dispose();
+      ringGeo.dispose();
+      ringMat.dispose();
       envTex.dispose();
       renderer.dispose();
       if (dom.parentNode === el) el.removeChild(dom);
       sceneRef.current = null;
+      lastModelKeyRef.current = '';
     };
   }, []);
 
-  // Swap 3D weapon model whenever weapon or attachments change
+  // Swap 3D weapon model smoothly whenever weapon or any attachment changes (including live hover previews)
   useEffect(() => {
     const ctx = sceneRef.current;
     if (!ctx) return;
 
-    if (ctx.model) {
-      ctx.holder.remove(ctx.model.root);
-      ctx.model.dispose();
-      ctx.model = null;
+    const modelKey = [
+      weapon.id,
+      attachments.optic,
+      attachments.barrel,
+      attachments.muzzle,
+      attachments.grip,
+      attachments.mag,
+      attachments.rearGrip,
+      attachments.camo,
+    ].join('|');
+
+    if (modelKey === lastModelKeyRef.current && ctx.model) {
+      return;
     }
 
-    const built = buildWeaponViewmodel(weapon, attachments);
-    // Center & scale weapon cleanly inside preview frame
-    const scale = weapon.weaponClass === 'Handgun' ? 1.85 : weapon.weaponClass === 'Sniper' ? 0.92 : 1.18;
-    built.root.scale.setScalar(scale);
-    built.root.position.set(0, 0.02, weapon.geometry.barrelLength * 0.35 * scale);
-    ctx.holder.add(built.root);
-    ctx.holder.rotation.y = ctx.rotY;
-    ctx.holder.rotation.x = ctx.rotX;
-    ctx.model = built;
+    if (pendingRafRef.current !== null) {
+      cancelAnimationFrame(pendingRafRef.current);
+    }
+
+    pendingRafRef.current = requestAnimationFrame(() => {
+      pendingRafRef.current = null;
+      const activeCtx = sceneRef.current;
+      if (!activeCtx) return;
+
+      const built = buildWeaponViewmodel(weapon, attachments);
+
+      // Center & scale weapon cleanly inside preview frame, accounting for barrel length mods
+      const barrelMult =
+        attachments.barrel === 'long_heavy'
+          ? 1.18
+          : attachments.barrel === 'short_cqb'
+          ? 0.84
+          : attachments.barrel === 'fluted_match'
+          ? 1.07
+          : 1.0;
+      const scale =
+        weapon.weaponClass === 'Handgun'
+          ? 1.85
+          : weapon.weaponClass === 'Sniper'
+          ? 0.9
+          : weapon.weaponClass === 'LMG'
+          ? 1.04
+          : 1.16;
+
+      built.root.scale.setScalar(scale);
+      built.root.position.set(0, 0.018, weapon.geometry.barrelLength * barrelMult * 0.34 * scale);
+
+      const previousModel = activeCtx.model;
+      activeCtx.holder.add(built.root);
+      activeCtx.holder.rotation.y = activeCtx.rotY;
+      activeCtx.holder.rotation.x = activeCtx.rotX;
+      activeCtx.model = built;
+
+      if (previousModel) {
+        activeCtx.holder.remove(previousModel.root);
+        previousModel.dispose();
+      }
+
+      lastModelKeyRef.current = modelKey;
+      activeCtx.renderOnce();
+    });
+  }, [
+    weapon,
+    attachments.optic,
+    attachments.barrel,
+    attachments.muzzle,
+    attachments.grip,
+    attachments.mag,
+    attachments.rearGrip,
+    attachments.camo,
+  ]);
+
+  const handleResetView = () => {
+    const ctx = sceneRef.current;
+    if (!ctx) return;
+    ctx.rotY = DEFAULT_ROT_Y;
+    ctx.rotX = DEFAULT_ROT_X;
+    ctx.holder.rotation.y = DEFAULT_ROT_Y;
+    ctx.holder.rotation.x = DEFAULT_ROT_X;
     ctx.renderOnce();
-  }, [weapon, attachments]);
+  };
 
   return (
-    <div className="relative w-full h-48 bg-[#0c1017] border border-white/10 rounded overflow-hidden">
-      <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing" data-testid="armory-weapon-preview" />
-      <span className="absolute bottom-2 right-3 text-[11px] text-slate-400 pointer-events-none select-none">
-        Drag to rotate 3D viewmodel
+    <div
+      className={`relative w-full ${className} bg-[#0b0f18] border ${
+        isPreviewing ? 'border-amber-400/60 shadow-[inset_0_0_24px_rgba(245,158,11,0.12)]' : 'border-white/12'
+      } rounded-md overflow-hidden transition-colors`}
+    >
+      {/* Subtle tactical studio radial vignette + corner brackets */}
+      <div
+        className="absolute inset-0 pointer-events-none"
+        style={{
+          background:
+            'radial-gradient(ellipse at 50% 45%, rgba(56,189,248,0.08) 0%, rgba(11,15,24,0.2) 55%, rgba(6,8,14,0.75) 100%)',
+        }}
+      />
+      <div
+        ref={mountRef}
+        className="relative w-full h-full cursor-grab active:cursor-grabbing"
+        data-testid="armory-weapon-preview"
+      />
+
+      {isPreviewing && (
+        <div className="absolute top-2.5 left-3 flex items-center gap-1.5 px-2.5 py-1 rounded bg-amber-500/20 border border-amber-400/50 backdrop-blur-sm text-[11px] font-mono-num font-semibold text-amber-300 pointer-events-none select-none">
+          <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+          PREVIEW{previewLabel ? `: ${previewLabel}` : ''}
+        </div>
+      )}
+
+      <button
+        type="button"
+        onClick={handleResetView}
+        aria-label="Reset 3D camera angle"
+        title="Reset camera angle"
+        className="absolute bottom-2 left-2.5 flex items-center gap-1 px-2 py-1 rounded bg-[#0d1119]/85 hover:bg-[#171f2e] border border-white/12 text-[10px] font-mono-num uppercase tracking-wider text-slate-300 hover:text-white transition-colors cursor-pointer"
+      >
+        <RotateCcw className="w-3 h-3" />
+        Reset
+      </button>
+
+      <span className="absolute bottom-2 right-3 text-[10px] font-mono-num tracking-wider uppercase text-slate-400/90 pointer-events-none select-none">
+        Drag to Orbit · HiDPI 3D
       </span>
     </div>
   );

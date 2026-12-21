@@ -1,12 +1,36 @@
 import React, { useEffect, useState } from 'react';
-import { Pause, RotateCcw, Settings, Volume2, VolumeX } from 'lucide-react';
-import { HudSnapshot, LoadoutSlot } from '../types/game';
+import {
+  Award,
+  Pause,
+  RotateCcw,
+  Settings,
+  Sparkles,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { GAME_MODE_MAP } from '../data/weapons';
+import {
+  canEnterPrestige,
+  getPrestigeTier,
+  getRankTitle,
+  xpRequiredForLevel,
+} from '../game/progression';
+import {
+  CareerProfile,
+  GameSettings,
+  HudSnapshot,
+  LoadoutSlot,
+  MatchXpBreakdown,
+} from '../types/game';
+import { InputGlyph, PrestigeBadge } from './PrestigeEmblem';
 
 interface GameHUDProps {
   hud: HudSnapshot;
   isPaused: boolean;
   isMuted: boolean;
+  settings: GameSettings;
+  profile: CareerProfile;
+  callsign: string;
   loadouts: LoadoutSlot[];
   activeLoadoutIndex: number;
   onToggleMute: () => void;
@@ -14,6 +38,7 @@ interface GameHUDProps {
   onResume: () => void;
   onRestart: () => void;
   onOpenSettings: () => void;
+  onOpenBarracks: () => void;
   onSwitchLoadout: (idx: number) => void;
   onExitToMenu: () => void;
   onRequestLock: () => void;
@@ -30,6 +55,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   hud,
   isPaused,
   isMuted,
+  settings,
+  profile,
+  callsign,
   loadouts,
   activeLoadoutIndex,
   onToggleMute,
@@ -37,6 +65,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onResume,
   onRestart,
   onOpenSettings,
+  onOpenBarracks,
   onSwitchLoadout,
   onExitToMenu,
   onRequestLock,
@@ -54,7 +83,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     return () => window.clearTimeout(timer);
   }, [hud.health, ghostHealth]);
 
-  // Tab scoreboard hold listener
+  // Tab scoreboard hold listener + quick mute
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (e.code === 'Tab') {
@@ -77,6 +106,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
   const modeDef = GAME_MODE_MAP[hud.modeId];
   const isCriticalHp = hud.alive && hud.health <= 32;
+  const effectiveSpread = settings.dynamicCrosshair ? hud.crosshairSpread : 8;
+  const scoreboardVisible = (showScoreboard || hud.scoreboardToggleFromGamepad) && !isPaused && !hud.matchOver;
+  const showPrestige = settings.showPrestigeBadge && profile.showPrestigeBadge;
+  const lowAmmo = hud.ammoInMag <= Math.ceil(hud.magSize * 0.25);
+  const device = hud.inputDevice ?? 'kbm';
+  const layout = hud.controllerLayout ?? settings.controllerLayout;
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none select-none overflow-hidden">
@@ -102,24 +137,24 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* Center Crosshair, Hitmarker & Directional Damage Arc */}
       {hud.alive && !isPaused && !hud.matchOver && (
         <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none">
-          {/* Dynamic Crosshair (fades cleanly during ADS for optic view) */}
+          {/* Dynamic or Static Crosshair (fades cleanly during ADS for optic view) */}
           {hud.adsFactor < 0.72 && (
             <div style={{ opacity: 1 - hud.adsFactor * 1.15 }}>
               <div
                 className="absolute left-1/2 -translate-x-1/2 w-[2px] h-2.5 bg-white shadow"
-                style={{ bottom: `${hud.crosshairSpread}px` }}
+                style={{ bottom: `${effectiveSpread}px` }}
               />
               <div
                 className="absolute left-1/2 -translate-x-1/2 w-[2px] h-2.5 bg-white shadow"
-                style={{ top: `${hud.crosshairSpread}px` }}
+                style={{ top: `${effectiveSpread}px` }}
               />
               <div
                 className="absolute top-1/2 -translate-y-1/2 h-[2px] w-2.5 bg-white shadow"
-                style={{ right: `${hud.crosshairSpread}px` }}
+                style={{ right: `${effectiveSpread}px` }}
               />
               <div
                 className="absolute top-1/2 -translate-y-1/2 h-[2px] w-2.5 bg-white shadow"
-                style={{ left: `${hud.crosshairSpread}px` }}
+                style={{ left: `${effectiveSpread}px` }}
               />
               <div className="w-1 h-1 rounded-full bg-amber-400" />
             </div>
@@ -127,7 +162,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
           {/* Sniper Scope Vignette when ADS with sniper */}
           {hud.adsFactor > 0.78 && hud.weaponClass === 'Sniper' && (
-            <svg viewBox="0 0 240 240" className="w-[340px] h-[340px] -translate-x-1/2 -translate-y-1/2 fixed left-1/2 top-1/2">
+            <svg
+              viewBox="0 0 240 240"
+              className="w-[340px] h-[340px] -translate-x-1/2 -translate-y-1/2 fixed left-1/2 top-1/2"
+            >
               <circle cx="120" cy="120" r="110" fill="none" stroke="rgba(0,0,0,0.92)" strokeWidth="20" />
               <line x1="15" y1="120" x2="225" y2="120" stroke="rgba(20,20,20,0.85)" strokeWidth="1" />
               <line x1="120" y1="15" x2="120" y2="225" stroke="rgba(20,20,20,0.85)" strokeWidth="1" />
@@ -135,11 +173,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </svg>
           )}
 
-          {/* Hitmarker X with crisp scale-in pop (normal = white, headshot = amber, kill = red) */}
-          {hud.hitMarker !== 'none' && (
+          {/* Hitmarker X (respects settings.showHitMarkers) */}
+          {settings.showHitMarkers && hud.hitMarker !== 'none' && (
             <svg
               key={hud.hitMarkerTimestamp}
               viewBox="0 0 40 40"
+              style={{ transform: 'translate(-50%, -50%)' }}
               className="w-10 h-10 fixed left-1/2 top-1/2 hitmarker-pop"
             >
               {(hud.hitMarker === 'kill' || hud.hitMarker === 'headshot') && (
@@ -175,7 +214,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           {/* Directional Damage Arc */}
           {hud.damageIndicatorAlpha > 0.05 && hud.damageIndicatorAngle !== null && (
             <div
-              className="fixed left-1/2 top-1/2 w-28 h-28 -translate-x-1/2 -translate-y-1/2"
+              className="fixed left-1/2 top-1/2 w-28 h-28"
               style={{
                 opacity: hud.damageIndicatorAlpha,
                 transform: `translate(-50%, -50%) rotate(${-hud.damageIndicatorAngle}rad)`,
@@ -195,9 +234,39 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       )}
 
+      {/* LIVE XP FEED (Center-Right tactical popups: +100 KILL, +50 HEADSHOT, +150 CAPTURE) */}
+      {!isPaused && !hud.matchOver && hud.xpFeed && hud.xpFeed.length > 0 && (
+        <div
+          aria-live="polite"
+          className="fixed left-[58%] top-[44%] flex flex-col items-start gap-1.5 pointer-events-none"
+        >
+          {hud.xpFeed.slice(-5).map((item) => {
+            const accentClass =
+              item.accent === 'emerald'
+                ? 'text-emerald-300 border-emerald-400/40'
+                : item.accent === 'sky'
+                ? 'text-sky-300 border-sky-400/40'
+                : item.accent === 'rose'
+                ? 'text-rose-300 border-rose-400/40'
+                : 'text-amber-300 border-amber-400/40';
+            return (
+              <div
+                key={item.id}
+                className={`xp-pop-in flex items-center gap-2 px-2.5 py-1 rounded bg-[#0a0d14]/82 border-l-2 ${accentClass} shadow-md`}
+              >
+                <span className="font-mono-num text-xs font-bold">+{item.amount}</span>
+                <span className="font-display text-xs font-bold uppercase tracking-wider text-slate-100">
+                  {item.label}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* TOP-LEFT: Tactical Radar Minimap */}
       <div className="fixed top-4 left-4 flex flex-col gap-2">
-        <div className="w-36 h-36 bg-[#0b0e14]/88 border border-white/15 rounded relative overflow-hidden">
+        <div className="w-36 h-36 tac-hud-plate rounded relative overflow-hidden">
           <svg viewBox="0 0 120 120" className="w-full h-full">
             <g stroke="rgba(255,255,255,0.08)" strokeWidth="0.6">
               <line x1="0" y1="40" x2="120" y2="40" />
@@ -223,7 +292,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   z.owner === 'alpha' ? '#38bdf8' : z.owner === 'bravo' ? '#f97316' : '#f59e0b';
                 return (
                   <g key={z.id}>
-                    <circle cx={nx} cy={nz} r="6.5" fill={color} fillOpacity="0.24" stroke={color} strokeWidth="1" />
+                    <circle
+                      cx={nx}
+                      cy={nz}
+                      r="6.5"
+                      fill={color}
+                      fillOpacity="0.24"
+                      stroke={color}
+                      strokeWidth="1"
+                    />
                     <text x={nx} y={nz + 3} fontSize="7" fontWeight="700" fill="#ffffff" textAnchor="middle">
                       {z.id.replace('HP', '')}
                     </text>
@@ -234,7 +311,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             {/* Operator blips */}
             {hud.minimapBlips.map((b) => {
               if (!b.alive) return null;
-              // Show friendly teammates always, enemies when firing or nearby
               if (!b.isLocal && b.team !== hud.localTeam && !b.isFiring) return null;
               const nx =
                 ((b.x - hud.mapBounds.minX) /
@@ -270,9 +346,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       </div>
 
-      {/* TOP-CENTER: Scoreboard Strip, Timer & Objective Zones */}
+      {/* TOP-CENTER: Scoreboard Strip, Timer, Objectives, Announcement & In-Match Level Up Toast */}
       <div className="fixed top-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5">
-        <div className="flex items-center gap-4 px-5 py-2 bg-[#0b0e14]/90 border border-white/12 rounded">
+        <div className="tac-hud-plate flex items-center gap-4 px-5 py-2 rounded">
           <div className="flex items-baseline gap-2">
             <span className="text-[11px] font-bold text-sky-400 uppercase">Alpha</span>
             <span className="font-mono-num text-2xl font-bold text-white" data-testid="hud-alpha-score">
@@ -308,7 +384,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               .map((z) => (
                 <div
                   key={z.id}
-                  className="flex items-center gap-1.5 px-2.5 py-0.5 bg-[#0b0e14]/88 border border-white/12 rounded text-[11px] font-mono-num"
+                  className="tac-hud-plate flex items-center gap-1.5 px-2.5 py-0.5 rounded text-[11px] font-mono-num"
                 >
                   <span
                     className={`font-bold ${
@@ -333,8 +409,31 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
         {/* Announcement Banner */}
         {hud.announcement && (
-          <div className="mt-1 px-4 py-1.5 bg-[#0b0e14]/92 border border-amber-400/50 rounded text-xs font-display font-bold tracking-widest uppercase text-amber-300">
+          <div className="mt-1 px-4 py-1.5 bg-[#0b0e14]/92 border border-amber-400/50 rounded text-xs font-display font-bold tracking-widest uppercase text-amber-300 shadow-lg">
             {hud.announcement}
+          </div>
+        )}
+
+        {/* IN-MATCH LEVEL UP TOAST */}
+        {hud.levelUpToast && !hud.matchOver && (
+          <div
+            key={hud.levelUpToast.timestamp}
+            className="levelup-toast-in mt-2 px-5 py-2.5 rounded-md bg-gradient-to-r from-[#141a28]/95 via-[#1f2433]/95 to-[#141a28]/95 border border-amber-400/75 shadow-[0_12px_36px_-8px_rgba(245,158,11,0.5)] flex items-center gap-3.5"
+          >
+            <PrestigeBadge
+              prestige={hud.levelUpToast.prestige}
+              level={hud.levelUpToast.level}
+              size="md"
+            />
+            <div className="flex flex-col">
+              <span className="text-[10px] font-mono-num font-bold uppercase tracking-[0.2em] text-amber-300 flex items-center gap-1">
+                <Sparkles className="w-3 h-3" />
+                Rank Up Promoted
+              </span>
+              <span className="font-display text-2xl font-bold uppercase tracking-wider text-white leading-tight">
+                Level {hud.levelUpToast.level} · {getRankTitle(hud.levelUpToast.level)}
+              </span>
+            </div>
           </div>
         )}
       </div>
@@ -342,6 +441,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* TOP-RIGHT: Compact Utility Controls + Floating Kill Feed */}
       <div className="fixed top-4 right-4 flex flex-col items-end gap-2">
         <div className="flex items-center gap-1.5 pointer-events-auto">
+          <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 tac-hud-plate rounded text-[10px] font-mono-num text-slate-400">
+            <InputGlyph action="scoreboard" device={device} layout={layout} />
+            <span>Scores</span>
+          </div>
           <button
             type="button"
             tabIndex={-1}
@@ -350,7 +453,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               onToggleMute();
             }}
             aria-label={isMuted ? 'Unmute Audio' : 'Mute Audio'}
-            className="p-2 bg-[#0b0e14]/88 hover:bg-[#19202e] border border-white/12 rounded text-slate-200 transition-colors cursor-pointer"
+            className="p-2 tac-hud-plate hover:bg-[#19202e] rounded text-slate-200 transition-colors cursor-pointer"
           >
             {isMuted ? <VolumeX className="w-4 h-4 text-red-400" /> : <Volume2 className="w-4 h-4" />}
           </button>
@@ -362,34 +465,56 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               onPause();
             }}
             aria-label="Pause Match"
-            className="p-2 bg-[#0b0e14]/88 hover:bg-[#19202e] border border-white/12 rounded text-slate-200 transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 tac-hud-plate hover:bg-[#19202e] rounded text-slate-200 transition-colors cursor-pointer"
           >
-            <Pause className="w-4 h-4" />
+            <Pause className="w-3.5 h-3.5" />
+            <InputGlyph action="pause" device={device} layout={layout} />
           </button>
         </div>
 
-        {/* Kill Feed */}
-        <div className="flex flex-col items-end gap-1 mt-1">
-          {hud.killFeed.map((kf) => (
-            <div
-              key={kf.id}
-              className="px-2.5 py-1 bg-[#0b0e14]/82 border border-white/10 rounded text-[11px] flex items-center gap-1.5"
-            >
-              <span className={kf.killerTeam === 'alpha' ? 'text-sky-400 font-semibold' : 'text-orange-400 font-semibold'}>
-                {kf.killerName}
-              </span>
-              <span className="text-slate-400">
-                [{kf.weaponName}{kf.headshot ? ' HS' : ''}]
-              </span>
-              <span className={kf.victimTeam === 'alpha' ? 'text-sky-300' : 'text-orange-300'}>
-                {kf.victimName}
-              </span>
-            </div>
-          ))}
-        </div>
+        {/* Kill Feed (respects settings.showKillFeed) */}
+        {settings.showKillFeed && (
+          <div className="flex flex-col items-end gap-1 mt-1">
+            {hud.killFeed.map((kf) => {
+              const isLocalKiller = kf.killerName === callsign;
+              const killerPrestige = isLocalKiller ? profile.prestige : kf.killerPrestige;
+              const showKillerBadge =
+                showPrestige && (isLocalKiller || (killerPrestige !== undefined && killerPrestige > 0));
+
+              return (
+                <div
+                  key={kf.id}
+                  className="px-2.5 py-1 bg-[#0b0e14]/84 border border-white/10 rounded text-[11px] flex items-center gap-1.5 shadow"
+                >
+                  {showKillerBadge && (
+                    <PrestigeBadge
+                      prestige={killerPrestige ?? 0}
+                      level={isLocalKiller ? profile.level : undefined}
+                      size="xs"
+                    />
+                  )}
+                  <span
+                    className={
+                      kf.killerTeam === 'alpha' ? 'text-sky-400 font-semibold' : 'text-orange-400 font-semibold'
+                    }
+                  >
+                    {kf.killerName}
+                  </span>
+                  <span className="text-slate-400">
+                    [{kf.weaponName}
+                    {kf.headshot ? ' HS' : ''}]
+                  </span>
+                  <span className={kf.victimTeam === 'alpha' ? 'text-sky-300' : 'text-orange-300'}>
+                    {kf.victimName}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
-      {/* CENTER-LOWER: Interactive Prompts (Pointer Lock click hint / S&D Bomb Hold / Respawn / Reload) */}
+      {/* CENTER-LOWER: Interactive Prompts (Pointer Lock / S&D Bomb Hold / Respawn / Reload) */}
       <div className="fixed bottom-28 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2">
         {!hud.alive && !hud.matchOver && (
           <div className="px-5 py-2.5 bg-[#0b0e14]/92 border border-red-500/40 rounded text-center">
@@ -405,10 +530,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         )}
 
         {hud.interactPrompt && (
-          <div className="px-4 py-2 bg-[#0b0e14]/92 border border-amber-400/50 rounded text-xs font-semibold text-amber-300">
-            {hud.interactPrompt}
+          <div className="px-4 py-2 bg-[#0b0e14]/92 border border-amber-400/50 rounded text-xs font-semibold text-amber-300 flex flex-col items-center gap-1.5">
+            <div className="flex items-center gap-2">
+              <InputGlyph action="reload" device={device} layout={layout} />
+              <span>{hud.interactPrompt}</span>
+            </div>
             {hud.bomb.actionProgress > 0.02 && (
-              <div className="w-44 h-1.5 bg-white/15 rounded mt-1.5 overflow-hidden">
+              <div className="w-44 h-1.5 bg-white/15 rounded overflow-hidden">
                 <div
                   className="h-full bg-amber-400"
                   style={{ width: `${Math.round(hud.bomb.actionProgress * 100)}%` }}
@@ -432,20 +560,30 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         )}
 
-        {!hud.pointerLocked && hud.alive && !isPaused && !hud.matchOver && (
+        {!hud.isReloading && lowAmmo && hud.alive && hud.reserveAmmo > 0 && !isPaused && !hud.matchOver && (
+          <div className="px-3 py-1 bg-[#0b0e14]/86 border border-amber-400/45 rounded flex items-center gap-1.5 text-[11px] font-semibold text-amber-300">
+            <InputGlyph action="reload" device={device} layout={layout} />
+            <span>Reload</span>
+          </div>
+        )}
+
+        {!hud.pointerLocked && hud.alive && !isPaused && !hud.matchOver && device === 'kbm' && (
           <button
             type="button"
             onClick={onRequestLock}
-            className="pointer-events-auto px-4 py-1.5 bg-[#0b0e14]/90 hover:bg-[#171d2a] border border-amber-400/40 rounded text-xs text-amber-200 cursor-pointer"
+            className="pointer-events-auto px-4 py-1.5 bg-[#0b0e14]/90 hover:bg-[#171d2a] border border-amber-400/40 rounded text-xs text-amber-200 cursor-pointer flex items-center gap-2"
           >
-            Click arena to lock mouse aim · Esc Pause
+            <span>Click arena to lock mouse aim</span>
+            <span className="text-slate-500">·</span>
+            <InputGlyph action="pause" device={device} layout={layout} />
+            <span>Pause</span>
           </button>
         )}
       </div>
 
       {/* BOTTOM-LEFT: Health Bar with Trailing Damage Ghost & Personal K/D */}
-      <div className="fixed bottom-5 left-5 flex flex-col gap-1.5 min-w-[210px]">
-        <div className="flex items-baseline justify-between px-1">
+      <div className="fixed bottom-5 left-5 flex flex-col gap-1.5 min-w-[224px] tac-hud-plate rounded px-3.5 py-2.5">
+        <div className="flex items-baseline justify-between">
           <div className="flex items-baseline gap-2">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">HP</span>
             <span
@@ -459,6 +597,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
           <span className="text-xs font-mono-num text-slate-400">
             {hud.localKills}K / {hud.localDeaths}D
+            {hud.localAssists > 0 ? ` / ${hud.localAssists}A` : ''}
           </span>
         </div>
         <div className="relative h-2.5 bg-[#0b0e14]/90 border border-white/15 rounded-sm overflow-hidden">
@@ -475,12 +614,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       </div>
 
-      {/* BOTTOM-RIGHT: Weapon, Ammo Counter & Lethal/Tactical Equipment */}
-      <div className="fixed bottom-5 right-5 flex flex-col items-end gap-1.5 bg-[#0b0e14]/88 border border-white/12 rounded px-4 py-3">
+      {/* BOTTOM-RIGHT: Weapon, Ammo Counter & Lethal/Tactical Equipment (with auto InputGlyphs) */}
+      <div className="fixed bottom-5 right-5 flex flex-col items-end gap-1.5 tac-hud-plate rounded px-4 py-3">
         <div className="flex items-baseline gap-2">
           <span
             className={`font-mono-num text-3xl font-bold leading-none ${
-              hud.ammoInMag <= Math.ceil(hud.magSize * 0.25) ? 'text-amber-400' : 'text-white'
+              lowAmmo ? 'text-amber-400' : 'text-white'
             }`}
             data-testid="hud-ammo"
           >
@@ -488,24 +627,47 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </span>
           <span className="font-mono-num text-sm text-slate-400">/ {hud.reserveAmmo}</span>
         </div>
-        <div className="text-xs font-semibold text-slate-200">
-          [{hud.slotIndex + 1}] {hud.weaponName}
-        </div>
-        <div className="flex items-center gap-3 text-[11px] text-slate-400 pt-1 border-t border-white/10">
-          <span className={hud.lethalCount > 0 ? 'text-slate-200' : 'text-slate-500'}>
-            [Q] {hud.lethalName} ×{hud.lethalCount}
+        <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+          <InputGlyph action="swap" device={device} layout={layout} />
+          <span>{hud.weaponName}</span>
+          <span className="text-[10px] font-mono-num text-slate-400">
+            ({hud.slotIndex === 0 ? 'PRI' : 'SEC'})
           </span>
-          <span>·</span>
-          <span className={hud.tacticalCount > 0 ? 'text-slate-200' : 'text-slate-500'}>
-            [E] {hud.tacticalName} ×{hud.tacticalCount}
+        </div>
+        <div className="flex items-center gap-3 text-[11px] text-slate-400 pt-1.5 border-t border-white/10">
+          <span
+            className={`inline-flex items-center gap-1.5 ${
+              hud.lethalCount > 0 ? 'text-slate-200' : 'text-slate-500'
+            }`}
+          >
+            <InputGlyph action="lethal" device={device} layout={layout} />
+            <span>
+              {hud.lethalName} ×{hud.lethalCount}
+            </span>
+          </span>
+          <span className="text-slate-600">·</span>
+          <span
+            className={`inline-flex items-center gap-1.5 ${
+              hud.tacticalCount > 0 ? 'text-slate-200' : 'text-slate-500'
+            }`}
+          >
+            <InputGlyph action="tactical" device={device} layout={layout} />
+            <span>
+              {hud.tacticalName} ×{hud.tacticalCount}
+            </span>
           </span>
         </div>
       </div>
 
-      {/* TAB SCOREBOARD OVERLAY */}
-      {showScoreboard && !isPaused && !hud.matchOver && (
+      {/* TAB / GAMEPAD VIEW SCOREBOARD OVERLAY */}
+      {scoreboardVisible && (
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/65 p-6">
-          <ScoreboardTable hud={hud} />
+          <ScoreboardTable
+            hud={hud}
+            profile={profile}
+            callsign={callsign}
+            showPrestige={showPrestige}
+          />
         </div>
       )}
 
@@ -517,14 +679,17 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           aria-modal="true"
           aria-label="Match Paused"
         >
-          <div className="w-full max-w-md bg-[#11151f] border border-white/12 rounded-md p-6 flex flex-col gap-4 shadow-2xl">
-            <div>
-              <h2 className="font-display text-3xl font-bold uppercase tracking-wider text-white">
-                Match Paused
-              </h2>
-              <p className="text-xs text-slate-400 mt-0.5">
-                {hud.mapName} · {modeDef?.name}
-              </p>
+          <div className="tac-panel w-full max-w-md rounded-md p-6 flex flex-col gap-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="font-display text-3xl font-bold uppercase tracking-wider text-white">
+                  Match Paused
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  {hud.mapName} · {modeDef?.name}
+                </p>
+              </div>
+              <InputGlyph action="pause" device={device} layout={layout} />
             </div>
 
             {/* Quick Loadout Switch */}
@@ -536,7 +701,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 id="pause-loadout"
                 value={activeLoadoutIndex}
                 onChange={(e) => onSwitchLoadout(Number(e.target.value))}
-                className="bg-[#181f2c] border border-white/15 rounded px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
+                className="bg-[#151c29] border border-white/15 rounded px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
               >
                 {loadouts.map((l, i) => (
                   <option key={l.id} value={i}>
@@ -559,7 +724,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 onClick={onOpenSettings}
                 className="w-full py-2.5 bg-[#171d29] hover:bg-[#202838] border border-white/12 text-slate-100 text-xs font-semibold rounded flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
-                <Settings className="w-3.5 h-3.5" />
+                <Settings className="w-3.5 h-3.5 text-amber-400" />
                 Settings
               </button>
               <button
@@ -585,40 +750,57 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* MATCH COMPLETE / GAME OVER MODAL */}
       {hud.matchOver && (
         <div
-          className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4 pointer-events-auto"
+          className="fixed inset-0 z-40 flex items-center justify-center bg-black/82 p-4 pointer-events-auto overflow-y-auto"
           role="dialog"
           aria-modal="true"
           aria-label="Match Complete"
         >
-          <div className="w-full max-w-2xl bg-[#11151f] border border-white/12 rounded-md p-6 flex flex-col gap-5 shadow-2xl">
-            <div className="flex items-center justify-between">
+          <div className="tac-panel w-full max-w-2xl rounded-md p-6 flex flex-col gap-4 my-auto max-h-[92dvh] overflow-y-auto">
+            <div className="flex items-center justify-between gap-4">
               <div>
-                <h2 className="font-display text-4xl font-bold uppercase tracking-wider text-amber-400">
-                  {hud.winner === hud.localTeam || hud.winner === hud.scoreboard[0]?.name
+                <h2 className="font-display text-4xl font-bold uppercase tracking-wider text-amber-400 leading-none">
+                  {hud.winner === hud.localTeam || hud.winner === callsign
                     ? 'Victory'
                     : hud.winner === 'draw'
                     ? 'Match Draw'
                     : 'Defeat'}
                 </h2>
-                <p className="text-xs text-slate-400 mt-0.5">
+                <p className="text-xs text-slate-400 mt-1">
                   {hud.mapName} · {modeDef?.name} · Final Score {hud.alphaScore} – {hud.bravoScore}
                 </p>
               </div>
               <div className="flex gap-5 font-mono-num text-right">
                 <div>
-                  <div className="text-[11px] text-slate-400">KILLS</div>
+                  <div className="text-[10px] text-slate-400">KILLS</div>
                   <div className="text-2xl font-bold text-white">{hud.localKills}</div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-slate-400">DEATHS</div>
+                  <div className="text-[10px] text-slate-400">DEATHS</div>
                   <div className="text-2xl font-bold text-white">{hud.localDeaths}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-slate-400">HS</div>
+                  <div className="text-2xl font-bold text-amber-300">{hud.localHeadshots}</div>
                 </div>
               </div>
             </div>
 
-            <ScoreboardTable hud={hud} compact />
+            {/* POST-MATCH XP SUMMARY BAR */}
+            <PostMatchXpCard
+              summary={hud.matchXpSummary}
+              profile={profile}
+              onOpenBarracks={onOpenBarracks}
+            />
 
-            <div className="flex items-center justify-end gap-3 pt-2">
+            <ScoreboardTable
+              hud={hud}
+              profile={profile}
+              callsign={callsign}
+              showPrestige={showPrestige}
+              compact
+            />
+
+            <div className="flex items-center justify-end gap-3 pt-1">
               <button
                 type="button"
                 onClick={onExitToMenu}
@@ -642,11 +824,142 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   );
 };
 
-const ScoreboardTable: React.FC<{ hud: HudSnapshot; compact?: boolean }> = ({ hud, compact }) => {
+const PostMatchXpCard: React.FC<{
+  summary: MatchXpBreakdown | null;
+  profile: CareerProfile;
+  onOpenBarracks: () => void;
+}> = ({ summary, profile, onOpenBarracks }) => {
+  const endLevel = summary?.endLevel ?? profile.level;
+  const endXp = summary?.endXp ?? profile.xp;
+  const xpNeeded = xpRequiredForLevel(endLevel);
+  const startPct =
+    summary && summary.startLevel === endLevel
+      ? Math.max(0, Math.min(100, (summary.startXp / Math.max(1, xpNeeded)) * 100))
+      : 0;
+  const endPct = Math.max(0, Math.min(100, (endXp / Math.max(1, xpNeeded)) * 100));
+
+  const [barWidth, setBarWidth] = useState(startPct);
+
+  useEffect(() => {
+    setBarWidth(startPct);
+    const frame = window.requestAnimationFrame(() => {
+      window.setTimeout(() => setBarWidth(endPct), 80);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [startPct, endPct]);
+
+  const prestigeReady = canEnterPrestige(profile);
+  const prestigeTier = getPrestigeTier(profile.prestige);
+  const rankTitle = getRankTitle(endLevel);
+
+  return (
+    <div className="bg-[#0c1018] border border-white/10 rounded p-4 flex flex-col gap-3">
+      {/* Header row: Emblem, Level & Rank, Total XP earned */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <PrestigeBadge prestige={profile.prestige} level={endLevel} size="md" />
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="font-display text-lg font-bold uppercase tracking-wider text-white">
+                Level {endLevel} · {rankTitle}
+              </span>
+              {summary?.leveledUp && (
+                <span className="px-1.5 py-0.5 text-[10px] font-mono-num font-bold uppercase rounded bg-amber-500/20 text-amber-300 border border-amber-400/40">
+                  Leveled Up!
+                </span>
+              )}
+            </div>
+            <div className="text-[11px] text-slate-400">
+              {prestigeTier ? `Prestige ${profile.prestige} · ${prestigeTier.name}` : 'Career Progression'}
+            </div>
+          </div>
+        </div>
+        <div className="text-right font-mono-num">
+          <div className="text-[10px] uppercase text-slate-400">Match XP Earned</div>
+          <div className="text-xl font-bold text-amber-400">
+            +{(summary?.totalXpEarned ?? 0).toLocaleString()} XP
+          </div>
+        </div>
+      </div>
+
+      {/* Animated Level XP Fill Bar */}
+      <div>
+        <div className="relative h-3 bg-white/10 rounded-full overflow-hidden border border-white/10">
+          <div
+            className="relative h-full bg-gradient-to-r from-amber-600 via-amber-400 to-yellow-300 rounded-full transition-all duration-700 ease-out overflow-hidden"
+            style={{ width: `${barWidth}%` }}
+          >
+            <div className="xp-bar-sheen absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-white/45 to-transparent" />
+          </div>
+        </div>
+        <div className="flex items-center justify-between text-[11px] font-mono-num text-slate-400 mt-1">
+          <span>
+            {endXp.toLocaleString()} / {xpNeeded.toLocaleString()} XP
+          </span>
+          <span>{Math.round(endPct)}% to Next Rank</span>
+        </div>
+      </div>
+
+      {/* XP Breakdown Chips */}
+      {summary && summary.items.length > 0 && (
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 pt-1 border-t border-white/8">
+          {summary.items.map((item) => (
+            <div
+              key={item.label}
+              className="flex items-center justify-between gap-2 px-2.5 py-1 rounded bg-white/[0.03] border border-white/6 text-[11px]"
+            >
+              <span className="text-slate-300 truncate">
+                {item.label}
+                {item.count > 1 ? ` ×${item.count}` : ''}
+              </span>
+              <span className="font-mono-num font-bold text-amber-300 shrink-0">
+                +{item.xp}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Prestige Ready Banner */}
+      {prestigeReady && (
+        <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded bg-gradient-to-r from-amber-500/20 via-yellow-500/15 to-amber-500/20 border border-amber-400/60">
+          <div className="flex items-center gap-2 text-amber-200">
+            <Award className="w-4 h-4 text-amber-400 shrink-0" />
+            <div>
+              <div className="font-display text-sm font-bold uppercase tracking-wider text-amber-300">
+                Prestige Ready — Level 55 Max XP Reached
+              </div>
+              <div className="text-[11px] text-amber-100/80">
+                Enter Prestige {profile.prestige + 1} in Barracks to unlock your next Prestige Emblem!
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenBarracks}
+            className="px-3.5 py-1.5 bg-amber-400 hover:bg-amber-300 text-[#0b0d10] text-xs font-bold uppercase tracking-wider rounded transition-colors cursor-pointer shrink-0"
+          >
+            Open Barracks
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const ScoreboardTable: React.FC<{
+  hud: HudSnapshot;
+  profile: CareerProfile;
+  callsign: string;
+  showPrestige: boolean;
+  compact?: boolean;
+}> = ({ hud, profile, callsign, showPrestige, compact }) => {
   const sorted = [...hud.scoreboard].sort((a, b) => b.kills - a.kills || b.score - a.score);
   return (
-    <div className={`w-full ${compact ? '' : 'max-w-2xl'} bg-[#10141d] border border-white/12 rounded overflow-hidden`}>
-      <div className="px-4 py-2.5 bg-[#0c0f16] border-b border-white/10 flex items-center justify-between text-xs">
+    <div
+      className={`w-full ${compact ? '' : 'max-w-2xl'} bg-[#0f141e] border border-white/12 rounded overflow-hidden`}
+    >
+      <div className="px-4 py-2.5 bg-[#0b0e15] border-b border-white/10 flex items-center justify-between text-xs">
         <span className="font-display text-base font-bold uppercase tracking-wider text-white">
           Scoreboard · {hud.mapName}
         </span>
@@ -654,31 +967,49 @@ const ScoreboardTable: React.FC<{ hud: HudSnapshot; compact?: boolean }> = ({ hu
           Alpha {hud.alphaScore} — Bravo {hud.bravoScore}
         </span>
       </div>
-      <div className="max-h-64 overflow-y-auto">
+      <div className="max-h-56 overflow-y-auto">
         <table className="w-full text-left text-xs">
           <thead className="text-[11px] text-slate-400 border-b border-white/10">
             <tr>
               <th className="px-4 py-2">Operator</th>
               <th className="px-3 py-2">Squad</th>
               <th className="px-3 py-2 text-right">K</th>
+              <th className="px-3 py-2 text-right">A</th>
               <th className="px-3 py-2 text-right">D</th>
               <th className="px-4 py-2 text-right">Score</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-white/5 font-mono-num">
-            {sorted.map((p) => (
-              <tr key={p.id} className="text-slate-200">
-                <td className="px-4 py-2 font-sans font-medium">
-                  {p.name} {p.isBot ? '(BOT)' : ''}
-                </td>
-                <td className={`px-3 py-2 font-bold uppercase ${p.team === 'alpha' ? 'text-sky-400' : 'text-orange-400'}`}>
-                  {p.team}
-                </td>
-                <td className="px-3 py-2 text-right">{p.kills}</td>
-                <td className="px-3 py-2 text-right">{p.deaths}</td>
-                <td className="px-4 py-2 text-right text-amber-300">{p.score}</td>
-              </tr>
-            ))}
+            {sorted.map((p) => {
+              const isLocal = !p.isBot && p.name === callsign;
+              const pPrestige = isLocal ? profile.prestige : p.prestige ?? 0;
+              const pLevel = isLocal ? profile.level : p.level ?? 1;
+              return (
+                <tr key={p.id} className={isLocal ? 'bg-amber-500/8 text-white' : 'text-slate-200'}>
+                  <td className="px-4 py-2 font-sans font-medium">
+                    <div className="flex items-center gap-2">
+                      {showPrestige && !p.isBot && (
+                        <PrestigeBadge prestige={pPrestige} level={pLevel} size="xs" />
+                      )}
+                      <span>
+                        {p.name} {p.isBot ? '(BOT)' : ''}
+                      </span>
+                    </div>
+                  </td>
+                  <td
+                    className={`px-3 py-2 font-bold uppercase ${
+                      p.team === 'alpha' ? 'text-sky-400' : 'text-orange-400'
+                    }`}
+                  >
+                    {p.team}
+                  </td>
+                  <td className="px-3 py-2 text-right">{p.kills}</td>
+                  <td className="px-3 py-2 text-right text-slate-400">{p.assists}</td>
+                  <td className="px-3 py-2 text-right">{p.deaths}</td>
+                  <td className="px-4 py-2 text-right text-amber-300">{p.score}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

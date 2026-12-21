@@ -13,6 +13,9 @@ export interface ZoneVisual {
 export interface BuiltMapScene {
   group: THREE.Group;
   zoneVisuals: ZoneVisual[];
+  dustPoints?: THREE.Points;
+  fixtureLights: THREE.PointLight[];
+  updateAtmosphere: (dt: number, fogParticles: boolean, dynamicLighting: boolean) => void;
   dispose: () => void;
 }
 
@@ -203,11 +206,14 @@ export function buildMap3D(
   layout: MapLayoutData,
   maxAnisotropy: number,
   enableShadows: boolean,
+  dynamicLighting = true,
+  fogParticles = true,
 ): BuiltMapScene {
   const group = new THREE.Group();
   const matBundle: MaterialBundle = createProceduralMaterials(maxAnisotropy);
   const geometries: THREE.BufferGeometry[] = [];
   const extraMaterials: THREE.Material[] = [];
+  const extraTextures: THREE.Texture[] = [];
   const rand = mulberry32(layout.preset.seed * 131 + 7);
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
@@ -217,6 +223,10 @@ export function buildMap3D(
   const trackMat = <T extends THREE.Material>(m: T): T => {
     extraMaterials.push(m);
     return m;
+  };
+  const trackTex = <T extends THREE.Texture>(t: T): T => {
+    extraTextures.push(t);
+    return t;
   };
 
   const { preset, colliders, zones, landmarks } = layout;
@@ -614,12 +624,45 @@ export function buildMap3D(
     zoneVisuals.push({ id: z.id, ringMesh, beaconMesh, material: mat });
   }
 
+  // 8. Strategic Biome-Matched Dynamic Fixture PointLights + Emissive Light Housings (4-6 per map)
+  const fixtureResult = buildBiomeFixtureLights(
+    group,
+    layout,
+    darkSteelMat,
+    galvSteelMat,
+    trackGeo,
+    trackMat,
+    dynamicLighting,
+  );
+
+  // 9. Biome-Tuned Atmospheric Dust Motes / Snow Flurries / Ash Particles (THREE.Points)
+  const atmosphereResult = buildAtmosphericParticles(
+    layout,
+    trackGeo,
+    trackMat,
+    trackTex,
+    rand,
+    fogParticles,
+  );
+  group.add(atmosphereResult.dustPoints);
+
+  let atmosphereClock = 0;
+  const updateAtmosphere = (dt: number, showFogParticles: boolean, useDynamicLighting: boolean) => {
+    atmosphereClock += dt;
+    atmosphereResult.step(dt, atmosphereClock, showFogParticles);
+    fixtureResult.updateLights(atmosphereClock, useDynamicLighting);
+  };
+
   return {
     group,
     zoneVisuals,
+    dustPoints: atmosphereResult.dustPoints,
+    fixtureLights: fixtureResult.fixtureLights,
+    updateAtmosphere,
     dispose: () => {
       geometries.forEach((g) => g.dispose());
       extraMaterials.forEach((m) => m.dispose());
+      extraTextures.forEach((t) => t.dispose());
       matBundle.dispose();
     },
   };
@@ -1366,6 +1409,512 @@ function buildLandmark(
   }
 
   group.add(g);
+}
+
+interface FixtureSpec {
+  x: number;
+  z: number;
+  height: number;
+  color: number;
+  intensity: number;
+  distance: number;
+  decay: number;
+  style: 'floodlight' | 'porch' | 'brazier' | 'warehouse_bay' | 'neon_pylon' | 'beacon';
+  flickerAmp?: number;
+  flickerSpeed?: number;
+}
+
+function findFixtureMountBase(
+  x: number,
+  z: number,
+  colliders: MapBoxCollider[],
+): { baseY: number; isRoofMount: boolean } {
+  let highestTop = 0;
+  for (let i = 0; i < colliders.length; i++) {
+    const c = colliders[i];
+    if (c.h < 1.2) continue;
+    const hw = c.w * 0.5 + 0.35;
+    const hd = c.d * 0.5 + 0.35;
+    if (x >= c.x - hw && x <= c.x + hw && z >= c.z - hd && z <= c.z + hd) {
+      const top = c.y + c.h;
+      if (top > highestTop) highestTop = top;
+    }
+  }
+  return { baseY: highestTop, isRoofMount: highestTop > 0.1 };
+}
+
+/**
+ * Places 4-6 strategic biome-tuned dynamic PointLights with matching emissive architectural
+ * light-housing geometry (dockyard floodlights, porch lamps, bazaar braziers, industrial bay lights,
+ * concourse neons, arctic/coastal beacons) that toggle cleanly via settings.dynamicLighting.
+ */
+function buildBiomeFixtureLights(
+  group: THREE.Group,
+  layout: MapLayoutData,
+  darkSteelMat: THREE.Material,
+  galvSteelMat: THREE.Material,
+  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
+  trackMat: <T extends THREE.Material>(m: T) => T,
+  initialEnabled: boolean,
+): {
+  fixtureLights: THREE.PointLight[];
+  updateLights: (timeSec: number, enabled: boolean) => void;
+} {
+  const { preset, colliders } = layout;
+  const spanX = preset.bounds.maxX - preset.bounds.minX;
+  const spanZ = preset.bounds.maxZ - preset.bounds.minZ;
+
+  const specs: FixtureSpec[] = [];
+
+  if (preset.id === 'ironbox') {
+    // North Sea Port dockyard warm sodium floodlights + cool deck safety worklights
+    const qx = spanX * 0.35;
+    const qz = spanZ * 0.35;
+    specs.push(
+      { x: -qx, z: -qz, height: 6.8, color: 0xffb85c, intensity: 28, distance: 28, decay: 1.55, style: 'floodlight' },
+      { x: qx, z: -qz, height: 6.8, color: 0xffb85c, intensity: 28, distance: 28, decay: 1.55, style: 'floodlight' },
+      { x: qx, z: qz, height: 6.8, color: 0xffb85c, intensity: 28, distance: 28, decay: 1.55, style: 'floodlight' },
+      { x: -qx, z: qz, height: 6.8, color: 0xffb85c, intensity: 28, distance: 28, decay: 1.55, style: 'floodlight' },
+      { x: -spanX * 0.42, z: 0, height: 5.2, color: 0x7dd3fc, intensity: 16, distance: 20, decay: 1.6, style: 'beacon' },
+      { x: spanX * 0.42, z: 0, height: 5.2, color: 0x7dd3fc, intensity: 16, distance: 20, decay: 1.6, style: 'beacon' },
+    );
+  } else if (preset.id === 'culdesac') {
+    // Suburban street & warm residential porch lamps
+    const sx = spanX * 0.28;
+    const sz = spanZ * 0.32;
+    specs.push(
+      { x: -sx, z: -sz, height: 4.5, color: 0xffd088, intensity: 22, distance: 24, decay: 1.6, style: 'porch' },
+      { x: 0, z: -spanZ * 0.36, height: 5.0, color: 0xffd89c, intensity: 24, distance: 25, decay: 1.6, style: 'porch' },
+      { x: sx, z: -sz, height: 4.5, color: 0xffd088, intensity: 22, distance: 24, decay: 1.6, style: 'porch' },
+      { x: -sx, z: sz, height: 4.5, color: 0xffd088, intensity: 22, distance: 24, decay: 1.6, style: 'porch' },
+      { x: 0, z: spanZ * 0.36, height: 5.0, color: 0xffd89c, intensity: 24, distance: 25, decay: 1.6, style: 'porch' },
+      { x: sx, z: sz, height: 4.5, color: 0xffd088, intensity: 22, distance: 24, decay: 1.6, style: 'porch' },
+    );
+  } else if (preset.id === 'bazaar') {
+    // Glowing desert brass lantern braziers with warm firelight flicker
+    specs.push(
+      { x: -11, z: -10, height: 3.1, color: 0xff9a3c, intensity: 26, distance: 24, decay: 1.55, style: 'brazier', flickerAmp: 0.16, flickerSpeed: 6.4 },
+      { x: 11, z: -10, height: 3.1, color: 0xff9a3c, intensity: 26, distance: 24, decay: 1.55, style: 'brazier', flickerAmp: 0.14, flickerSpeed: 7.2 },
+      { x: -11, z: 10, height: 3.1, color: 0xff9a3c, intensity: 26, distance: 24, decay: 1.55, style: 'brazier', flickerAmp: 0.15, flickerSpeed: 5.8 },
+      { x: 11, z: 10, height: 3.1, color: 0xff9a3c, intensity: 26, distance: 24, decay: 1.55, style: 'brazier', flickerAmp: 0.17, flickerSpeed: 6.9 },
+      { x: 0, z: -18, height: 3.6, color: 0xffb35c, intensity: 24, distance: 24, decay: 1.55, style: 'brazier', flickerAmp: 0.12, flickerSpeed: 5.2 },
+      { x: 0, z: 18, height: 3.6, color: 0xffb35c, intensity: 24, distance: 24, decay: 1.55, style: 'brazier', flickerAmp: 0.12, flickerSpeed: 5.6 },
+    );
+  } else if (preset.biome === 'warehouse') {
+    // Overhead industrial high-bay fluorescent & sodium loading-bay lights
+    specs.push(
+      { x: -16, z: -14, height: 8.5, color: 0xdbeafe, intensity: 34, distance: 34, decay: 1.5, style: 'warehouse_bay' },
+      { x: 0, z: -14, height: 8.5, color: 0xffcc7a, intensity: 32, distance: 32, decay: 1.5, style: 'warehouse_bay' },
+      { x: 16, z: -14, height: 8.5, color: 0xdbeafe, intensity: 34, distance: 34, decay: 1.5, style: 'warehouse_bay', flickerAmp: 0.08, flickerSpeed: 19.0 },
+      { x: -16, z: 14, height: 8.5, color: 0xdbeafe, intensity: 34, distance: 34, decay: 1.5, style: 'warehouse_bay' },
+      { x: 0, z: 14, height: 8.5, color: 0xffcc7a, intensity: 32, distance: 32, decay: 1.5, style: 'warehouse_bay' },
+      { x: 16, z: 14, height: 8.5, color: 0xdbeafe, intensity: 34, distance: 34, decay: 1.5, style: 'warehouse_bay' },
+    );
+  } else if (preset.id === 'neon_terminal') {
+    // Cyber-tactical Tokyo concourse neon light pylons (cyan + amber accents)
+    const nx = spanX * 0.3;
+    const nz = spanZ * 0.28;
+    specs.push(
+      { x: -nx, z: -nz, height: 4.4, color: 0x38bdf8, intensity: 32, distance: 28, decay: 1.5, style: 'neon_pylon' },
+      { x: 0, z: -spanZ * 0.34, height: 4.8, color: 0xf59e0b, intensity: 28, distance: 26, decay: 1.5, style: 'neon_pylon' },
+      { x: nx, z: -nz, height: 4.4, color: 0x38bdf8, intensity: 32, distance: 28, decay: 1.5, style: 'neon_pylon' },
+      { x: -nx, z: nz, height: 4.4, color: 0x38bdf8, intensity: 32, distance: 28, decay: 1.5, style: 'neon_pylon' },
+      { x: 0, z: spanZ * 0.34, height: 4.8, color: 0xf59e0b, intensity: 28, distance: 26, decay: 1.5, style: 'neon_pylon' },
+      { x: nx, z: nz, height: 4.4, color: 0x38bdf8, intensity: 32, distance: 28, decay: 1.5, style: 'neon_pylon' },
+    );
+  } else if (preset.biome === 'arctic') {
+    // Svalbard listening post cool ice floodlights + warm shelter beacons
+    const ax = spanX * 0.3;
+    const az = spanZ * 0.3;
+    specs.push(
+      { x: -ax, z: -az, height: 6.2, color: 0x7dd3fc, intensity: 24, distance: 26, decay: 1.55, style: 'floodlight' },
+      { x: ax, z: -az, height: 6.2, color: 0xffaa4c, intensity: 24, distance: 25, decay: 1.55, style: 'beacon' },
+      { x: ax, z: az, height: 6.2, color: 0x7dd3fc, intensity: 24, distance: 26, decay: 1.55, style: 'floodlight' },
+      { x: -ax, z: az, height: 6.2, color: 0xffaa4c, intensity: 24, distance: 25, decay: 1.55, style: 'beacon' },
+      { x: 0, z: 0, height: 5.5, color: 0xbae6fd, intensity: 20, distance: 24, decay: 1.6, style: 'beacon' },
+    );
+  } else if (preset.biome === 'desert') {
+    // Desert derrick / outpost warm worklights & flare glow
+    const dx = spanX * 0.32;
+    const dz = spanZ * 0.32;
+    specs.push(
+      { x: -dx, z: -dz, height: 5.4, color: 0xffa43c, intensity: 26, distance: 26, decay: 1.55, style: 'floodlight', flickerAmp: 0.09, flickerSpeed: 5.5 },
+      { x: dx, z: -dz, height: 5.4, color: 0xffb85c, intensity: 26, distance: 26, decay: 1.55, style: 'floodlight' },
+      { x: dx, z: dz, height: 5.4, color: 0xffa43c, intensity: 26, distance: 26, decay: 1.55, style: 'floodlight', flickerAmp: 0.09, flickerSpeed: 6.1 },
+      { x: -dx, z: dz, height: 5.4, color: 0xffb85c, intensity: 26, distance: 26, decay: 1.55, style: 'floodlight' },
+      { x: 0, z: 0, height: 6.5, color: 0xff8c2b, intensity: 24, distance: 26, decay: 1.55, style: 'beacon', flickerAmp: 0.14, flickerSpeed: 7.4 },
+    );
+  } else if (preset.biome === 'coastal') {
+    // Maritime harbor pier sodium lamps + cyan navigation beacon
+    const cx = spanX * 0.32;
+    const cz = spanZ * 0.3;
+    specs.push(
+      { x: -cx, z: -cz, height: 6.4, color: 0xffc06a, intensity: 26, distance: 28, decay: 1.55, style: 'floodlight' },
+      { x: cx, z: -cz, height: 6.4, color: 0xffc06a, intensity: 26, distance: 28, decay: 1.55, style: 'floodlight' },
+      { x: cx, z: cz, height: 6.4, color: 0xffc06a, intensity: 26, distance: 28, decay: 1.55, style: 'floodlight' },
+      { x: -cx, z: cz, height: 6.4, color: 0xffc06a, intensity: 26, distance: 28, decay: 1.55, style: 'floodlight' },
+      { x: 0, z: 0, height: 5.8, color: 0x38bdf8, intensity: 20, distance: 24, decay: 1.6, style: 'beacon' },
+    );
+  } else {
+    // Urban rooftop / forest proving grounds tactical worklights & amber beacons
+    const ux = spanX * 0.32;
+    const uz = spanZ * 0.3;
+    const isUrban = preset.biome === 'urban';
+    specs.push(
+      { x: -ux, z: -uz, height: 5.8, color: isUrban ? 0x93c5fd : 0xffe2a8, intensity: 24, distance: 26, decay: 1.55, style: 'floodlight' },
+      { x: ux, z: -uz, height: 5.8, color: isUrban ? 0xf59e0b : 0xffe2a8, intensity: 24, distance: 26, decay: 1.55, style: isUrban ? 'beacon' : 'floodlight' },
+      { x: ux, z: uz, height: 5.8, color: isUrban ? 0x93c5fd : 0xffe2a8, intensity: 24, distance: 26, decay: 1.55, style: 'floodlight' },
+      { x: -ux, z: uz, height: 5.8, color: isUrban ? 0xf59e0b : 0xffe2a8, intensity: 24, distance: 26, decay: 1.55, style: isUrban ? 'beacon' : 'floodlight' },
+      { x: 0, z: 0, height: 6.2, color: isUrban ? 0xf59e0b : 0xffd27d, intensity: 20, distance: 24, decay: 1.6, style: 'beacon', flickerAmp: isUrban ? 0.25 : 0, flickerSpeed: 2.2 },
+    );
+  }
+
+  // Shared light-housing geometries
+  const poleSlimGeo = trackGeo(new THREE.CylinderGeometry(0.055, 0.085, 1, 8));
+  const hoodBoxGeo = trackGeo(new THREE.BoxGeometry(0.74, 0.24, 0.42));
+  const lensBoxGeo = trackGeo(new THREE.BoxGeometry(0.64, 0.09, 0.34));
+  const lanternGlobeGeo = trackGeo(new THREE.CylinderGeometry(0.16, 0.12, 0.34, 8));
+  const lanternCapGeo = trackGeo(new THREE.ConeGeometry(0.24, 0.16, 8));
+  const brazierBowlGeo = trackGeo(new THREE.CylinderGeometry(0.36, 0.18, 0.28, 10));
+  const emberCoreGeo = trackGeo(new THREE.DodecahedronGeometry(0.22, 0));
+  const pylonFrameGeo = trackGeo(new THREE.BoxGeometry(0.34, 2.6, 0.22));
+  const pylonStripGeo = trackGeo(new THREE.BoxGeometry(0.14, 2.25, 0.26));
+  const beaconCageGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.18, 0.32, 10));
+
+  const fixtureLights: THREE.PointLight[] = [];
+  const animatedFixtures: {
+    light: THREE.PointLight;
+    baseIntensity: number;
+    flickerAmp: number;
+    flickerSpeed: number;
+    phase: number;
+    emissiveMat: THREE.MeshStandardMaterial;
+  }[] = [];
+
+  for (let i = 0; i < specs.length; i++) {
+    const sp = specs[i];
+    const emissiveMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: sp.color,
+        emissive: sp.color,
+        emissiveIntensity: initialEnabled ? 1.9 : 0.45,
+        roughness: 0.2,
+        metalness: 0.1,
+      }),
+    );
+
+    let lightY = sp.height;
+
+    if (sp.style === 'warehouse_bay') {
+      // Suspended industrial bay reflector below warehouse ceiling truss
+      const shade = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.28, 0.62, 0.32, 12)), darkSteelMat);
+      shade.position.set(sp.x, sp.height + 0.35, sp.z);
+      group.add(shade);
+
+      const emitter = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.46, 0.46, 0.08, 12)), emissiveMat);
+      emitter.position.set(sp.x, sp.height + 0.18, sp.z);
+      group.add(emitter);
+      lightY = sp.height - 0.15;
+    } else {
+      const mount = findFixtureMountBase(sp.x, sp.z, colliders);
+      const targetTopY = mount.isRoofMount
+        ? mount.baseY + (sp.style === 'neon_pylon' ? 2.7 : 1.45)
+        : sp.height;
+      const shaftH = Math.max(0.6, targetTopY - mount.baseY);
+
+      if (sp.style === 'neon_pylon') {
+        const pylonY = mount.baseY + Math.min(shaftH * 0.5, 1.8) + (mount.isRoofMount ? 0.1 : 0.6);
+        const frame = new THREE.Mesh(pylonFrameGeo, galvSteelMat);
+        frame.position.set(sp.x, pylonY, sp.z);
+        frame.rotation.y = Math.atan2(-sp.x, -sp.z);
+        group.add(frame);
+
+        const strip = new THREE.Mesh(pylonStripGeo, emissiveMat);
+        strip.position.set(sp.x, pylonY, sp.z);
+        strip.rotation.y = frame.rotation.y;
+        group.add(strip);
+        lightY = pylonY + 0.35;
+      } else if (sp.style === 'brazier') {
+        const post = new THREE.Mesh(poleSlimGeo, darkSteelMat);
+        post.scale.set(1.1, shaftH, 1.1);
+        post.position.set(sp.x, mount.baseY + shaftH * 0.5, sp.z);
+        group.add(post);
+
+        const bowl = new THREE.Mesh(brazierBowlGeo, darkSteelMat);
+        bowl.position.set(sp.x, targetTopY, sp.z);
+        group.add(bowl);
+
+        const ember = new THREE.Mesh(emberCoreGeo, emissiveMat);
+        ember.position.set(sp.x, targetTopY + 0.18, sp.z);
+        group.add(ember);
+        lightY = targetTopY + 0.55;
+      } else if (sp.style === 'porch') {
+        const post = new THREE.Mesh(poleSlimGeo, darkSteelMat);
+        post.scale.set(0.95, shaftH, 0.95);
+        post.position.set(sp.x, mount.baseY + shaftH * 0.5, sp.z);
+        group.add(post);
+
+        const globe = new THREE.Mesh(lanternGlobeGeo, emissiveMat);
+        globe.position.set(sp.x, targetTopY + 0.12, sp.z);
+        group.add(globe);
+
+        const cap = new THREE.Mesh(lanternCapGeo, darkSteelMat);
+        cap.position.set(sp.x, targetTopY + 0.35, sp.z);
+        group.add(cap);
+        lightY = targetTopY + 0.05;
+      } else if (sp.style === 'beacon') {
+        const post = new THREE.Mesh(poleSlimGeo, galvSteelMat);
+        post.scale.set(1.0, shaftH, 1.0);
+        post.position.set(sp.x, mount.baseY + shaftH * 0.5, sp.z);
+        group.add(post);
+
+        const bulb = new THREE.Mesh(beaconCageGeo, emissiveMat);
+        bulb.position.set(sp.x, targetTopY + 0.14, sp.z);
+        group.add(bulb);
+
+        const topCap = new THREE.Mesh(lanternCapGeo, darkSteelMat);
+        topCap.position.set(sp.x, targetTopY + 0.34, sp.z);
+        group.add(topCap);
+        lightY = targetTopY + 0.1;
+      } else {
+        // Industrial dockyard / tactical floodlight mast
+        const post = new THREE.Mesh(poleSlimGeo, galvSteelMat);
+        post.scale.set(1.2, shaftH, 1.2);
+        post.position.set(sp.x, mount.baseY + shaftH * 0.5, sp.z);
+        group.add(post);
+
+        const yawToCenter = Math.atan2(-sp.x, -sp.z);
+        const hood = new THREE.Mesh(hoodBoxGeo, darkSteelMat);
+        hood.position.set(sp.x, targetTopY + 0.08, sp.z);
+        hood.rotation.set(0.28, yawToCenter, 0);
+        group.add(hood);
+
+        const lens = new THREE.Mesh(lensBoxGeo, emissiveMat);
+        lens.position.set(sp.x, targetTopY - 0.04, sp.z);
+        lens.rotation.set(0.28, yawToCenter, 0);
+        group.add(lens);
+        lightY = targetTopY - 0.32;
+      }
+    }
+
+    const ptLight = new THREE.PointLight(sp.color, initialEnabled ? sp.intensity : 0, sp.distance, sp.decay);
+    ptLight.position.set(sp.x, lightY, sp.z);
+    ptLight.visible = initialEnabled;
+    group.add(ptLight);
+    fixtureLights.push(ptLight);
+
+    animatedFixtures.push({
+      light: ptLight,
+      baseIntensity: sp.intensity,
+      flickerAmp: sp.flickerAmp ?? 0,
+      flickerSpeed: sp.flickerSpeed ?? 0,
+      phase: i * 1.73,
+      emissiveMat,
+    });
+  }
+
+  let lastEnabled = initialEnabled;
+  const updateLights = (timeSec: number, enabled: boolean) => {
+    const toggled = enabled !== lastEnabled;
+    lastEnabled = enabled;
+    for (let i = 0; i < animatedFixtures.length; i++) {
+      const f = animatedFixtures[i];
+      if (!enabled) {
+        if (toggled || f.light.visible) {
+          f.light.visible = false;
+          f.light.intensity = 0;
+          f.emissiveMat.emissiveIntensity = 0.42;
+        }
+        continue;
+      }
+      if (!f.light.visible) {
+        f.light.visible = true;
+      }
+      if (f.flickerAmp > 0) {
+        const wave =
+          Math.sin(timeSec * f.flickerSpeed + f.phase) * 0.65 +
+          Math.sin(timeSec * (f.flickerSpeed * 1.93) + f.phase * 2.1) * 0.35;
+        const mult = 1 + wave * f.flickerAmp;
+        f.light.intensity = f.baseIntensity * mult;
+        f.emissiveMat.emissiveIntensity = 1.85 * mult;
+      } else if (toggled || f.light.intensity !== f.baseIntensity) {
+        f.light.intensity = f.baseIntensity;
+        f.emissiveMat.emissiveIntensity = 1.9;
+      }
+    }
+  };
+
+  return { fixtureLights, updateLights };
+}
+
+/**
+ * Generates a soft radial alpha sprite texture for atmospheric dust motes, snow flurries, and ash.
+ */
+function createAtmosphericParticleTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const grad = ctx.createRadialGradient(size / 2, size / 2, 1, size / 2, size / 2, size / 2);
+  grad.addColorStop(0, 'rgba(255,255,255,0.95)');
+  grad.addColorStop(0.38, 'rgba(255,255,255,0.52)');
+  grad.addColorStop(0.75, 'rgba(255,255,255,0.14)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Builds a single-draw-call THREE.Points atmospheric particle field tuned per map biome:
+ * - arctic: crisp drifting snow flurries
+ * - desert: sunlit drifting sand & dust motes
+ * - warehouse: suspended industrial air dust
+ * - industrial / coastal / urban: drifting dockyard haze / neon mist / ash embers
+ * - suburb / forest: warm sunlit dust/pollen motes
+ */
+function buildAtmosphericParticles(
+  layout: MapLayoutData,
+  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
+  trackMat: <T extends THREE.Material>(m: T) => T,
+  trackTex: <T extends THREE.Texture>(t: T) => T,
+  rand: () => number,
+  initialVisible: boolean,
+): {
+  dustPoints: THREE.Points;
+  step: (dt: number, timeSec: number, visible: boolean) => void;
+} {
+  const { preset } = layout;
+  const minX = preset.bounds.minX - 4;
+  const maxX = preset.bounds.maxX + 4;
+  const minZ = preset.bounds.minZ - 4;
+  const maxZ = preset.bounds.maxZ + 4;
+  const maxY = preset.biome === 'warehouse' ? 8.6 : 13.5;
+
+  let count = 180;
+  let colorHex = 0xdbe5f0;
+  let size = 0.16;
+  let opacity = 0.42;
+  let fallSpeed = 0.14;
+  let driftX = 0.35;
+  let driftZ = 0.22;
+  let swayAmp = 0.28;
+
+  if (preset.biome === 'arctic') {
+    count = 260;
+    colorHex = 0xf0f8ff;
+    size = 0.22;
+    opacity = 0.78;
+    fallSpeed = 1.45;
+    driftX = 0.95;
+    driftZ = 0.55;
+    swayAmp = 0.52;
+  } else if (preset.biome === 'desert') {
+    count = 220;
+    colorHex = 0xf2d3a2;
+    size = 0.18;
+    opacity = 0.48;
+    fallSpeed = 0.08;
+    driftX = 1.25;
+    driftZ = 0.45;
+    swayAmp = 0.35;
+  } else if (preset.biome === 'warehouse') {
+    count = 160;
+    colorHex = 0xcbd8e6;
+    size = 0.13;
+    opacity = 0.35;
+    fallSpeed = 0.06;
+    driftX = 0.16;
+    driftZ = 0.12;
+    swayAmp = 0.2;
+  } else if (preset.id === 'neon_terminal') {
+    count = 190;
+    colorHex = 0x8cd8ff;
+    size = 0.15;
+    opacity = 0.42;
+    fallSpeed = 0.28;
+    driftX = 0.32;
+    driftZ = -0.25;
+    swayAmp = 0.25;
+  } else if (preset.biome === 'suburb' || preset.biome === 'forest') {
+    count = 170;
+    colorHex = 0xfdf2d4;
+    size = 0.14;
+    opacity = 0.38;
+    fallSpeed = 0.1;
+    driftX = 0.38;
+    driftZ = 0.24;
+    swayAmp = 0.32;
+  }
+
+  const positions = new Float32Array(count * 3);
+  const phases = new Float32Array(count);
+  const speeds = new Float32Array(count);
+
+  const spanX = maxX - minX;
+  const spanZ = maxZ - minZ;
+
+  for (let i = 0; i < count; i++) {
+    positions[i * 3] = minX + rand() * spanX;
+    positions[i * 3 + 1] = 0.35 + rand() * (maxY - 0.35);
+    positions[i * 3 + 2] = minZ + rand() * spanZ;
+    phases[i] = rand() * Math.PI * 2;
+    speeds[i] = 0.65 + rand() * 0.7;
+  }
+
+  const geo = trackGeo(new THREE.BufferGeometry());
+  const posAttr = new THREE.BufferAttribute(positions, 3);
+  geo.setAttribute('position', posAttr);
+
+  const spriteTex = trackTex(createAtmosphericParticleTexture());
+  const mat = trackMat(
+    new THREE.PointsMaterial({
+      color: colorHex,
+      map: spriteTex,
+      size,
+      transparent: true,
+      opacity,
+      depthWrite: false,
+      sizeAttenuation: true,
+    }),
+  );
+
+  const dustPoints = new THREE.Points(geo, mat);
+  dustPoints.frustumCulled = false;
+  dustPoints.visible = initialVisible;
+
+  const step = (dt: number, timeSec: number, visible: boolean) => {
+    dustPoints.visible = visible;
+    if (!visible) return;
+    const arr = posAttr.array as Float32Array;
+    for (let i = 0; i < count; i++) {
+      const idx = i * 3;
+      const spd = speeds[i];
+      const ph = phases[i];
+
+      let x = arr[idx] + (driftX * spd + Math.sin(timeSec * 0.9 + ph) * swayAmp) * dt;
+      let y = arr[idx + 1] - fallSpeed * spd * dt + Math.cos(timeSec * 0.7 + ph) * 0.08 * dt;
+      let z = arr[idx + 2] + (driftZ * spd + Math.cos(timeSec * 0.8 + ph) * swayAmp) * dt;
+
+      if (x > maxX) x -= spanX;
+      else if (x < minX) x += spanX;
+      if (z > maxZ) z -= spanZ;
+      else if (z < minZ) z += spanZ;
+      if (y < 0.25) y = maxY - 0.1;
+      else if (y > maxY) y = 0.35;
+
+      arr[idx] = x;
+      arr[idx + 1] = y;
+      arr[idx + 2] = z;
+    }
+    posAttr.needsUpdate = true;
+  };
+
+  return { dustPoints, step };
 }
 
 /**

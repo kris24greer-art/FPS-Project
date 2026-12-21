@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WEAPON_REGISTRY, computeEffectiveWeaponStats, DEFAULT_ATTACHMENTS } from '../data/weapons';
 import { MAP_REGISTRY, getMapLayout } from '../data/maps';
+import { CareerProfile, WeaponDef } from '../types/game';
 import {
   computeShotDamage,
   createInitialModeState,
@@ -12,24 +13,49 @@ import {
   selectBestSpawn,
   stepMatchModeState,
 } from './rules';
+import {
+  MAX_LEVEL,
+  MAX_PRESTIGE,
+  PRESTIGE_TIERS,
+  XP_REWARDS,
+  applyXpGain,
+  canEnterPrestige,
+  computeCareerDerivedStats,
+  enterPrestige,
+  getPrestigeTier,
+  getRankTitle,
+  isAttachmentUnlocked,
+  isWeaponUnlocked,
+  xpRequiredForLevel,
+} from './progression';
+import {
+  GamepadManager,
+  applyResponseCurve,
+  computeAimAssistDelta,
+  detectGamepadKind,
+  getActionGlyph,
+  getControllerLayoutBindings,
+} from './gamepad';
 
-test('Weapon Registry contains exactly 100 unique original weapons across all 8 classes', () => {
-  assert.equal(WEAPON_REGISTRY.length, 100);
+test('Weapon Registry contains exactly 40 curated unique weapons across all 8 classes', () => {
+  assert.equal(WEAPON_REGISTRY.length, 40);
   const ids = new Set(WEAPON_REGISTRY.map((w) => w.id));
   const names = new Set(WEAPON_REGISTRY.map((w) => w.name));
-  assert.equal(ids.size, 100, 'Every weapon must have a unique ID');
-  assert.equal(names.size, 100, 'Every weapon must have a unique Name');
+  assert.equal(ids.size, 40, 'Every weapon must have a unique ID');
+  assert.equal(names.size, 40, 'Every weapon must have a unique Name');
 
   const classes = new Set(WEAPON_REGISTRY.map((w) => w.weaponClass));
   for (const cls of ['AR', 'SMG', 'Shotgun', 'LMG', 'Sniper', 'Marksman', 'Handgun', 'Launcher']) {
-    assert.ok(classes.has(cls as any), `Missing class ${cls}`);
+    assert.ok(classes.has(cls as WeaponDef['weaponClass']), `Missing class ${cls}`);
   }
 });
 
-test('Map Registry contains 25 presets and every layout loads cleanly with open spawns', () => {
-  assert.equal(MAP_REGISTRY.length, 25);
+test('Map Registry contains 10 curated presets (5 featured) and every layout loads cleanly with open spawns', () => {
+  assert.equal(MAP_REGISTRY.length, 10);
   const handcrafted = MAP_REGISTRY.filter((m) => m.handcrafted);
   assert.ok(handcrafted.length >= 4, 'At least 4 handcrafted launch maps required');
+  const featured = MAP_REGISTRY.filter((m) => m.featured);
+  assert.equal(featured.length, 5, 'Exactly 5 Phase-1 featured maps required');
 
   for (const preset of MAP_REGISTRY) {
     const layout = getMapLayout(preset.id);
@@ -151,3 +177,288 @@ test('rayIntersectsBoxWithNormal returns accurate face normals for bullet decals
   assert.deepEqual(hitTop.normal, { x: 0, y: 1, z: 0 });
 });
 
+// ---------------------------------------------------------------------------
+// Progression & Prestige Tests
+// ---------------------------------------------------------------------------
+function makeTestProfile(overrides: Partial<CareerProfile> = {}): CareerProfile {
+  return {
+    level: 1,
+    xp: 0,
+    totalXp: 0,
+    prestige: 0,
+    showPrestigeBadge: true,
+    stats: {
+      kills: 120,
+      deaths: 60,
+      assists: 25,
+      headshots: 36,
+      wins: 9,
+      losses: 3,
+      matchesPlayed: 12,
+      shotsFired: 1000,
+      shotsHit: 275,
+      timePlayedSec: 3905,
+      weaponKills: { ar_vx4: 72, smg_mp5_k: 48 },
+      plants: 4,
+      defuses: 2,
+      captures: 18,
+      multiKills: 5,
+    },
+    ...overrides,
+  };
+}
+
+test('Progression XP curve scales monotonically from Level 1 (600 XP) to Level 55 cap (9000 XP)', () => {
+  assert.equal(MAX_LEVEL, 55);
+  assert.equal(MAX_PRESTIGE, 10);
+  assert.equal(PRESTIGE_TIERS.length, 10);
+  assert.equal(XP_REWARDS.kill, 100);
+  assert.equal(xpRequiredForLevel(1), 600);
+  assert.equal(xpRequiredForLevel(54), 8500);
+  assert.equal(xpRequiredForLevel(55), 9000);
+
+  let prev = 0;
+  for (let lvl = 1; lvl <= MAX_LEVEL; lvl++) {
+    const req = xpRequiredForLevel(lvl);
+    assert.ok(req > prev, `XP requirement must strictly increase at level ${lvl}`);
+    prev = req;
+  }
+
+  assert.equal(getRankTitle(1), 'Private I');
+  assert.equal(getRankTitle(55), '5-Star Commander');
+  assert.equal(getPrestigeTier(0), null);
+  assert.equal(getPrestigeTier(1)?.name, 'Iron Vanguard');
+  assert.equal(getPrestigeTier(10)?.name, 'Prestige Master');
+});
+
+test('Progression leveling 1->55 and Prestige reset preserves CareerStats, totalXp, and badge preference', () => {
+  const start = makeTestProfile({ level: 1, xp: 0, totalXp: 0, prestige: 0 });
+
+  // Single small gain levels from 1 -> 2 with remainder XP
+  const step1 = applyXpGain(start, 750);
+  assert.equal(start.level, 1, 'applyXpGain must not mutate input profile');
+  assert.equal(step1.profile.level, 2);
+  assert.equal(step1.profile.xp, 150);
+  assert.deepEqual(step1.levelsGained, [2]);
+  assert.equal(step1.canPrestige, false);
+
+  // Sum total XP required to hit Level 55 + 9000 cap bar
+  let xpToMax = 0;
+  for (let lvl = 1; lvl <= MAX_LEVEL; lvl++) {
+    xpToMax += xpRequiredForLevel(lvl);
+  }
+
+  const maxed = applyXpGain(start, xpToMax + 2500);
+  assert.equal(maxed.profile.level, MAX_LEVEL);
+  assert.equal(maxed.profile.xp, xpRequiredForLevel(MAX_LEVEL));
+  assert.equal(maxed.profile.totalXp, xpToMax + 2500);
+  assert.equal(maxed.levelsGained.length, 54);
+  assert.equal(maxed.canPrestige, true);
+  assert.equal(canEnterPrestige(maxed.profile), true);
+
+  const prestiged = enterPrestige(maxed.profile);
+  assert.equal(prestiged.level, 1);
+  assert.equal(prestiged.xp, 0);
+  assert.equal(prestiged.prestige, 1);
+  assert.equal(prestiged.totalXp, maxed.profile.totalXp, 'Total lifetime XP preserved');
+  assert.equal(prestiged.showPrestigeBadge, true, 'Badge preference preserved');
+  assert.deepEqual(prestiged.stats, start.stats, 'All career stats preserved after Prestige');
+  assert.equal(canEnterPrestige(prestiged), false);
+
+  // Prestige 10 Master cannot prestige further even at Level 55 max XP
+  const master = makeTestProfile({
+    level: MAX_LEVEL,
+    xp: xpRequiredForLevel(MAX_LEVEL),
+    prestige: MAX_PRESTIGE,
+  });
+  assert.equal(canEnterPrestige(master), false);
+  const unchanged = enterPrestige(master);
+  assert.equal(unchanged.prestige, MAX_PRESTIGE);
+  assert.equal(unchanged.level, MAX_LEVEL);
+});
+
+test('Weapon and attachment unlocks enforce career level gates and Unlock All Private override', () => {
+  const highLvlWeapon = { ...WEAPON_REGISTRY[0], unlockLevel: 32 };
+  const starterWeapon = { ...WEAPON_REGISTRY[0], unlockLevel: 1 };
+  const lvl10Profile = makeTestProfile({ level: 10, prestige: 2 });
+  const lvl32Profile = makeTestProfile({ level: 32, prestige: 0 });
+
+  assert.equal(isWeaponUnlocked(starterWeapon, lvl10Profile, false), true);
+  assert.equal(isWeaponUnlocked(highLvlWeapon, lvl10Profile, false), false);
+  assert.equal(isWeaponUnlocked(highLvlWeapon, lvl32Profile, false), true);
+  assert.equal(isWeaponUnlocked(highLvlWeapon, lvl10Profile, true), true, 'Unlock All overrides level gate');
+
+  assert.equal(isAttachmentUnlocked(undefined, lvl10Profile, false), true);
+  assert.equal(isAttachmentUnlocked(15, lvl10Profile, false), false);
+  assert.equal(isAttachmentUnlocked(15, lvl32Profile, false), true);
+  assert.equal(isAttachmentUnlocked(45, lvl10Profile, true), true);
+});
+
+test('computeCareerDerivedStats computes accurate K/D, Win %, Accuracy, Headshot %, Favorite Weapon & Time', () => {
+  const profile = makeTestProfile();
+  const derived = computeCareerDerivedStats(profile.stats);
+  assert.equal(derived.kd, '2.00');
+  assert.equal(derived.winRate, '75.0%');
+  assert.equal(derived.accuracyPct, '27.5%');
+  assert.equal(derived.headshotPct, '30.0%');
+  assert.equal(derived.favoriteWeaponId, 'ar_vx4');
+  assert.equal(derived.formattedTime, '1h 5m');
+
+  const empty = computeCareerDerivedStats({
+    kills: 0,
+    deaths: 0,
+    assists: 0,
+    headshots: 0,
+    wins: 0,
+    losses: 0,
+    matchesPlayed: 0,
+    shotsFired: 0,
+    shotsHit: 0,
+    timePlayedSec: 42,
+    weaponKills: {},
+    plants: 0,
+    defuses: 0,
+    captures: 0,
+    multiKills: 0,
+  });
+  assert.equal(empty.kd, '0.00');
+  assert.equal(empty.winRate, '0.0%');
+  assert.equal(empty.accuracyPct, '0.0%');
+  assert.equal(empty.headshotPct, '0.0%');
+  assert.equal(empty.favoriteWeaponId, null);
+  assert.equal(empty.formattedTime, '42s');
+});
+
+// ---------------------------------------------------------------------------
+// Gamepad Curve, Layout Glyph & Aim Assist Tests
+// ---------------------------------------------------------------------------
+test('Gamepad applyResponseCurve zeroes deadzone, preserves sign, and is strictly monotonic in [-1, 1]', () => {
+  const curves = ['linear', 'standard', 'dynamic'] as const;
+  const dz = 0.15;
+
+  for (const curve of curves) {
+    assert.equal(applyResponseCurve(0, dz, curve), 0);
+    assert.equal(applyResponseCurve(0.149, dz, curve), 0);
+    assert.equal(applyResponseCurve(-0.15, dz, curve), 0);
+    assert.equal(applyResponseCurve(1, dz, curve), 1);
+    assert.equal(applyResponseCurve(-1, dz, curve), -1);
+
+    let prev = 0;
+    for (let step = 1; step <= 20; step++) {
+      const raw = dz + ((1 - dz) * step) / 20;
+      const pos = applyResponseCurve(raw, dz, curve);
+      const neg = applyResponseCurve(-raw, dz, curve);
+      assert.ok(pos > prev, `${curve} curve must strictly increase at raw=${raw}`);
+      assert.ok(pos <= 1 && pos >= 0, `${curve} output must stay in [0, 1]`);
+      assert.ok(Math.abs(neg + pos) < 1e-9, `${curve} curve must be odd-symmetric`);
+      prev = pos;
+    }
+  }
+
+  // Verify qualitative shape differences near inner range (t = 0.2 -> raw = 0.32 with dz 0.15)
+  const rawInner = 0.15 + 0.85 * 0.2;
+  const lin = applyResponseCurve(rawInner, dz, 'linear');
+  const std = applyResponseCurve(rawInner, dz, 'standard');
+  const dyn = applyResponseCurve(rawInner, dz, 'dynamic');
+  assert.ok(std < lin, 'Standard curve is finer/gentler near center than linear');
+  assert.ok(dyn > lin, 'Dynamic S-curve snaps faster initially than linear');
+});
+
+test('Gamepad layout glyphs and device detection switch cleanly across KBM, Xbox, PlayStation, and all 3 layouts', () => {
+  assert.equal(detectGamepadKind('Xbox Wireless Controller (STANDARD GAMEPAD Vendor: 045e)'), 'xbox');
+  assert.equal(detectGamepadKind('Sony DualSense Wireless Controller (054c)'), 'playstation');
+  assert.equal(detectGamepadKind('Wireless Controller'), 'playstation');
+  assert.equal(detectGamepadKind('Generic USB Gamepad'), 'generic');
+
+  // KBM
+  assert.equal(getActionGlyph('reload', 'kbm', 'default'), 'R');
+  assert.equal(getActionGlyph('lethal', 'kbm', 'tactical'), 'Q');
+  assert.equal(getActionGlyph('tactical', 'kbm', 'bumper_jumper'), 'E');
+  assert.equal(getActionGlyph('melee', 'kbm', 'default'), 'V');
+
+  // Xbox Default vs Tactical vs Bumper Jumper
+  assert.equal(getActionGlyph('crouch', 'xbox', 'default'), 'B');
+  assert.equal(getActionGlyph('melee', 'xbox', 'default'), 'RS');
+  assert.equal(getActionGlyph('crouch', 'xbox', 'tactical'), 'RS');
+  assert.equal(getActionGlyph('melee', 'xbox', 'tactical'), 'B');
+  assert.equal(getActionGlyph('jump', 'xbox', 'bumper_jumper'), 'LB');
+  assert.equal(getActionGlyph('tactical', 'xbox', 'bumper_jumper'), 'A');
+
+  // PlayStation Default vs Tactical vs Bumper Jumper
+  assert.equal(getActionGlyph('reload', 'playstation', 'default'), '□');
+  assert.equal(getActionGlyph('crouch', 'playstation', 'default'), '○');
+  assert.equal(getActionGlyph('crouch', 'playstation', 'tactical'), 'R3');
+  assert.equal(getActionGlyph('melee', 'playstation', 'tactical'), '○');
+  assert.equal(getActionGlyph('jump', 'playstation', 'bumper_jumper'), 'L1');
+  assert.equal(getActionGlyph('tactical', 'playstation', 'bumper_jumper'), '✕');
+
+  const summary = getControllerLayoutBindings('tactical', 'playstation');
+  assert.equal(summary.length, 12);
+});
+
+test('GamepadManager polls safely in headless environment and computeAimAssistDelta pulls toward in-cone targets', () => {
+  const mgr = new GamepadManager();
+  const polled = mgr.poll();
+  assert.equal(polled.connected, false);
+  assert.equal(polled.deviceKind, 'kbm');
+  assert.doesNotThrow(() => mgr.rumble(true, 0.8, 0.5, 100));
+
+  // Target slightly to the right (+X) along -Z (yaw=0 looks straight down -Z, right is negative yaw in YXZ)
+  const assist = computeAimAssistDelta({
+    eyePos: { x: 0, y: 1.56, z: 0 },
+    playerYaw: 0,
+    playerPitch: 0,
+    targets: [{ x: 1.0, y: 1.56, z: -15 }],
+    isAds: true,
+    isMovingOrAiming: true,
+    strength: 0.8,
+    dt: 0.016,
+  });
+  assert.equal(assist.locked, true);
+  assert.ok(assist.yawDelta < 0, 'Aim assist pulls yaw negative (rightward) toward +X target');
+  assert.ok(assist.slowdownFactor < 1 && assist.slowdownFactor >= 0.45, 'Reticle slows near target');
+
+  // Disabled strength produces zero pull and 1.0 slowdown
+  const disabled = computeAimAssistDelta({
+    eyePos: { x: 0, y: 1.56, z: 0 },
+    playerYaw: 0,
+    playerPitch: 0,
+    targets: [{ x: 1.0, y: 1.56, z: -15 }],
+    isAds: true,
+    isMovingOrAiming: true,
+    strength: 0,
+    dt: 0.016,
+  });
+  assert.equal(disabled.locked, false);
+  assert.equal(disabled.yawDelta, 0);
+  assert.equal(disabled.slowdownFactor, 1);
+});
+
+test('TacticalAudioEngine respects muteAll and runs safely without AudioContext or asset fetches', async () => {
+  const { TacticalAudioEngine } = await import('./audio');
+  const { DEFAULT_SETTINGS } = await import('../utils/storage');
+  const audio = new TacticalAudioEngine();
+  assert.equal(audio.isMuted(), false);
+
+  audio.updateSettings({ ...DEFAULT_SETTINGS, muteAll: true, audioMixPreset: 'midnight' });
+  assert.equal(audio.isMuted(), true);
+
+  audio.updateSettings({ ...DEFAULT_SETTINGS, muteAll: false, audioMixPreset: 'boost_high' });
+  assert.equal(audio.isMuted(), false);
+
+  audio.setMuted(true);
+  assert.equal(audio.isMuted(), true);
+  audio.setMuted(false);
+
+  assert.doesNotThrow(() => {
+    audio.unlock();
+    audio.setMenuMusicActive(true);
+    audio.playAnnouncerCallout('tdm');
+    audio.playAnnouncerCallout('prestige');
+    audio.playMeleeSwing(true);
+    audio.playLevelUpStinger();
+    audio.playPrestigeFanfare();
+    audio.playTestSound();
+    audio.setMenuMusicActive(false);
+  });
+});

@@ -106,16 +106,16 @@ export function buildWeaponViewmodel(
   const isBrass = attachments.camo === 'gilded_brass';
   const isWood = weapon.geometry.handguardStyle === 'wood' && attachments.camo === 'factory';
 
-  // PBR Brushed Gunmetal / Cerakote Receiver Material
+  // PBR Brushed Anodized Gunmetal / Cerakote Receiver Material
   const bodyMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: new THREE.Color(bodyColor),
-      bumpMap: sharedTex.brushedBump,
-      bumpScale: 0.003,
+      normalMap: sharedTex.brushedNormal,
+      normalScale: new THREE.Vector2(0.42, 0.42),
       roughnessMap: sharedTex.brushedRough,
-      roughness: isBrass ? 0.34 : 0.62,
-      metalness: isBrass ? 0.92 : 0.68,
-      envMapIntensity: 1.45,
+      roughness: isBrass ? 0.28 : 0.48,
+      metalness: isBrass ? 0.94 : 0.78,
+      envMapIntensity: 1.65,
     }),
   );
 
@@ -123,77 +123,79 @@ export function buildWeaponViewmodel(
   const accentMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: new THREE.Color(accentColor),
-      bumpMap: isWood ? sharedTex.brushedBump : sharedTex.polymerBump,
-      bumpScale: isWood ? 0.004 : 0.0035,
-      roughness: isWood ? 0.72 : 0.82,
-      metalness: isWood ? 0.08 : 0.22,
-      envMapIntensity: 1.0,
+      normalMap: isWood ? sharedTex.brushedNormal : sharedTex.polymerNormal,
+      normalScale: new THREE.Vector2(0.48, 0.48),
+      roughness: isWood ? 0.68 : 0.78,
+      metalness: isWood ? 0.1 : 0.26,
+      envMapIntensity: 1.12,
     }),
   );
 
   // Cold-hammer-forged Gunmetal Steel (Barrels, Rails, Muzzle Brakes, Bolt)
   const gunmetalMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#272c34'),
-      bumpMap: sharedTex.brushedBump,
-      bumpScale: 0.0025,
+      color: new THREE.Color('#2c323c'),
+      normalMap: sharedTex.brushedNormal,
+      normalScale: new THREE.Vector2(0.46, 0.46),
       roughnessMap: sharedTex.brushedRough,
-      roughness: 0.42,
-      metalness: 0.9,
-      envMapIntensity: 1.6,
+      roughness: 0.36,
+      metalness: 0.92,
+      envMapIntensity: 1.78,
     }),
   );
 
-  // Bright Machined Steel (Bolt Carrier, Ejection Port Steel, Turret Accents)
+  // Bright Machined Steel (Bolt Carrier, Ejection Port Steel, Turret Accents, Match Flutes)
   const steelMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#7a828e'),
-      roughness: 0.26,
-      metalness: 0.94,
-      envMapIntensity: 1.75,
+      color: new THREE.Color('#8e98a6'),
+      normalMap: sharedTex.brushedNormal,
+      normalScale: new THREE.Vector2(0.28, 0.28),
+      roughness: 0.22,
+      metalness: 0.95,
+      envMapIntensity: 1.9,
     }),
   );
 
   // Stippled Matte Tactical Polymer (Grips, Mags, Buttpad, Optic Housings)
   const polymerMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#181c22'),
-      bumpMap: sharedTex.polymerBump,
-      bumpScale: 0.004,
-      roughness: 0.86,
-      metalness: 0.14,
-      envMapIntensity: 0.85,
+      color: new THREE.Color('#191e25'),
+      normalMap: sharedTex.polymerNormal,
+      normalScale: new THREE.Vector2(0.62, 0.62),
+      roughness: 0.84,
+      metalness: 0.16,
+      envMapIntensity: 0.92,
     }),
   );
 
   // Dark Recessed Interior Shadow (Vents, Ejection Cavity, Barrel Bore)
   const cavityMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#090b0f'),
-      roughness: 0.95,
-      metalness: 0.1,
+      color: new THREE.Color('#080a0e'),
+      roughness: 0.96,
+      metalness: 0.08,
     }),
   );
 
   // Brass Accent (Ammo Belt / Shell Tips / Sight Screws)
   const brassMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#caa045'),
-      roughness: 0.28,
-      metalness: 0.92,
-      envMapIntensity: 1.5,
+      color: new THREE.Color('#d4aa4c'),
+      roughness: 0.24,
+      metalness: 0.94,
+      envMapIntensity: 1.65,
     }),
   );
 
   // Tinted Anti-Reflective Optical Lens Glass
   const lensGlassMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: attachments.optic === 'thermal' ? 0x38bdf8 : 0x5299cc,
-      roughness: 0.06,
-      metalness: 0.85,
-      envMapIntensity: 1.8,
+      color: attachments.optic === 'thermal' ? 0x38bdf8 : 0x64b5e8,
+      roughness: 0.04,
+      metalness: 0.88,
+      envMapIntensity: 2.1,
       transparent: true,
-      opacity: 0.36,
+      opacity: 0.32,
       depthWrite: false,
       side: THREE.DoubleSide,
     }),
@@ -366,7 +368,36 @@ export function buildWeaponViewmodel(
   // =========================================================================
   // 2. PICATINNY RAIL BASE + INSTANCED RAIL TEETH (Crisp Specular Catch-Light)
   // =========================================================================
-  const handguardLen = isPistol ? 0.0 : g.barrelLength * 0.62;
+  const barrelType = attachments.barrel ?? 'standard';
+  const barrelLenMult =
+    barrelType === 'long_heavy'
+      ? 1.28
+      : barrelType === 'short_cqb'
+      ? 0.72
+      : barrelType === 'fluted_match'
+      ? 1.14
+      : 1.0;
+  const barrelRadMult =
+    barrelType === 'long_heavy'
+      ? 1.24
+      : barrelType === 'short_cqb'
+      ? 0.95
+      : barrelType === 'fluted_match'
+      ? 1.1
+      : 1.0;
+  const hgScale =
+    barrelType === 'long_heavy'
+      ? 1.2
+      : barrelType === 'short_cqb'
+      ? 0.74
+      : barrelType === 'fluted_match'
+      ? 1.04
+      : 1.0;
+
+  const effectiveBarrelLen = isLauncher ? g.barrelLength : g.barrelLength * barrelLenMult;
+  const effectiveBarrelRad = isLauncher ? g.barrelRadius : g.barrelRadius * barrelRadMult;
+  const handguardLen = isPistol ? 0.0 : Math.min(effectiveBarrelLen * 0.78, g.barrelLength * 0.62 * hgScale);
+
   if (!isPistol && !isLauncher) {
     const totalRailLen = g.bodyLength * 0.88 + handguardLen * 0.86;
     const railCenterZ = -handguardLen * 0.42;
@@ -381,7 +412,7 @@ export function buildWeaponViewmodel(
 
     // Instanced Picatinny rail teeth lugs along top rail (single draw call!)
     const toothPitch = 0.016;
-    const toothCount = Math.min(36, Math.max(8, Math.floor(totalRailLen / toothPitch)));
+    const toothCount = Math.min(42, Math.max(8, Math.floor(totalRailLen / toothPitch)));
     const toothGeo = trackGeo(new THREE.BoxGeometry(g.bodyWidth * 0.56, 0.0065, 0.008));
     const teethInst = new THREE.InstancedMesh(toothGeo, gunmetalMat, toothCount);
     const dummy = new THREE.Object3D();
@@ -396,37 +427,56 @@ export function buildWeaponViewmodel(
   }
 
   // =========================================================================
-  // 3. VENTILATED HANDGUARD / SHROUD + GAS BLOCK + BARREL
+  // 3. VENTILATED HANDGUARD / SHROUD + GAS BLOCK + BARREL ATTACHMENT VARIANTS
   // =========================================================================
-  const barrelZ = -g.bodyLength * 0.5 - g.barrelLength * 0.5;
+  const barrelZ = -g.bodyLength * 0.5 - effectiveBarrelLen * 0.5;
   if (!isLauncher) {
     if (!isPistol) {
-      // Chamfered M-LOK / Quad-Rail Handguard
+      // Chamfered M-LOK / Quad-Rail Handguard (thicker reinforced shroud on long_heavy)
       const hgZ = -g.bodyLength * 0.5 - handguardLen * 0.48;
+      const hgWidthScale = barrelType === 'long_heavy' ? 1.03 : barrelType === 'short_cqb' ? 0.91 : 0.94;
+      const hgHeightScale = barrelType === 'long_heavy' ? 0.9 : 0.84;
       const hgGeo = trackGeo(
-        createBeveledExtrude(g.bodyWidth * 0.94, g.bodyHeight * 0.84, handguardLen, 0.006),
+        createBeveledExtrude(g.bodyWidth * hgWidthScale, g.bodyHeight * hgHeightScale, handguardLen, 0.006),
       );
       const handguard = new THREE.Mesh(hgGeo, accentMat);
       handguard.position.set(0, 0.006, hgZ);
       root.add(handguard);
 
       // Recessed Handguard Cooling Vents (Instanced on left & right flanks)
-      const ventCount = Math.min(7, Math.max(3, Math.floor(handguardLen / 0.042)));
-      const ventGeo = trackGeo(new THREE.BoxGeometry(g.bodyWidth * 0.98, 0.011, 0.022));
+      const ventCount = Math.min(9, Math.max(2, Math.floor(handguardLen / 0.04)));
+      const ventGeo = trackGeo(new THREE.BoxGeometry(g.bodyWidth * (hgWidthScale + 0.04), 0.011, 0.022));
       const vents = new THREE.InstancedMesh(ventGeo, cavityMat, ventCount);
       const vDummy = new THREE.Object3D();
-      const vStart = -g.bodyLength * 0.5 - 0.035;
+      const vStart = -g.bodyLength * 0.5 - 0.032;
       for (let i = 0; i < ventCount; i++) {
-        vDummy.position.set(0, 0.018, vStart - i * 0.038);
+        vDummy.position.set(0, 0.018, vStart - i * 0.036);
         vDummy.updateMatrix();
         vents.setMatrixAt(i, vDummy.matrix);
       }
       vents.instanceMatrix.needsUpdate = true;
       root.add(vents);
 
+      // Heavy Marksman Shroud Front Collar + Heat-Sink Ribs
+      if (barrelType === 'long_heavy') {
+        const shroudRing = new THREE.Mesh(
+          trackGeo(createBeveledExtrude(g.bodyWidth * 1.06, g.bodyHeight * 0.94, 0.024, 0.003)),
+          gunmetalMat,
+        );
+        shroudRing.position.set(0, 0.006, -g.bodyLength * 0.5 - handguardLen + 0.012);
+        root.add(shroudRing);
+      }
+
       // Front Gas Block & Gas Tube
       const gasBlock = new THREE.Mesh(
-        trackGeo(createBeveledExtrude(g.bodyWidth * 0.62, g.bodyHeight * 0.72, 0.026, 0.003)),
+        trackGeo(
+          createBeveledExtrude(
+            g.bodyWidth * (barrelType === 'long_heavy' ? 0.72 : 0.62),
+            g.bodyHeight * 0.72,
+            barrelType === 'long_heavy' ? 0.034 : 0.026,
+            0.003,
+          ),
+        ),
         gunmetalMat,
       );
       gasBlock.position.set(0, g.bodyHeight * 0.16, -g.bodyLength * 0.5 - handguardLen - 0.018);
@@ -439,19 +489,53 @@ export function buildWeaponViewmodel(
       root.add(gasTube);
     }
 
-    // Main Cold-Hammer-Forged Barrel + Dark Bore
+    // Main Cold-Hammer-Forged Barrel (extended/heavy/CQB/fluted-match)
     const barrelGeo = trackGeo(
-      new THREE.CylinderGeometry(g.barrelRadius, g.barrelRadius * 1.12, g.barrelLength, 16),
+      new THREE.CylinderGeometry(effectiveBarrelRad, effectiveBarrelRad * 1.12, effectiveBarrelLen, 16),
     );
     barrelGeo.rotateX(Math.PI / 2);
-    const barrel = new THREE.Mesh(barrelGeo, gunmetalMat);
+    const barrel = new THREE.Mesh(barrelGeo, barrelType === 'fluted_match' ? steelMat : gunmetalMat);
     barrel.position.set(0, g.bodyHeight * 0.14, barrelZ);
     root.add(barrel);
+
+    // Fluted Match-Grade Longitudinal Milled Barrel Flutes + Crown Collar
+    if (barrelType === 'fluted_match') {
+      const exposedLen = Math.max(0.06, effectiveBarrelLen - handguardLen * 0.85);
+      const fluteZ = -g.bodyLength * 0.5 - effectiveBarrelLen + exposedLen * 0.5 + 0.01;
+      const fluteGeo = trackGeo(new THREE.BoxGeometry(0.0042, 0.0042, exposedLen * 0.82));
+      for (let f = 0; f < 4; f++) {
+        const ang = (f / 4) * Math.PI * 2 + Math.PI / 4;
+        const flute = new THREE.Mesh(fluteGeo, cavityMat);
+        flute.position.set(
+          Math.cos(ang) * effectiveBarrelRad * 0.92,
+          g.bodyHeight * 0.14 + Math.sin(ang) * effectiveBarrelRad * 0.92,
+          fluteZ,
+        );
+        flute.rotation.z = ang;
+        root.add(flute);
+      }
+      const matchCollarGeo = trackGeo(
+        new THREE.CylinderGeometry(effectiveBarrelRad * 1.32, effectiveBarrelRad * 1.32, 0.018, 14),
+      );
+      matchCollarGeo.rotateX(Math.PI / 2);
+      const matchCollar = new THREE.Mesh(matchCollarGeo, gunmetalMat);
+      matchCollar.position.set(0, g.bodyHeight * 0.14, -g.bodyLength * 0.5 - effectiveBarrelLen + 0.015);
+      root.add(matchCollar);
+    } else if (barrelType === 'long_heavy') {
+      // Heavy bull-barrel harmonic stabilizer sleeve
+      const heavySleeveGeo = trackGeo(
+        new THREE.CylinderGeometry(effectiveBarrelRad * 1.28, effectiveBarrelRad * 1.34, effectiveBarrelLen * 0.36, 14),
+      );
+      heavySleeveGeo.rotateX(Math.PI / 2);
+      const heavySleeve = new THREE.Mesh(heavySleeveGeo, gunmetalMat);
+      heavySleeve.position.set(0, g.bodyHeight * 0.14, -g.bodyLength * 0.5 - effectiveBarrelLen * 0.72);
+      root.add(heavySleeve);
+    }
 
     // Under-barrel magazine tube + ribbed pump slide for Shotguns
     if (g.magStyle === 'tube' || isShotgun) {
       const tubeGeo = trackGeo(
-        new THREE.CylinderGeometry(g.barrelRadius * 0.9, g.barrelRadius * 0.9, g.barrelLength * 0.88, 12),
+        new THREE.CylinderGeometry(effectiveBarrelRad * 0.88, effectiveBarrelRad * 0.88, effectiveBarrelLen * 0.88, 12),
       );
       tubeGeo.rotateX(Math.PI / 2);
       const tube = new THREE.Mesh(tubeGeo, gunmetalMat);
@@ -459,7 +543,7 @@ export function buildWeaponViewmodel(
       root.add(tube);
 
       // Ribbed Shotgun Pump Forend
-      const pumpGeo = trackGeo(new THREE.CylinderGeometry(0.028, 0.028, 0.15, 12));
+      const pumpGeo = trackGeo(new THREE.CylinderGeometry(0.028, 0.028, Math.min(0.15, handguardLen * 0.78), 12));
       pumpGeo.rotateX(Math.PI / 2);
       const pump = new THREE.Mesh(pumpGeo, isWood ? accentMat : polymerMat);
       pump.position.set(0, -g.bodyHeight * 0.22, -g.bodyLength * 0.5 - handguardLen * 0.52);
@@ -468,14 +552,118 @@ export function buildWeaponViewmodel(
   }
 
   // =========================================================================
-  // 4. ERGONOMIC PISTOL GRIP + TRIGGER GUARD + CURVED TRIGGER
+  // 4. ERGONOMIC PISTOL GRIP (RearGrip Variants) + TRIGGER GUARD + CURVED TRIGGER
   // =========================================================================
   const gripZ = isPistol ? g.bodyLength * 0.28 : g.bodyLength * 0.24;
-  const gripGeo = trackGeo(createBeveledExtrude(g.bodyWidth * 0.68, 0.118, 0.046, 0.005));
-  const gripMesh = new THREE.Mesh(gripGeo, polymerMat);
-  gripMesh.position.set(0, -g.bodyHeight * 0.5 - 0.048, gripZ);
-  gripMesh.rotation.x = 0.28;
-  root.add(gripMesh);
+  const rearGripType = attachments.rearGrip ?? 'standard';
+  const gripBaseY = -g.bodyHeight * 0.5 - 0.048;
+
+  if (rearGripType === 'skeleton') {
+    // CNC Skeletonized Alloy Frame Grip with weight-reduction through-cutouts
+    const gripFrame = new THREE.Mesh(
+      trackGeo(createBeveledExtrude(g.bodyWidth * 0.64, 0.118, 0.044, 0.004)),
+      gunmetalMat,
+    );
+    gripFrame.position.set(0, gripBaseY, gripZ);
+    gripFrame.rotation.x = 0.28;
+    root.add(gripFrame);
+
+    for (const cyOff of [-0.022, 0.018]) {
+      const cutout = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(g.bodyWidth * 0.68, 0.024, 0.022)),
+        cavityMat,
+      );
+      cutout.position.set(0, gripBaseY + cyOff, gripZ + cyOff * 0.28);
+      cutout.rotation.x = 0.28;
+      root.add(cutout);
+    }
+
+    // Bright machined edge accent rails along front & back straps
+    const strapRail = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(g.bodyWidth * 0.36, 0.105, 0.048)),
+      steelMat,
+    );
+    strapRail.position.set(0, gripBaseY, gripZ);
+    strapRail.rotation.x = 0.28;
+    root.add(strapRail);
+  } else if (rearGripType === 'rubberized') {
+    // Contoured Overmolded Tactical Rubber Grip with ergonomic finger grooves & palm swell
+    const rubberMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: new THREE.Color('#1c252e'),
+        normalMap: sharedTex.polymerNormal,
+        normalScale: new THREE.Vector2(0.75, 0.75),
+        roughness: 0.94,
+        metalness: 0.06,
+        envMapIntensity: 0.75,
+      }),
+    );
+    const gripMesh = new THREE.Mesh(
+      trackGeo(createBeveledExtrude(g.bodyWidth * 0.75, 0.12, 0.05, 0.006)),
+      rubberMat,
+    );
+    gripMesh.position.set(0, gripBaseY, gripZ);
+    gripMesh.rotation.x = 0.28;
+    root.add(gripMesh);
+
+    // Molded horizontal finger groove ribs along front strap
+    for (let r = 0; r < 3; r++) {
+      const rib = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.005, 0.005, g.bodyWidth * 0.72, 8)),
+        rubberMat,
+      );
+      rib.rotation.z = Math.PI / 2;
+      const dy = -0.028 + r * 0.024;
+      rib.position.set(0, gripBaseY + dy, gripZ - 0.024 + dy * 0.28);
+      root.add(rib);
+    }
+  } else if (rearGripType === 'stippled') {
+    // High-Traction Stippled Speed Tape Wrap with angled tactical tape bands
+    const tapeMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: new THREE.Color('#30353d'),
+        normalMap: sharedTex.polymerNormal,
+        normalScale: new THREE.Vector2(1.05, 1.05),
+        roughness: 0.92,
+        metalness: 0.08,
+      }),
+    );
+    const tapeAccentMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: new THREE.Color('#4a4338'),
+        normalMap: sharedTex.polymerNormal,
+        normalScale: new THREE.Vector2(0.9, 0.9),
+        roughness: 0.9,
+        metalness: 0.06,
+      }),
+    );
+    const gripMesh = new THREE.Mesh(
+      trackGeo(createBeveledExtrude(g.bodyWidth * 0.69, 0.118, 0.047, 0.005)),
+      tapeMat,
+    );
+    gripMesh.position.set(0, gripBaseY, gripZ);
+    gripMesh.rotation.x = 0.28;
+    root.add(gripMesh);
+
+    // 4 overlapping tactical grip-tape bands wrapped diagonally
+    for (let b = 0; b < 4; b++) {
+      const dy = -0.036 + b * 0.024;
+      const band = new THREE.Mesh(
+        trackGeo(createBeveledExtrude(g.bodyWidth * 0.74, 0.015, 0.051, 0.002)),
+        b % 2 === 0 ? tapeAccentMat : tapeMat,
+      );
+      band.position.set(0, gripBaseY + dy, gripZ + dy * 0.28);
+      band.rotation.set(0.28, 0, b % 2 === 0 ? 0.08 : -0.08);
+      root.add(band);
+    }
+  } else {
+    // Standard factory ergonomic polymer grip
+    const gripGeo = trackGeo(createBeveledExtrude(g.bodyWidth * 0.68, 0.118, 0.046, 0.005));
+    const gripMesh = new THREE.Mesh(gripGeo, polymerMat);
+    gripMesh.position.set(0, gripBaseY, gripZ);
+    gripMesh.rotation.x = 0.28;
+    root.add(gripMesh);
+  }
 
   // Trigger Guard Frame + Trigger Blade
   const tgBottom = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.012, 0.006, 0.056)), polymerMat);
@@ -599,18 +787,18 @@ export function buildWeaponViewmodel(
   // =========================================================================
   // 7. PORTED MUZZLE BRAKE / SUPPRESSOR / FLASH HIDER
   // =========================================================================
-  let muzzleEndZ = -g.bodyLength * 0.5 - g.barrelLength;
+  let muzzleEndZ = -g.bodyLength * 0.5 - effectiveBarrelLen;
   if (!isLauncher) {
     if (attachments.muzzle === 'suppressor') {
       const supLen = 0.175;
-      const supGeo = trackGeo(new THREE.CylinderGeometry(g.barrelRadius * 1.8, g.barrelRadius * 1.85, supLen, 16));
+      const supGeo = trackGeo(new THREE.CylinderGeometry(effectiveBarrelRad * 1.75, effectiveBarrelRad * 1.82, supLen, 16));
       supGeo.rotateX(Math.PI / 2);
       const sup = new THREE.Mesh(supGeo, polymerMat);
       sup.position.set(0, g.bodyHeight * 0.14, muzzleEndZ - supLen * 0.46);
       root.add(sup);
 
       // Heat-treated mounting collar ring
-      const collarGeo = trackGeo(new THREE.CylinderGeometry(g.barrelRadius * 2.0, g.barrelRadius * 2.0, 0.022, 16));
+      const collarGeo = trackGeo(new THREE.CylinderGeometry(effectiveBarrelRad * 1.95, effectiveBarrelRad * 1.95, 0.022, 16));
       collarGeo.rotateX(Math.PI / 2);
       const collar = new THREE.Mesh(collarGeo, steelMat);
       collar.position.set(0, g.bodyHeight * 0.14, muzzleEndZ - 0.01);
@@ -620,8 +808,8 @@ export function buildWeaponViewmodel(
       // Tactical Multi-Port Muzzle Brake (always give barrels a detailed muzzle device!)
       const isHeavy = attachments.muzzle === 'compensator' || attachments.muzzle === 'heavy_brake' || isSniper;
       const brakeLen = isHeavy ? 0.068 : 0.044;
-      const brakeW = g.barrelRadius * (isHeavy ? 3.2 : 2.3);
-      const brakeH = g.barrelRadius * (isHeavy ? 2.6 : 2.3);
+      const brakeW = effectiveBarrelRad * (isHeavy ? 3.1 : 2.3);
+      const brakeH = effectiveBarrelRad * (isHeavy ? 2.55 : 2.3);
       const brake = new THREE.Mesh(
         trackGeo(createBeveledExtrude(brakeW, brakeH, brakeLen, 0.0025)),
         gunmetalMat,
@@ -642,7 +830,7 @@ export function buildWeaponViewmodel(
     }
 
     // Dark recessed barrel muzzle bore
-    const bore = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(g.barrelRadius * 0.72, 12)), cavityMat);
+    const bore = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(effectiveBarrelRad * 0.72, 12)), cavityMat);
     bore.rotation.y = Math.PI;
     bore.position.set(0, g.bodyHeight * 0.14, muzzleEndZ - 0.002);
     root.add(bore);
