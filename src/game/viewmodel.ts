@@ -887,7 +887,8 @@ export function buildWeaponViewmodel(
   // 9. WEAPON-AUTHENTIC 3D IRON SIGHTS & ALL 9 RED DOT / HOLO OPTIC HOUSINGS
   // =========================================================================
   const buildMountedOpticOrIrons = (
-    railY: number,
+    rearRailY: number,
+    frontRailY: number,
     rearZ: number,
     frontZ: number,
   ): { group: THREE.Group; sightLineY: number } => {
@@ -903,10 +904,21 @@ export function buildWeaponViewmodel(
     const isHoloOptic = optic === 'holo_1' || optic === 'holo' || optic === 'holo_3';
 
     if (isDotOptic || isHoloOptic) {
-      const z = Math.min(rearZ - 0.03, -0.025);
-      const baseH = 0.013;
-      const sightLineY = railY + baseH + (isHoloOptic ? 0.024 : 0.021);
+      const z = Math.min(rearZ - 0.025, -0.02);
+      const railY = rearRailY;
+      // Extend mount base 14mm down into receiver mesh so optic is physically bolted flush with zero air gap!
+      const embedDepth = 0.014;
+      const baseH = 0.012;
+      const sightLineY = railY + baseH + (isHoloOptic ? 0.023 : 0.02);
       const reticleMat = optic === 'holo_1' ? tritiumGreenMat : reticleGlowMat;
+
+      // Solid rail riser block sunk into receiver
+      const railPedestal = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.026, embedDepth + 0.004, 0.068)),
+        gunmetalMat,
+      );
+      railPedestal.position.set(0, railY - embedDepth * 0.5, z);
+      sightGroup.add(railPedestal);
 
       // Rail mount base (blue-steel tint for Holo 3, matte polymer/gunmetal for others)
       const holoBlueMat =
@@ -921,24 +933,20 @@ export function buildWeaponViewmodel(
           : polymerMat;
 
       if (optic === 'red_dot_4' || optic === 'holo_1') {
-        // Tubular Aimpoint (Red Dot 4) or Round Tubular Holo 1 (green ring-dot)
         const rad = optic === 'holo_1' ? 0.02 : 0.0155;
         const tubeLen = optic === 'holo_1' ? 0.068 : 0.064;
         const base = new THREE.Mesh(trackGeo(createBeveledExtrude(0.034, baseH, tubeLen * 0.85, 0.0025)), gunmetalMat);
         base.position.set(0, railY + baseH * 0.5, z);
         sightGroup.add(base);
 
-        // Open-ended hollow outer tube via thick torus rings + side ribs so center view is 100% clear
         for (const dz of [-tubeLen * 0.42, 0, tubeLen * 0.42]) {
           const ring = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(rad, 0.0036, 10, 24)), polymerMat);
           ring.position.set(0, sightLineY, z + dz);
           sightGroup.add(ring);
         }
-        // Top adjustment dial (signature detail of Red Dot 4 & Holo 1)
         const dial = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.0085, 0.009, 0.008, 14)), gunmetalMat);
         dial.position.set(0, sightLineY + rad + 0.004, z + 0.008);
         sightGroup.add(dial);
-        // Side battery / brightness cap
         const sideCap = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.006, 0.006, 0.01, 12)), steelMat);
         sideCap.rotation.z = Math.PI / 2;
         sideCap.position.set(rad + 0.004, sightLineY, z);
@@ -949,15 +957,12 @@ export function buildWeaponViewmodel(
         glass.renderOrder = 2;
         sightGroup.add(glass);
       } else if (optic === 'red_dot_5') {
-        // OKP-7 / Kobra Open-Side Asymmetric Curved Reflex Hood (Red Dot 5)
         const base = new THREE.Mesh(trackGeo(createBeveledExtrude(0.038, baseH, 0.062, 0.0025)), gunmetalMat);
         base.position.set(-0.004, railY + baseH * 0.5, z);
         sightGroup.add(base);
-        // Left-side laser emitter housing
         const emitter = new THREE.Mesh(trackGeo(createBeveledExtrude(0.015, 0.018, 0.044, 0.0025)), polymerMat);
         emitter.position.set(-0.022, railY + baseH + 0.007, z + 0.004);
         sightGroup.add(emitter);
-        // Open 240-degree curved C-hood sweeping from left over the top to right
         const hoodArc = new THREE.Mesh(
           trackGeo(new THREE.TorusGeometry(0.019, 0.0024, 8, 22, Math.PI * 1.32)),
           polymerMat,
@@ -971,7 +976,6 @@ export function buildWeaponViewmodel(
         glass.renderOrder = 2;
         sightGroup.add(glass);
       } else if (optic === 'red_dot_2' || optic === 'red_dot_3' || optic === 'red_dot_6') {
-        // Arched / Dome / Double-Hood Reflex Windows (Red Dot 2, 3, 6)
         const isDome = optic === 'red_dot_3';
         const isDouble = optic === 'red_dot_6';
         const w = isDome ? 0.034 : 0.042;
@@ -980,13 +984,11 @@ export function buildWeaponViewmodel(
         base.position.set(0, railY + baseH * 0.5, z);
         sightGroup.add(base);
 
-        // Lower side pillars
         for (const s of [-1, 1]) {
           const post = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.0036, h * 0.56, 0.014)), polymerMat);
           post.position.set(s * (w * 0.44), railY + baseH + h * 0.28, z - 0.008);
           sightGroup.add(post);
         }
-        // Curved top arch
         const archRad = w * 0.44;
         const arch = new THREE.Mesh(
           trackGeo(new THREE.TorusGeometry(archRad, 0.0028, 8, 18, Math.PI)),
@@ -995,7 +997,6 @@ export function buildWeaponViewmodel(
         arch.position.set(0, railY + baseH + h * 0.54, z - 0.008);
         sightGroup.add(arch);
 
-        // Double-wall outer protective arch for Red Dot 6
         if (isDouble) {
           const outerArch = new THREE.Mesh(
             trackGeo(new THREE.TorusGeometry(archRad + 0.0042, 0.0026, 8, 18, Math.PI)),
@@ -1010,7 +1011,6 @@ export function buildWeaponViewmodel(
         glass.renderOrder = 2;
         sightGroup.add(glass);
       } else {
-        // Slim Micro Reflex (Red Dot 1), EOTech Classic (Holo 2), or Wide Tactical Holo (Holo 3)
         const w = optic === 'holo_3' ? 0.056 : optic === 'holo' ? 0.046 : 0.042;
         const h = optic === 'holo' ? 0.042 : optic === 'holo_3' ? 0.038 : 0.031;
         const d = isHoloOptic ? 0.072 : 0.052;
@@ -1035,7 +1035,6 @@ export function buildWeaponViewmodel(
         topHood.position.set(0, sightLineY + h * 0.48, z - 0.004);
         sightGroup.add(topHood);
 
-        // Tactical brightness control buttons on rear of Holo 2 / Holo 3
         if (isHoloOptic) {
           for (const bx of [-0.011, 0, 0.011]) {
             const btn = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.007, 0.007, 0.004)), steelMat);
@@ -1054,7 +1053,6 @@ export function buildWeaponViewmodel(
         sightGroup.add(glass);
       }
 
-      // Precision centered glowing 3D reticle dot (+ outer ring for Holo 1/2/3)
       const dot = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.0019, 12)), reticleMat);
       dot.position.set(0, sightLineY, z - 0.006);
       dot.renderOrder = 3;
@@ -1071,15 +1069,16 @@ export function buildWeaponViewmodel(
     }
 
     if (optic === 'acog' || optic === 'sniper_8x' || optic === 'thermal') {
+      const railY = rearRailY;
       const isLong = optic === 'sniper_8x';
       const tubeLen = isLong ? 0.24 : 0.15;
       const tubeRad = isLong ? 0.019 : 0.017;
-      const scopeY = railY + 0.036;
+      const scopeY = railY + 0.034;
       const z = Math.min(rearZ - 0.02, -0.025);
 
       for (const rz of [-tubeLen * 0.26, tubeLen * 0.24]) {
-        const mountBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.032, 0.022, 0.018)), gunmetalMat);
-        mountBase.position.set(0, railY + 0.01, z + rz);
+        const mountBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.032, 0.034, 0.018)), gunmetalMat);
+        mountBase.position.set(0, railY + 0.004, z + rz);
         sightGroup.add(mountBase);
         const ringGeo = trackGeo(new THREE.CylinderGeometry(tubeRad * 1.18, tubeRad * 1.18, 0.016, 14));
         ringGeo.rotateX(Math.PI / 2);
@@ -1124,24 +1123,25 @@ export function buildWeaponViewmodel(
     }
 
     // =======================================================================
-    // AUTHENTIC WEAPON-SPECIFIC 3D IRON SIGHTS (Foresight + Rear Sight aligned at exact sightLineY!)
+    // AUTHENTIC WEAPON-SPECIFIC 3D IRON SIGHTS (Physically sunk into receiver/barrel + aligned on sightLineY!)
     // =======================================================================
     if (isLauncher) {
-      return { group: sightGroup, sightLineY: railY + 0.022 };
+      return { group: sightGroup, sightLineY: rearRailY + 0.02 };
     }
 
     const wid = weapon.id;
 
-    // 1. FN P90 / HK G36: Integrated factory tubular bullpup / carry-handle optic!
+    // 1. FN P90 / HK G36: Integrated factory tubular bullpup / carry-handle optic bolted flush to receiver!
     if (wid === 'smg_p90_pdw' || wid === 'ar_valkyrie_b') {
       const isP90 = wid === 'smg_p90_pdw';
-      const sightLineY = railY + (isP90 ? 0.034 : 0.032);
+      const railY = rearRailY;
+      const sightLineY = railY + (isP90 ? 0.028 : 0.026);
       const z = Math.min(rearZ - 0.02, -0.02);
-      const bridge = new THREE.Mesh(trackGeo(createBeveledExtrude(0.032, 0.016, 0.064, 0.0025)), polymerMat);
-      bridge.position.set(0, railY + 0.008, z);
+      const bridge = new THREE.Mesh(trackGeo(createBeveledExtrude(0.032, 0.028, 0.066, 0.0025)), polymerMat);
+      bridge.position.set(0, railY - 0.002, z);
       sightGroup.add(bridge);
 
-      const rad = 0.0165;
+      const rad = 0.016;
       for (const dz of [-0.022, 0, 0.022]) {
         const ring = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(rad, 0.0034, 10, 22)), polymerMat);
         ring.position.set(0, sightLineY, z + dz);
@@ -1164,92 +1164,93 @@ export function buildWeaponViewmodel(
       return { group: sightGroup, sightLineY };
     }
 
-    // Standard iron sight height above top rail (front post tip AND rear aperture center both sit at sightLineY!)
-    const sightHeight = wid === 'ar_scarab_h' ? 0.026 : wid === 'ar_kestrel47' ? 0.018 : 0.022;
-    const sightLineY = railY + sightHeight;
+    // Both foresight tip and rear sight aperture share ONE exact sightLineY, while their bases extend down into the actual gun surface!
+    const topRailMax = Math.max(rearRailY, frontRailY);
+    const sightHeight = wid === 'ar_scarab_h' ? 0.022 : wid === 'ar_kestrel47' ? 0.016 : 0.019;
+    const sightLineY = topRailMax + sightHeight;
 
-    // --- FRONT SIGHT (FORESIGHT) — Tip centered at (0, sightLineY, frontZ) ---
-    const postH = sightHeight;
-    const frontPost = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.0028, postH, 0.0055)), gunmetalMat);
-    frontPost.position.set(0, railY + postH * 0.5, frontZ);
+    // --- FRONT SIGHT (FORESIGHT) — Base sunk 14mm into frontRailY, tip at exact sightLineY ---
+    const frontEmbedBottom = frontRailY - 0.014;
+    const frontTowerH = Math.max(0.018, sightLineY - frontEmbedBottom);
+    const frontBaseH = Math.max(0.014, (sightLineY - 0.011) - frontEmbedBottom);
+    const frontBlock = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.018, frontBaseH, 0.016)), gunmetalMat);
+    frontBlock.position.set(0, frontEmbedBottom + frontBaseH * 0.5, frontZ);
+    sightGroup.add(frontBlock);
+
+    const frontPost = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.0028, frontTowerH, 0.0055)), gunmetalMat);
+    frontPost.position.set(0, frontEmbedBottom + frontTowerH * 0.5, frontZ);
     sightGroup.add(frontPost);
 
-    // Subtle glowing tritium foresight tip right at sightLineY so target acquisition is instant
     const frontTip = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.0017, 8, 8)), tritiumGreenMat);
     frontTip.position.set(0, sightLineY, frontZ + 0.0025);
     sightGroup.add(frontTip);
 
     if (wid === 'smg_mp5_k' || wid === 'ar_fal_osw' || wid === 'ar_scarab_h' || wid === 'smg_mp7_pdw') {
-      // HK / SCAR circular hooded front ring centered directly around the front post tip
-      const hood = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.0115, 0.002, 8, 20)), gunmetalMat);
+      const hood = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.011, 0.002, 8, 20)), gunmetalMat);
       hood.position.set(0, sightLineY, frontZ);
       sightGroup.add(hood);
     } else if (wid === 'ar_kestrel47') {
-      // AK-47 narrow 270-degree front hood ears curving around front post
       const akHood = new THREE.Mesh(
-        trackGeo(new THREE.TorusGeometry(0.0095, 0.002, 8, 18, Math.PI * 1.35)),
+        trackGeo(new THREE.TorusGeometry(0.0092, 0.002, 8, 18, Math.PI * 1.35)),
         gunmetalMat,
       );
       akHood.position.set(0, sightLineY, frontZ);
       akHood.rotation.z = -Math.PI * 0.175;
       sightGroup.add(akHood);
     } else if (wid === 'ar_vx4' || wid === 'ar_m16_legacy' || wid === 'ar_honey_s') {
-      // Iconic M4A1 / M16A4 A-frame protective front sight ears
       for (const s of [-1, 1]) {
-        const wing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.0032, postH + 0.006, 0.008)), gunmetalMat);
-        wing.position.set(s * 0.0095, railY + postH * 0.5 + 0.002, frontZ);
+        const wing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.0032, 0.022, 0.008)), gunmetalMat);
+        wing.position.set(s * 0.009, sightLineY - 0.004, frontZ);
         wing.rotation.z = -s * 0.14;
         sightGroup.add(wing);
       }
     } else if (!isPistol) {
-      // Vector / ACR / UMP45 protective front sight ears
       for (const s of [-1, 1]) {
-        const ear = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.003, postH + 0.004, 0.007)), gunmetalMat);
-        ear.position.set(s * 0.009, railY + postH * 0.5 + 0.001, frontZ);
+        const ear = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.003, 0.02, 0.007)), gunmetalMat);
+        ear.position.set(s * 0.0088, sightLineY - 0.005, frontZ);
         sightGroup.add(ear);
       }
     }
 
-    // --- REAR SIGHT — Aperture / Notch center aligned at exact (0, sightLineY, rearZ) ---
-    const rearBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.028, 0.006, 0.016)), gunmetalMat);
-    rearBase.position.set(0, railY + 0.003, rearZ);
+    // --- REAR SIGHT — Base sunk 14mm into rearRailY, aperture center at exact sightLineY ---
+    const rearEmbedBottom = rearRailY - 0.014;
+    const rearBaseH = Math.max(0.016, (sightLineY - 0.009) - rearEmbedBottom);
+    const rearBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.026, rearBaseH, 0.018)), gunmetalMat);
+    rearBase.position.set(0, rearEmbedBottom + rearBaseH * 0.5, rearZ);
     sightGroup.add(rearBase);
 
     if (wid === 'smg_mp5_k' || wid === 'ar_fal_osw' || wid === 'ar_scarab_h') {
-      // HK / SCAR circular diopter peep ring centered at sightLineY + twin windage knobs
-      const diopter = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.0125, 0.0026, 8, 22)), gunmetalMat);
+      const diopter = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.012, 0.0026, 8, 22)), gunmetalMat);
       diopter.position.set(0, sightLineY, rearZ);
       sightGroup.add(diopter);
       if (wid === 'ar_scarab_h') {
         for (const s of [-1, 1]) {
           const knob = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.0055, 0.0055, 0.007, 10)), steelMat);
           knob.rotation.z = Math.PI / 2;
-          knob.position.set(s * 0.017, railY + 0.008, rearZ);
+          knob.position.set(s * 0.016, sightLineY - 0.01, rearZ);
           sightGroup.add(knob);
         }
       }
     } else if (wid === 'ar_kestrel47') {
-      // AK-47 open tangent U-notch rear leaf (leaves upper sight picture crystal clear!)
       for (const s of [-1, 1]) {
-        const leaf = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.008, sightHeight - 0.002, 0.01)), gunmetalMat);
-        leaf.position.set(s * 0.009, railY + (sightHeight - 0.002) * 0.5, rearZ);
+        const leaf = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.008, 0.014, 0.01)), gunmetalMat);
+        leaf.position.set(s * 0.009, sightLineY - 0.006, rearZ);
         sightGroup.add(leaf);
         const rDot = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.0014, 6, 6)), tritiumGreenMat);
         rDot.position.set(s * 0.0065, sightLineY - 0.002, rearZ + 0.0055);
         sightGroup.add(rDot);
       }
     } else {
-      // M4A1 / M16A4 / ACR / Vector / MP7 / UMP45 dual-wing rear aperture + subtle peep ring
       for (const s of [-1, 1]) {
-        const wing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.0046, sightHeight + 0.006, 0.013)), gunmetalMat);
-        wing.position.set(s * 0.0125, railY + (sightHeight + 0.006) * 0.5, rearZ);
+        const wing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.0044, 0.022, 0.013)), gunmetalMat);
+        wing.position.set(s * 0.012, sightLineY - 0.003, rearZ);
         sightGroup.add(wing);
         const rDot = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.0015, 6, 6)), tritiumGreenMat);
-        rDot.position.set(s * 0.0125, sightLineY, rearZ + 0.007);
+        rDot.position.set(s * 0.012, sightLineY, rearZ + 0.007);
         sightGroup.add(rDot);
       }
       if (!isPistol && wid !== 'smg_ump45') {
-        const peep = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.0088, 0.0018, 8, 18)), gunmetalMat);
+        const peep = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.0086, 0.0018, 8, 18)), gunmetalMat);
         peep.position.set(0, sightLineY, rearZ);
         sightGroup.add(peep);
       }
@@ -1262,7 +1263,7 @@ export function buildWeaponViewmodel(
   const procRailY = g.bodyHeight * 0.5 + 0.012;
   const procRearZ = g.bodyLength * 0.34;
   const procFrontZ = isPistol ? -g.bodyLength * 0.42 : -g.bodyLength * 0.5 - handguardLen * 0.88;
-  const procSights = buildMountedOpticOrIrons(procRailY, procRearZ, procFrontZ);
+  const procSights = buildMountedOpticOrIrons(procRailY, procRailY, procRearZ, procFrontZ);
   root.add(procSights.group);
 
   // =========================================================================
@@ -1496,8 +1497,8 @@ export function buildWeaponViewmodel(
 
     armsGroup.add(rHand);
 
-    const rWrist = rightGrip.clone().add(new THREE.Vector3(0.022, -0.032, 0.045));
-    const rElbow = rightGrip.clone().add(new THREE.Vector3(0.165, -0.225, 0.34));
+    const rWrist = rightGrip.clone().add(new THREE.Vector3(0.018, -0.026, 0.036));
+    const rElbow = rightGrip.clone().add(new THREE.Vector3(0.135, -0.175, 0.23));
     buildAnatomicalForearm(rWrist, rElbow, false);
 
     // --- LEFT SUPPORT HAND & FOREARM ---
@@ -1572,8 +1573,8 @@ export function buildWeaponViewmodel(
 
     armsGroup.add(lHand);
 
-    const lWrist = leftSupport.clone().add(new THREE.Vector3(-0.038, -0.036, 0.042));
-    const lElbow = leftSupport.clone().add(new THREE.Vector3(-0.245, -0.22, 0.31));
+    const lWrist = leftSupport.clone().add(new THREE.Vector3(-0.032, -0.028, 0.034));
+    const lElbow = leftSupport.clone().add(new THREE.Vector3(-0.185, -0.17, 0.215));
     buildAnatomicalForearm(lWrist, lElbow, true);
 
     return armsGroup;
@@ -1649,12 +1650,37 @@ export function buildWeaponViewmodel(
     },
   };
 
+  // Sample exact local-space top-center mesh surface Y of a sculpted GLB at a given Z station
+  // so rear sights, front sights, and optics sit 100% physically fused onto the gun with zero air gap!
+  const sampleGlbSurfaceY = (group: THREE.Group, targetZ: number, halfBandZ: number, fallbackY: number): number => {
+    let maxY = -Infinity;
+    const v = new THREE.Vector3();
+    group.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      const pos = mesh.geometry?.getAttribute?.('position');
+      if (!pos) return;
+      const step = Math.max(1, Math.floor(pos.count / 2400));
+      for (let i = 0; i < pos.count; i += step) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+        if (Math.abs(v.x) <= 0.045 && Math.abs(v.z - targetZ) <= halfBandZ) {
+          if (v.y > maxY) maxY = v.y;
+        }
+      }
+    });
+    return Number.isFinite(maxY) ? maxY : fallbackY;
+  };
+
   // If a sculpted 3D weapon GLB exists in manifest (`public/assets/models/weapons/<id>.glb`),
-  // mount it cleanly, align gun-specific iron sights or 3D dot/holo optics, and dynamically anchor the operator's hands!
+  // mount it cleanly, fuse gun-specific iron sights or 3D dot/holo optics onto the real mesh rail, and anchor the operator's hands!
   let disposed = false;
   let glbDispose: (() => void) | null = null;
   if (typeof window !== 'undefined') {
-    const targetLen = Math.max(0.32, g.bodyLength + g.barrelLength + 0.18);
+    const targetLen = isSniper
+      ? 0.66
+      : isPistol
+      ? 0.3
+      : Math.min(0.58, Math.max(0.44, g.bodyLength + g.barrelLength + 0.02));
     const camoHex = camo && camo.colorHex ? camo.colorHex : undefined;
     void loadWeaponModelTemplate(weapon.id).then((tpl) => {
       if (disposed || !tpl) return;
@@ -1672,12 +1698,16 @@ export function buildWeaponViewmodel(
         const glbW = Math.max(0.04, glbBox.max.x - glbBox.min.x);
         const glbH = Math.max(0.08, glbBox.max.y - glbBox.min.y);
         const glbLen = Math.max(0.28, glbBox.max.z - glbBox.min.z);
-        const railY = glbBox.max.y;
-        const frontZ = glbBox.min.z + 0.05;
-        const rearZ = Math.min(glbBox.max.z - 0.14, 0.06);
+        const frontZ = glbBox.min.z + Math.max(0.045, glbLen * 0.12);
+        const rearZ = Math.min(glbBox.max.z - glbLen * 0.28, 0.04);
+
+        // Sample actual receiver & barrel top surface Y so sights never float above a lower barrel/rail!
+        const fallbackRailY = glbBox.min.y + glbH * 0.78;
+        const rearSurfaceY = sampleGlbSurfaceY(fitted.group, rearZ, 0.065, fallbackRailY);
+        const frontSurfaceY = sampleGlbSurfaceY(fitted.group, frontZ, 0.065, fallbackRailY);
 
         // Snap muzzle flash to the exact GLB barrel tip
-        muzzlePoint.set(0, glbBox.min.y + glbH * 0.66, glbBox.min.z - 0.02);
+        muzzlePoint.set(0, frontSurfaceY - 0.012, glbBox.min.z - 0.02);
         muzzleFlashGroup.position.copy(muzzlePoint);
 
         // Rebuild operator arms anchored directly onto this sculpted GLB's pistol grip & handguard
@@ -1687,23 +1717,23 @@ export function buildWeaponViewmodel(
 
           const glbRightGrip = new THREE.Vector3(
             Math.max(0.012, glbW * 0.22),
-            glbBox.min.y + glbH * 0.26,
-            glbBox.min.z + glbLen * 0.65,
+            glbBox.min.y + glbH * 0.28,
+            glbBox.min.z + glbLen * 0.64,
           );
           const glbLeftSupport = new THREE.Vector3(
             -Math.max(0.012, glbW * 0.22),
-            glbBox.min.y + glbH * 0.42,
-            glbBox.min.z + glbLen * 0.31,
+            glbBox.min.y + glbH * 0.44,
+            glbBox.min.z + glbLen * 0.34,
           );
-          root.add(buildOperatorArms(glbRightGrip, glbLeftSupport, Math.max(0.024, glbW * 0.52)));
+          root.add(buildOperatorArms(glbRightGrip, glbLeftSupport, Math.max(0.024, glbW * 0.5)));
         }
 
-        // Mount weapon-authentic 3D iron sights OR any of the 9 selectable Dot/Holo/Scope 3D housings onto the GLB top rail
-        const glbSights = buildMountedOpticOrIrons(railY, rearZ, frontZ);
+        // Fuse weapon-authentic 3D iron sights OR any of the 9 selectable Dot/Holo/Scope 3D housings onto the actual GLB surface!
+        const glbSights = buildMountedOpticOrIrons(rearSurfaceY, frontSurfaceY, rearZ, frontZ);
         fitted.group.add(glbSights.group);
         // Align camera eye directly down the exact foresight/rear-sight or optic reticle axis (x=0, y=sightLineY)!
         modelHandle.adsOffsetY = -glbSights.sightLineY;
-        modelHandle.adsOffsetZ = -Math.max(0.34, glbBox.max.z + 0.11);
+        modelHandle.adsOffsetZ = -Math.max(0.32, glbBox.max.z + 0.09);
       }
 
       root.add(fitted.group);

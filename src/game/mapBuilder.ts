@@ -806,22 +806,19 @@ export function buildMap3D(
       });
     }
 
-    // Asynchronously mount Blender-sculpted scenic 3D elements (displaced cliffs, draped camo, sculpted helicopter)
-    // while keeping every collider-matched 2K-PBR building/barrier visible so there are ZERO invisible walls!
-    void loadMapEnvironmentModel(preset.id, enableShadows).then((envGroup) => {
+    // Asynchronously mount Blender-sculpted outer canyon cliffs & floor (no shadow casting on giant scenic backdrop for locked 60 FPS)
+    void loadMapEnvironmentModel(preset.id, false).then((envGroup) => {
       if (disposed || !envGroup) return;
       envGroup.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const n = obj.name || '';
-          const isScenic =
-            n.startsWith('RedRockCliff') ||
-            n.startsWith('CamoNet') ||
-            n.startsWith('CanyonFloor');
+          const isScenic = n.startsWith('RedRockCliff') || n.startsWith('CanyonFloor');
+          obj.castShadow = false;
           if (!isScenic) {
             obj.visible = false;
           } else if (n.startsWith('CanyonFloor')) {
             // Sit slightly below flat playable floor so outer sculpted canyon hills rise seamlessly with zero z-fighting
-            obj.position.y -= 0.06;
+            obj.position.y -= 0.08;
           }
         }
       });

@@ -152,6 +152,10 @@ export class TacticalPostProcessor {
     }
   }
 
+  public setEnabled(enabled: boolean): void {
+    this.enabled = enabled && this.composer !== null;
+  }
+
   public render(params?: {
     timeSec?: number;
     adsFactor?: number;
