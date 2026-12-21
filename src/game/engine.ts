@@ -265,6 +265,8 @@ export class VanguardFPSEngine {
   private botDifficulty: BotDifficulty = 'regular';
   private modeState: MatchModeState;
   private matchElapsed = 0;
+  private sndIntermissionTimer = 0;
+  private sndIntermissionBanner = '';
   private localName = 'OPERATOR';
   private localTeam: TeamId = 'alpha';
   private localPrestige = 0;
@@ -851,6 +853,8 @@ export class VanguardFPSEngine {
     this.localLoadout = opts.loadout;
     this.modeState = createInitialModeState(this.modeId, this.layout.zones);
     this.matchElapsed = 0;
+    this.sndIntermissionTimer = 0;
+    this.sndIntermissionBanner = '';
     this.killFeed = [];
     this.xpFeed = [];
     this.xpItemAgg.clear();
@@ -886,7 +890,7 @@ export class VanguardFPSEngine {
     this.pauseDebounceTimer = 0.25;
 
     // Spawn local player at team spawn facing open arena
-    this.respawnLocalPlayer();
+    this.respawnLocalPlayer(true);
     this.equipCurrentWeapon(true);
 
     // Spawn smart AI bots balancing Alpha & Bravo
@@ -908,7 +912,7 @@ export class VanguardFPSEngine {
 
     let botIndex = 0;
     const spawnTeamBot = (team: TeamId) => {
-      const sp = selectBestSpawn(this.layout.spawns, team, this.modeId !== 'ffa', [this.playerPos]);
+      const sp = selectBestSpawn(this.layout.spawns, team, this.modeId !== 'ffa', [], true);
       const jitterX = (Math.random() - 0.5) * 2.2;
       const jitterZ = (Math.random() - 0.5) * 2.2;
       const bot = createBotEntity(botIndex++, team, {
@@ -1206,12 +1210,20 @@ export class VanguardFPSEngine {
     this.fireCooldown = 0.16;
   }
 
-  private respawnLocalPlayer(): void {
-    const enemyPositions: Vec3[] = this.bots
-      .filter((b) => b.alive && (this.modeId === 'ffa' || b.team !== this.localTeam))
-      .map((b) => ({ x: b.x, y: b.y, z: b.z }));
+  private respawnLocalPlayer(strictTeamHome = false): void {
+    const enemyPositions: Vec3[] = strictTeamHome
+      ? []
+      : this.bots
+          .filter((b) => b.alive && (this.modeId === 'ffa' || b.team !== this.localTeam))
+          .map((b) => ({ x: b.x, y: b.y, z: b.z }));
 
-    const sp = selectBestSpawn(this.layout.spawns, this.localTeam, this.modeId !== 'ffa', enemyPositions);
+    const sp = selectBestSpawn(
+      this.layout.spawns,
+      this.localTeam,
+      this.modeId !== 'ffa',
+      enemyPositions,
+      strictTeamHome,
+    );
     this.playerPos = { x: sp.x, y: 0, z: sp.z };
     this.playerVel = { x: 0, y: 0, z: 0 };
     this.playerYaw = sp.yaw;
@@ -3505,7 +3517,27 @@ export class VanguardFPSEngine {
     }
   }
 
+  private beginSndIntermission(banner: string): void {
+    if (this.modeState.matchOver) return;
+    this.sndIntermissionTimer = 4.0;
+    this.sndIntermissionBanner = banner;
+    this.showAnnouncement(`${banner} · NEXT ROUND IN 4s`);
+  }
+
   private updateModeRules(simDt: number): void {
+    // Search & Destroy 4-second mid-round intermission countdown (prevents instant jarring reset)
+    if (this.modeId === 'snd' && this.sndIntermissionTimer > 0) {
+      this.sndIntermissionTimer = Math.max(0, this.sndIntermissionTimer - simDt);
+      const secLeft = Math.max(1, Math.ceil(this.sndIntermissionTimer));
+      this.announcement = `${this.sndIntermissionBanner} · NEXT ROUND IN ${secLeft}s`;
+      this.announcementTimer = 0.5;
+      this.updateZoneVisuals();
+      if (this.sndIntermissionTimer <= 0) {
+        this.advanceSndRoundOrFinish();
+      }
+      return;
+    }
+
     // Handle Search & Destroy interactive bomb plant/defuse (Hold F or Gamepad X/Square)
     if (this.modeId === 'snd' && this.playerAlive) {
       const nearSite = this.modeState.zones.find(
@@ -3554,10 +3586,14 @@ export class VanguardFPSEngine {
           this.localScore += 250;
           this.modeState.bravoRounds += 1;
           this.modeState.bravoScore = this.modeState.bravoRounds;
-          this.showAnnouncement('BOMB DEFUSED · BRAVO WINS ROUND');
           soundEngine.playAnnouncerCallout('bomb_defused');
           this.awardCareerEvent('bomb_defuse', XP_REWARDS.bombDefuse, 'BOMB DEFUSED', 'emerald');
-          this.advanceSndRoundOrFinish();
+          if (this.modeState.bravoRounds >= 6) {
+            this.modeState.matchOver = true;
+            this.modeState.winner = 'bravo';
+          } else {
+            this.beginSndIntermission('BOMB DEFUSED · BRAVO WINS ROUND');
+          }
         }
       } else {
         this.bombHoldProgress = Math.max(0, this.bombHoldProgress - simDt * 0.8);
@@ -3662,8 +3698,7 @@ export class VanguardFPSEngine {
     }
 
     if (res.roundEnded && !this.modeState.matchOver) {
-      this.showAnnouncement(`${res.roundEnded.winner.toUpperCase()} ROUND WIN · ${res.roundEnded.reason}`);
-      this.advanceSndRoundOrFinish();
+      this.beginSndIntermission(`${res.roundEnded.winner.toUpperCase()} ROUND WIN · ${res.roundEnded.reason}`);
     }
 
     this.updateZoneVisuals();
@@ -3717,15 +3752,17 @@ export class VanguardFPSEngine {
     this.bombMesh.visible = false;
     this.bombLight.visible = false;
     this.bombLight.intensity = 0;
-    this.respawnLocalPlayer();
+    this.respawnLocalPlayer(true);
     this.bots.forEach((b) => {
-      const sp = selectBestSpawn(this.layout.spawns, b.team, true, []);
+      const sp = selectBestSpawn(this.layout.spawns, b.team, true, [], true);
       b.x = sp.x + (Math.random() - 0.5) * 2.5;
       b.z = sp.z + (Math.random() - 0.5) * 2.5;
+      b.yaw = sp.yaw;
       b.health = 100;
       b.alive = true;
       b.koTimer = 0;
     });
+    this.showAnnouncement(`ROUND ${this.modeState.roundNumber} · LIVE`);
   }
 
   private buildHudSnapshot(): HudSnapshot {

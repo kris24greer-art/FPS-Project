@@ -329,24 +329,35 @@ export function rayHitActor(
 
 /**
  * Selects the safest spawn point for a player/team maximizing distance from active enemies.
+ * - In team modes with `strictTeamHome = true` (match start & S&D round starts), strictly spawns
+ *   each team in its own opposite competitive home zone.
+ * - During mid-match team respawns, strongly prefers the team's competitive side (+10m bonus)
+ *   while flipping cleanly to the opposite side if enemies push into home spawn.
  */
 export function selectBestSpawn(
   spawns: MapSpawnPoint[],
   team: TeamId,
   isTeamBased: boolean,
   enemyPositions: Vec3[],
+  strictTeamHome = false,
 ): MapSpawnPoint {
-  const candidates = isTeamBased
-    ? spawns.filter((s) => s.team === team || s.team === 'any')
-    : spawns;
+  const dedicatedHome = isTeamBased ? spawns.filter((s) => s.team === team) : [];
+  let pool: MapSpawnPoint[];
+  if (isTeamBased && strictTeamHome && dedicatedHome.length > 0) {
+    pool = dedicatedHome;
+  } else if (isTeamBased) {
+    const teamAndNeutral = spawns.filter((s) => s.team === team || s.team === 'any');
+    pool = teamAndNeutral.length > 0 ? teamAndNeutral : spawns;
+  } else {
+    pool = spawns;
+  }
 
-  const pool = candidates.length > 0 ? candidates : spawns;
   if (enemyPositions.length === 0) {
-    return pool[0];
+    return pool[Math.floor(Math.random() * pool.length)] ?? pool[0];
   }
 
   let best = pool[0];
-  let bestMinDist = -1;
+  let bestScore = -Infinity;
 
   for (const sp of pool) {
     let minEnemyDist = Infinity;
@@ -354,10 +365,12 @@ export function selectBestSpawn(
       const d = Math.hypot(sp.x - ep.x, sp.z - ep.z);
       if (d < minEnemyDist) minEnemyDist = d;
     }
-    // Slight preference for team-dedicated spawn over 'any'
-    const bonus = isTeamBased && sp.team === team ? 3.5 : 0;
-    if (minEnemyDist + bonus > bestMinDist) {
-      bestMinDist = minEnemyDist + bonus;
+    // Strong competitive opposite-side preference unless enemy is actively invading home spawn (<14m)
+    const homeSafe = minEnemyDist >= 14;
+    const bonus = isTeamBased && sp.team === team ? (homeSafe ? 10.0 : 2.0) : 0;
+    const score = minEnemyDist + bonus;
+    if (score > bestScore) {
+      bestScore = score;
       best = sp;
     }
   }
