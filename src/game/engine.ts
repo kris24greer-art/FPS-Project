@@ -284,6 +284,7 @@ export class VanguardFPSEngine {
   private crouchLerp = 0;
   private leanLerp = 0;
   private slideTimer = 0;
+  private slideBlend = 0;
   private slideDirX = 0;
   private slideDirZ = -1;
   private wasSprintingLastFrame = false;
@@ -2873,13 +2874,16 @@ export class VanguardFPSEngine {
           0xc8beae,
         );
       }
-      if (
-        this.slideTimer <= 0 &&
-        this.settings.crouchMode === 'hold' &&
-        !this.keys.has('KeyC') &&
-        !this.keys.has('ControlLeft')
-      ) {
-        this.crouching = false;
+      if (this.slideTimer <= 0) {
+        const holdingCrouch =
+          this.settings.crouchMode === 'hold' && (this.keys.has('KeyC') || this.keys.has('ControlLeft'));
+        if (!holdingCrouch && inputForward > 0.25 && !wantsAds && !wantsFire) {
+          // Seamless slide -> sprint flow (maintains sprint momentum out of slide!)
+          this.crouching = false;
+          this.sprintToggled = true;
+        } else if (!holdingCrouch && this.settings.crouchMode === 'hold') {
+          this.crouching = false;
+        }
       }
     } else {
       const sinY = Math.sin(this.playerYaw);
@@ -3027,7 +3031,8 @@ export class VanguardFPSEngine {
     );
     this.weaponSwayX = THREE.MathUtils.damp(this.weaponSwayX, 0, 11, realDt);
     this.weaponSwayY = THREE.MathUtils.damp(this.weaponSwayY, 0, 11, realDt);
-    this.sprintBlend = THREE.MathUtils.damp(this.sprintBlend, isSprinting && !this.isReloading ? 1 : 0, 10, realDt);
+    this.sprintBlend = THREE.MathUtils.damp(this.sprintBlend, isSprinting && !this.isReloading ? 1 : 0, 9, realDt);
+    this.slideBlend = THREE.MathUtils.damp(this.slideBlend, this.slideTimer > 0 && !this.isReloading ? 1 : 0, 11, realDt);
 
     const activeOptic = attachments.optic;
     const isMagnifiedScope = activeOptic === 'acog' || activeOptic === 'sniper_8x' || activeOptic === 'thermal';
@@ -3045,9 +3050,11 @@ export class VanguardFPSEngine {
     const adsZ = activeOptic === 'iron' ? -0.30 : -0.27;
 
     const bobScale =
-      (1 - this.adsFactor * 0.8) * (isMoving && this.grounded && this.slideTimer <= 0 ? 1 : 0.12) * shakeScale;
-    const bobX = Math.cos(this.weaponBobPhase) * 0.011 * bobScale;
-    const bobY = Math.abs(Math.sin(this.weaponBobPhase)) * 0.014 * bobScale;
+      (1 - this.adsFactor * 0.85) * (isMoving && this.grounded && this.slideTimer <= 0 ? 1 : 0.12) * shakeScale;
+    const sprintSwayX = Math.sin(this.weaponBobPhase * 0.85) * 0.024 * this.sprintBlend * shakeScale;
+    const sprintSwayY = Math.abs(Math.cos(this.weaponBobPhase * 0.85)) * 0.018 * this.sprintBlend * shakeScale;
+    const bobX = Math.cos(this.weaponBobPhase) * 0.01 * bobScale * (1 - this.sprintBlend * 0.6) + sprintSwayX;
+    const bobY = Math.abs(Math.sin(this.weaponBobPhase)) * 0.013 * bobScale * (1 - this.sprintBlend * 0.5) + sprintSwayY;
     const reloadDip = this.isReloading ? Math.sin((1 - this.reloadTimer / this.reloadDuration) * Math.PI) * -0.18 : 0;
 
     // Quick melee slash & forward lunge animation
@@ -3068,17 +3075,20 @@ export class VanguardFPSEngine {
       meleeRotZ = swing * 0.58;
     }
 
-    const slideCant = this.slideTimer > 0 ? 0.38 : 0;
+    const slideCant = this.slideBlend * 0.36;
+    const slideTuckX = -this.slideBlend * 0.04;
+    const slideTuckY = -this.slideBlend * 0.05;
+    const slideTuckZ = this.slideBlend * 0.03;
 
     this.weaponHolder.position.set(
-      THREE.MathUtils.lerp(hipX, adsX, this.adsFactor) + bobX + this.weaponSwayX - this.sprintBlend * 0.05 + meleeX,
-      THREE.MathUtils.lerp(hipY, adsY, this.adsFactor) - bobY + reloadDip + this.weaponSwayY - this.sprintBlend * 0.045 + meleeY,
-      THREE.MathUtils.lerp(hipZ, adsZ, this.adsFactor) + this.recoilKickPos + this.sprintBlend * 0.03 + meleeZ,
+      THREE.MathUtils.lerp(hipX, adsX, this.adsFactor) + bobX + this.weaponSwayX - this.sprintBlend * 0.065 + slideTuckX + meleeX,
+      THREE.MathUtils.lerp(hipY, adsY, this.adsFactor) - bobY + reloadDip + this.weaponSwayY - this.sprintBlend * 0.055 + slideTuckY + meleeY,
+      THREE.MathUtils.lerp(hipZ, adsZ, this.adsFactor) + this.recoilKickPos + this.sprintBlend * 0.035 + slideTuckZ + meleeZ,
     );
     this.weaponHolder.rotation.set(
-      this.recoilKickPitch + (this.isReloading ? -0.35 : 0) - this.sprintBlend * 0.18 + meleeRotX,
-      this.sprintBlend * 0.34 + this.weaponSwayX * 1.4 + meleeRotY,
-      this.weaponStrafeRoll + this.sprintBlend * 0.22 + slideCant + meleeRotZ,
+      this.recoilKickPitch + (this.isReloading ? -0.35 : 0) - this.sprintBlend * 0.14 - this.slideBlend * 0.08 + meleeRotX,
+      this.sprintBlend * 0.44 + this.slideBlend * 0.18 + this.weaponSwayX * 1.4 + meleeRotY,
+      this.weaponStrafeRoll + this.sprintBlend * 0.28 + slideCant + meleeRotZ,
     );
 
     // Muzzle flash star sprite & dynamic light fade (respects settings.dynamicLighting, suppressor & flash_hider)

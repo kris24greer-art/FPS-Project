@@ -806,22 +806,25 @@ export function buildMap3D(
       });
     }
 
-    // Asynchronously mount full Blender-built 3D map environment GLB when available in manifest.json (`mapEnvs`)
+    // Asynchronously mount Blender-sculpted scenic 3D elements (displaced cliffs, draped camo, sculpted helicopter)
+    // while keeping every collider-matched 2K-PBR building/barrier visible so there are ZERO invisible walls!
     void loadMapEnvironmentModel(preset.id, enableShadows).then((envGroup) => {
       if (disposed || !envGroup) return;
-      const keepSet = new Set<THREE.Object3D>();
-      if (skyDomeMesh) keepSet.add(skyDomeMesh);
-      if (atmosphereResult.dustPoints) keepSet.add(atmosphereResult.dustPoints);
-      fixtureResult.fixtureLights.forEach((l) => keepSet.add(l));
-      zoneVisuals.forEach((zv) => {
-        keepSet.add(zv.ringMesh);
-        keepSet.add(zv.beaconMesh);
-      });
-      for (const child of group.children) {
-        if (!keepSet.has(child) && !(child instanceof THREE.Light)) {
-          child.visible = false;
+      envGroup.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const n = obj.name || '';
+          const isScenic =
+            n.startsWith('RedRockCliff') ||
+            n.startsWith('CamoNet') ||
+            n.startsWith('CanyonFloor');
+          if (!isScenic) {
+            obj.visible = false;
+          } else if (n.startsWith('CanyonFloor')) {
+            // Sit slightly below flat playable floor so outer sculpted canyon hills rise seamlessly with zero z-fighting
+            obj.position.y -= 0.06;
+          }
         }
-      }
+      });
       envGroup.name = `BlenderEnv_${preset.id}`;
       group.add(envGroup);
     });

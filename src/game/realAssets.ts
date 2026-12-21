@@ -384,6 +384,7 @@ export function createFittedWeaponModelInstance(
   camoHex?: string,
 ): { group: THREE.Group; dispose: () => void } {
   const wrapper = new THREE.Group();
+  const orientPivot = new THREE.Group();
   const clone = tpl.scene.clone(true);
   const ownedMaterials: THREE.Material[] = [];
 
@@ -391,6 +392,17 @@ export function createFittedWeaponModelInstance(
   const s = targetLength / maxSpan;
   clone.scale.setScalar(s);
   clone.position.set(-tpl.center.x * s, -tpl.center.y * s, -tpl.center.z * s);
+  orientPivot.add(clone);
+
+  // TripoSR exports weapon length along +Y (pointing straight up) and top rail along +Z.
+  // Rotate -90 deg around X so barrel points straight forward (-Z), top rail points up (+Y), and grip points down (-Y).
+  if (tpl.size.y > tpl.size.z * 1.35 && tpl.size.y > tpl.size.x * 1.35) {
+    orientPivot.rotation.x = -Math.PI / 2;
+  } else if (tpl.size.x > tpl.size.z * 1.35 && tpl.size.x > tpl.size.y * 1.35) {
+    orientPivot.rotation.y = Math.PI / 2;
+  }
+  // Nudge slightly forward so receiver & grip seat naturally in operator's hands
+  orientPivot.position.set(0, 0.015, -targetLength * 0.08);
 
   const tintColor = camoHex ? new THREE.Color(camoHex) : null;
   clone.traverse((obj) => {
@@ -402,9 +414,9 @@ export function createFittedWeaponModelInstance(
       if (srcMat && !Array.isArray(srcMat)) {
         const mat = srcMat.clone();
         if (mat instanceof THREE.MeshStandardMaterial) {
-          mat.envMapIntensity = Math.max(mat.envMapIntensity, 1.45);
-          mat.roughness = Math.min(mat.roughness, 0.58);
-          mat.metalness = Math.max(mat.metalness, 0.35);
+          mat.envMapIntensity = Math.max(mat.envMapIntensity, 1.75);
+          mat.roughness = Math.min(mat.roughness, 0.44);
+          mat.metalness = Math.max(mat.metalness, 0.42);
           if (tintColor) {
             mat.color.lerp(tintColor, 0.42);
           }
@@ -415,7 +427,7 @@ export function createFittedWeaponModelInstance(
     }
   });
 
-  wrapper.add(clone);
+  wrapper.add(orientPivot);
   return {
     group: wrapper,
     dispose: () => {

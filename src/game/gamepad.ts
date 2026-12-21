@@ -306,8 +306,8 @@ export function computeAimAssistDelta(params: AimAssistParams): AimAssistResult 
     return { yawDelta: 0, pitchDelta: 0, slowdownFactor: 1, locked: false };
   }
 
-  const maxRange = params.maxRange ?? 45;
-  const baseCone = params.coneRad ?? (params.isAds ? 0.185 : 0.15);
+  const maxRange = params.maxRange ?? 55;
+  const baseCone = params.coneRad ?? (params.isAds ? 0.27 : 0.22);
 
   let bestYawErr = 0;
   let bestPitchErr = 0;
@@ -345,23 +345,23 @@ export function computeAimAssistDelta(params: AimAssistParams): AimAssistResult 
   }
 
   const closeness = Math.max(0, 1 - bestAngDist / baseCone);
-  const rangeWeight = Math.max(0.25, 1 - Math.max(0, bestRangeDist - 8) / Math.max(1, maxRange));
+  const rangeWeight = Math.max(0.35, 1 - Math.max(0, bestRangeDist - 12) / Math.max(1, maxRange));
 
-  // Reticle slowdown smoothly reduces stick turn speed near targets
-  const maxSlowdown = params.isAds ? 0.48 : 0.36;
-  const slowdownFactor = Math.max(0.45, 1 - maxSlowdown * strength * closeness * rangeWeight);
+  // Strong reticle slowdown smoothly reduces stick turn speed near targets
+  const maxSlowdown = params.isAds ? 0.58 : 0.45;
+  const slowdownFactor = Math.max(0.32, 1 - maxSlowdown * strength * (0.35 + 0.65 * closeness) * rangeWeight);
 
-  // Rotational aim assist engages only while player is actively moving or aiming
-  if (!params.isMovingOrAiming) {
+  // Rotational aim assist engages when moving, aiming, or holding ADS
+  if (!params.isMovingOrAiming && !params.isAds) {
     return { yawDelta: 0, pitchDelta: 0, slowdownFactor, locked: true };
   }
 
-  const pullRate = (params.isAds ? 4.4 : 3.2) * strength * (0.35 + 0.65 * closeness) * rangeWeight;
-  const stepFrac = Math.min(0.28, pullRate * Math.min(params.dt, 0.05));
+  const pullRate = (params.isAds ? 7.6 : 5.4) * strength * (0.45 + 0.55 * closeness) * rangeWeight;
+  const stepFrac = Math.min(0.42, pullRate * Math.min(params.dt, 0.05));
 
   return {
     yawDelta: bestYawErr * stepFrac,
-    pitchDelta: bestPitchErr * stepFrac * 0.72,
+    pitchDelta: bestPitchErr * stepFrac * 0.85,
     slowdownFactor,
     locked: true,
   };

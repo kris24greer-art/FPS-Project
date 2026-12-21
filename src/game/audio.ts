@@ -132,6 +132,7 @@ export class TacticalAudioEngine {
       this.ctx
         .resume()
         .then(() => {
+          this.applyMixAndVolumes();
           if (this.menuMusicDesired && !this.menuMusicRig && !this.isMuted() && this.config.musicVolume > 0.001) {
             this.startMenuMusicLoop();
           }
@@ -186,6 +187,10 @@ export class TacticalAudioEngine {
 
   private setParamSmooth(param: AudioParam, value: number, timeConstant = 0.015): void {
     if (!this.ctx) return;
+    if (this.ctx.state !== 'running') {
+      param.value = value;
+      return;
+    }
     const now = this.ctx.currentTime;
     try {
       param.setTargetAtTime(value, now, timeConstant);

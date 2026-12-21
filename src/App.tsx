@@ -110,17 +110,17 @@ export default function App() {
     void loadAssetManifest();
   }, []);
 
-  // Unlock Web Audio cleanly on first user gesture so menu music & SFX work without browser blocks
+  // Unlock & resume Web Audio cleanly on any user gesture so menu music & gameplay SFX never stay suspended
   useEffect(() => {
-    const unlockOnce = () => {
+    const ensureAudio = () => {
       soundEngine.unlock();
       soundEngine.setMenuMusicActive(latestStateRef.current.screen !== 'playing');
     };
-    window.addEventListener('pointerdown', unlockOnce, { once: true, passive: true });
-    window.addEventListener('keydown', unlockOnce, { once: true, passive: true });
+    window.addEventListener('pointerdown', ensureAudio, { passive: true });
+    window.addEventListener('keydown', ensureAudio, { passive: true });
     return () => {
-      window.removeEventListener('pointerdown', unlockOnce);
-      window.removeEventListener('keydown', unlockOnce);
+      window.removeEventListener('pointerdown', ensureAudio);
+      window.removeEventListener('keydown', ensureAudio);
     };
   }, []);
 
