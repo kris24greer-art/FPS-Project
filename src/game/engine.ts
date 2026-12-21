@@ -2708,12 +2708,13 @@ export class VanguardFPSEngine {
     const moveMag = Math.min(1, Math.hypot(inputForward, inputRight));
     const isMoving = moveMag > 0.08;
 
-    // ADS desire (Hold or Toggle on mouse, LT/L2 on controller)
+    // ADS & Fire desire (Mouse or Controller LT/L2 & RT/R2)
     const kbAds = this.settings.adsMode === 'toggle' ? this.adsToggled : this.mouseDownRight;
     const wantsAds = (kbAds || gp.ads) && !this.isReloading && this.meleeTimer <= 0;
+    const wantsFire = this.mouseDownLeft || gp.fire;
 
     // Sprint desire (Hold or Toggle on keyboard, L3 toggle/hold on controller)
-    if (inputForward <= 0.25 || wantsAds || this.crouching || this.isReloading || this.meleeTimer > 0) {
+    if (inputForward <= 0.25 || wantsAds || wantsFire || this.crouching || this.isReloading || this.meleeTimer > 0) {
       this.sprintToggled = false;
     }
     const kbSprintHeld = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
@@ -2726,24 +2727,25 @@ export class VanguardFPSEngine {
       inputForward > 0.25 &&
       !this.crouching &&
       !wantsAds &&
+      !wantsFire &&
       !this.isReloading &&
       this.meleeTimer <= 0 &&
       this.slideTimer <= 0;
     this.wasSprintingLastFrame = isSprinting;
 
-    // Sprint-to-fire transition window
+    // Sprint-to-fire transition window (drains rapidly when firing)
     if (isSprinting) {
       const stfSec = Math.max(0.05, (stats.sprintToFireMs || 160) / 1000) * 0.55;
       this.sprintToFireTimer = Math.max(this.sprintToFireTimer, stfSec);
     } else if (this.sprintToFireTimer > 0) {
-      this.sprintToFireTimer = Math.max(0, this.sprintToFireTimer - simDt);
+      this.sprintToFireTimer = Math.max(0, this.sprintToFireTimer - simDt * (wantsFire ? 2.2 : 1.0));
     }
 
     // Controller-Only Rotational + Slowdown Aim Assist & Right-Stick Look
     let aimAssistSlowdown = 1.0;
     const hasStickLook = Math.abs(gp.lookX) > 0.001 || Math.abs(gp.lookY) > 0.001;
     const hasStickMove = Math.hypot(gp.moveX, gp.moveY) > 0.08;
-    if (gp.connected && (hasStickLook || hasStickMove)) {
+    if (gp.connected && (hasStickLook || hasStickMove || gp.fire || gp.ads)) {
       this.activeInputDevice = gp.deviceKind;
     }
     if (gp.connected && (hasStickLook || this.activeInputDevice !== 'kbm')) {
@@ -2968,7 +2970,6 @@ export class VanguardFPSEngine {
     }
 
     // Fire weapon (Mouse LMB or Gamepad RT)
-    const wantsFire = this.mouseDownLeft || gp.fire;
     if (!wantsFire) {
       this.semiLocked = false;
     }

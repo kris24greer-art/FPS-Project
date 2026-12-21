@@ -498,6 +498,35 @@ export class GamepadManager {
     };
   }
 
+  public getRawDiagnostics(): {
+    connected: boolean;
+    id: string;
+    mapping: string;
+    axes: number[];
+    pressedButtons: number[];
+    ltValue: number;
+    rtValue: number;
+  } {
+    const gp = this.getActiveGamepad();
+    if (!gp) {
+      return { connected: false, id: '', mapping: '', axes: [], pressedButtons: [], ltValue: 0, rtValue: 0 };
+    }
+    const pressedButtons: number[] = [];
+    for (let i = 0; i < gp.buttons.length; i++) {
+      const b = gp.buttons[i];
+      if (b && (b.pressed || b.value > 0.12)) pressedButtons.push(i);
+    }
+    return {
+      connected: true,
+      id: gp.id || 'Controller',
+      mapping: gp.mapping || 'non-standard',
+      axes: Array.from(gp.axes).map((a) => Number((a ?? 0).toFixed(2))),
+      pressedButtons,
+      ltValue: Number((gp.buttons[6]?.value ?? 0).toFixed(2)),
+      rtValue: Number((gp.buttons[7]?.value ?? 0).toFixed(2)),
+    };
+  }
+
   public poll(settings?: Partial<GameSettings>): GamepadActionState {
     const gp = this.getActiveGamepad();
     if (!gp) {
@@ -512,21 +541,46 @@ export class GamepadManager {
     const dzRight = settings?.controllerDeadzoneRight ?? 0.1;
 
     const leftStick = applyRadialStick(gp.axes[0] ?? 0, gp.axes[1] ?? 0, dzLeft, 'linear');
-    // Standard right stick is axes[2], axes[3]; some non-standard controllers put right stick on [2, 5] or [3, 4]
-    const rx = gp.axes[2] ?? 0;
-    const ry = gp.axes[3] ?? 0;
+
+    // Standard right stick is axes[2], axes[3].
+    // Non-standard DualSense/DS4 over Bluetooth on macOS/Linux often maps right stick to axes[2], axes[5]
+    // while axes[3]/axes[4] are L2/R2 resting near -1.0.
+    let rx = gp.axes[2] ?? 0;
+    let ry = gp.axes[3] ?? 0;
+    let nonStdLtAxis: number | null = null;
+    let nonStdRtAxis: number | null = null;
+
+    if (gp.mapping !== 'standard' && gp.axes.length >= 6) {
+      const a3 = gp.axes[3] ?? 0;
+      const a4 = gp.axes[4] ?? 0;
+      const a5 = gp.axes[5] ?? 0;
+      // DualSense/DS4 non-standard: a3 & a4 are triggers (often resting at -1), a2 & a5 are right stick
+      if (deviceKind === 'playstation' && (a3 < -0.75 || a4 < -0.75) && Math.abs(a5) < 0.75) {
+        ry = a5;
+        nonStdLtAxis = a3;
+        nonStdRtAxis = a4;
+      } else {
+        // Generic / Xbox non-standard: a4 & a5 are triggers (resting at -1)
+        if (a4 < -0.5 || a4 > 0.25) nonStdLtAxis = a4;
+        if (a5 < -0.5 || a5 > 0.25) nonStdRtAxis = a5;
+      }
+    }
+
     const rightStick = applyRadialStick(rx, ry, dzRight, curve);
 
     const map = getButtonMap(layout);
     const currButtons: boolean[] = new Array(20).fill(false);
     for (let i = 0; i < Math.min(20, gp.buttons.length); i++) {
       const isTrigger = i === 6 || i === 7;
-      currButtons[i] = this.readButton(gp, i, isTrigger ? 0.12 : 0.45);
+      currButtons[i] = this.readButton(gp, i, isTrigger ? 0.1 : 0.4);
     }
-    // Non-standard Bluetooth/Linux controllers sometimes expose LT/RT on axes 4/5 (-1..+1)
-    if (gp.mapping !== 'standard' && gp.axes.length >= 6) {
-      if (!currButtons[6] && (gp.axes[4] ?? -1) > -0.65) currButtons[6] = true;
-      if (!currButtons[7] && (gp.axes[5] ?? -1) > -0.65) currButtons[7] = true;
+
+    // Apply non-standard analog trigger axes only when clearly pulled past -0.45 (and not stuck at 0 resting)
+    if (nonStdLtAxis !== null && nonStdLtAxis > -0.45 && Math.abs(nonStdLtAxis) > 0.05) {
+      currButtons[6] = true;
+    }
+    if (nonStdRtAxis !== null && nonStdRtAxis > -0.45 && Math.abs(nonStdRtAxis) > 0.05) {
+      currButtons[7] = true;
     }
 
     const isHeld = (idx: number) => Boolean(currButtons[idx]);
