@@ -1,0 +1,6 @@
+{
+  "name": "Vanguard Zero",
+  "description": "Online multiplayer browser tactical FPS with 100 original weapons, 25 map presets, 5 game modes, WebRTC peer-to-peer lobbies, and smart combat bots.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
