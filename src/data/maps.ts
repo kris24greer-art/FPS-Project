@@ -43,7 +43,7 @@ export const MAP_REGISTRY: MapPreset[] = [
     hemiGround: '#3d3f44',
     groundMaterial: 'asphalt',
     accentColor: '#e07a2c',
-    bounds: { minX: -22, maxX: 22, minZ: -22, maxZ: 22 },
+    bounds: { minX: -17, maxX: 17, minZ: -17, maxZ: 17 },
     seed: 101,
   },
   {
@@ -382,13 +382,13 @@ function buildCanyonKillhouseLayout(preset: MapPreset): MapLayoutData {
   };
 }
 
-// 1. IRONBOX — Compact 4-container shipping-yard killbox (Shipment-inspired)
+// 1. IRONBOX — Classic Tight Square Shipment Layout (4 inner container blocks + 4 perimeter containers + open corner spawns)
 function buildIronboxLayout(preset: MapPreset): MapLayoutData {
   const colliders: MapBoxCollider[] = [];
   const { minX, maxX, minZ, maxZ } = preset.bounds;
 
-  // Perimeter security fencing / concrete jersey wall border (waist + fence posts built in 3D builder, low containment walls here)
-  const wallH = 3.6;
+  // Tight square perimeter containment walls (-17..+17 = 34m x 34m)
+  const wallH = 3.8;
   colliders.push(
     { x: 0, y: 0, z: minZ - 0.5, w: maxX - minX + 2, h: wallH, d: 1, material: 'concrete' },
     { x: 0, y: 0, z: maxZ + 0.5, w: maxX - minX + 2, h: wallH, d: 1, material: 'concrete' },
@@ -396,89 +396,80 @@ function buildIronboxLayout(preset: MapPreset): MapLayoutData {
     { x: maxX + 0.5, y: 0, z: 0, w: 1, h: wallH, d: maxZ - minZ + 2, material: 'concrete' },
   );
 
-  // 4 Primary Center Containers forming the classic 4-lane cross killbox
-  // Slightly angled/offset pairs with crisp center intersection
-  const cw = 3.0;
-  const ch = 3.1;
-  const cd = 7.4;
-
-  // NW Red Container (stacked double-height on back half for silhouette)
+  // Classic 4 Center Container Blocks forming the iconic Shipment '+' cross intersection
+  const ch = 3.0;
+  // NW inner container (double-stacked)
   colliders.push(
-    { x: -6.2, y: 0, z: -6.2, w: cw, h: ch, d: cd, material: 'container_red' },
-    { x: -6.2, y: ch, z: -6.2, w: cw, h: ch, d: cd, material: 'container_olive' },
+    { x: -4.8, y: 0, z: -4.8, w: 5.2, h: ch, d: 3.6, material: 'container_red' },
+    { x: -4.8, y: ch, z: -4.8, w: 5.2, h: ch, d: 3.6, material: 'container_olive' },
   );
-  // NE Blue Container
+  // NE inner container
   colliders.push(
-    { x: 6.2, y: 0, z: -6.2, w: cd, h: ch, d: cw, material: 'container_blue' },
+    { x: 4.8, y: 0, z: -4.8, w: 5.2, h: ch, d: 3.6, material: 'container_blue' },
   );
-  // SW Yellow Container
+  // SW inner container
   colliders.push(
-    { x: -6.2, y: 0, z: 6.2, w: cd, h: ch, d: cw, material: 'container_yellow' },
+    { x: -4.8, y: 0, z: 4.8, w: 5.2, h: ch, d: 3.6, material: 'container_yellow' },
   );
-  // SE Olive Container (double-stacked)
+  // SE inner container (double-stacked)
   colliders.push(
-    { x: 6.2, y: 0, z: 6.2, w: cw, h: ch, d: cd, material: 'container_olive' },
-    { x: 6.2, y: ch, z: 6.2, w: cw, h: ch, d: cd, material: 'container_red' },
+    { x: 4.8, y: 0, z: 4.8, w: 5.2, h: ch, d: 3.6, material: 'container_olive' },
+    { x: 4.8, y: ch, z: 4.8, w: 5.2, h: ch, d: 3.6, material: 'container_red' },
   );
 
-  // Outer perimeter flanking containers (leaving wide 4.5m perimeter corridors)
+  // 4 Perimeter Mid-Wall Containers matching the Shipment minimap (North, South, West, East)
   colliders.push(
-    { x: -16.5, y: 0, z: -1.5, w: 3.0, h: ch, d: 7.2, material: 'container_blue' },
-    { x: 16.5, y: 0, z: 1.5, w: 3.0, h: ch, d: 7.2, material: 'container_red' },
-    { x: -1.5, y: 0, z: -16.5, w: 7.2, h: ch, d: 3.0, material: 'container_yellow' },
-    { x: 1.5, y: 0, z: 16.5, w: 7.2, h: ch, d: 3.0, material: 'container_olive' },
+    { x: 0, y: 0, z: -13.2, w: 6.2, h: ch, d: 2.8, material: 'container_yellow' },
+    { x: 0, y: 0, z: 13.2, w: 6.2, h: ch, d: 2.8, material: 'container_olive' },
+    { x: -13.6, y: 0, z: 0, w: 2.8, h: ch, d: 6.2, material: 'container_blue' },
+    { x: 13.6, y: 0, z: 0, w: 2.8, h: ch, d: 6.2, material: 'container_red' },
   );
 
-  // Tactical wooden crate & concrete barrier cover clusters
+  // Compact corner spawn cover crates (keeps center cross completely clean & fast!)
   colliders.push(
-    { x: 0, y: 0, z: 0, w: 2.2, h: 1.25, d: 2.2, material: 'crate' }, // center waist-high headglitch crate
-    { x: -12, y: 0, z: -12, w: 2.4, h: 1.4, d: 1.4, material: 'crate' },
-    { x: 12, y: 0, z: 12, w: 2.4, h: 1.4, d: 1.4, material: 'crate' },
-    { x: -12, y: 0, z: 12, w: 1.6, h: 1.35, d: 2.2, material: 'concrete' },
-    { x: 12, y: 0, z: -12, w: 1.6, h: 1.35, d: 2.2, material: 'concrete' },
-    { x: -1.8, y: 0, z: -11.5, w: 1.5, h: 1.2, d: 1.5, material: 'crate' },
-    { x: 1.8, y: 0, z: 11.5, w: 1.5, h: 1.2, d: 1.5, material: 'crate' },
+    { x: -10.8, y: 0, z: -10.8, w: 1.6, h: 1.35, d: 1.6, material: 'crate' },
+    { x: 10.8, y: 0, z: 10.8, w: 1.6, h: 1.35, d: 1.6, material: 'crate' },
+    { x: -10.8, y: 0, z: 10.8, w: 1.6, h: 1.35, d: 1.6, material: 'concrete' },
+    { x: 10.8, y: 0, z: -10.8, w: 1.6, h: 1.35, d: 1.6, material: 'concrete' },
   );
 
-  // Spawns placed in open corners facing diagonally toward center (never facing a wall!)
+  // Clean open corner spawns facing diagonally into the yard
   const spawns: MapSpawnPoint[] = [
-    { x: -17.5, y: 0, z: -17.5, yaw: -Math.PI * 0.75, team: 'alpha' },
-    { x: -12.0, y: 0, z: -18.5, yaw: Math.PI, team: 'alpha' },
-    { x: -18.5, y: 0, z: -11.0, yaw: -Math.PI * 0.5, team: 'alpha' },
-    { x: 17.5, y: 0, z: 17.5, yaw: Math.PI * 0.25, team: 'bravo' },
-    { x: 12.0, y: 0, z: 18.5, yaw: 0, team: 'bravo' },
-    { x: 18.5, y: 0, z: 11.0, yaw: Math.PI * 0.5, team: 'bravo' },
-    { x: -17.5, y: 0, z: 17.5, yaw: -Math.PI * 0.25, team: 'any' },
-    { x: 17.5, y: 0, z: -17.5, yaw: Math.PI * 0.75, team: 'any' },
+    { x: -14.2, y: 0, z: -14.2, yaw: -Math.PI * 0.75, team: 'alpha' },
+    { x: -9.2, y: 0, z: -14.5, yaw: Math.PI, team: 'alpha' },
+    { x: -14.5, y: 0, z: -9.2, yaw: -Math.PI * 0.5, team: 'alpha' },
+    { x: 14.2, y: 0, z: 14.2, yaw: Math.PI * 0.25, team: 'bravo' },
+    { x: 9.2, y: 0, z: 14.5, yaw: 0, team: 'bravo' },
+    { x: 14.5, y: 0, z: 9.2, yaw: Math.PI * 0.5, team: 'bravo' },
+    { x: -14.2, y: 0, z: 14.2, yaw: -Math.PI * 0.25, team: 'any' },
+    { x: 14.2, y: 0, z: -14.2, yaw: Math.PI * 0.75, team: 'any' },
   ];
 
   const zones: MapZoneDef[] = [
-    { id: 'A', label: 'Alpha Dock', x: -14.5, y: 0, z: -14.5, radius: 3.4 },
-    { id: 'B', label: 'Center Yard', x: 0, y: 0, z: 0, radius: 3.8 },
-    { id: 'C', label: 'Charlie Dock', x: 14.5, y: 0, z: 14.5, radius: 3.4 },
-    { id: 'HP1', label: 'Center Yard', x: 0, y: 0, z: 0, radius: 3.8 },
-    { id: 'HP2', label: 'North Lane', x: 12, y: 0, z: -14, radius: 3.4 },
-    { id: 'HP3', label: 'South Lane', x: -12, y: 0, z: 14, radius: 3.4 },
+    { id: 'A', label: 'Alpha Corner', x: -13.0, y: 0, z: -13.0, radius: 3.0 },
+    { id: 'B', label: 'Center Cross', x: 0, y: 0, z: 0, radius: 3.2 },
+    { id: 'C', label: 'Charlie Corner', x: 13.0, y: 0, z: 13.0, radius: 3.0 },
+    { id: 'HP1', label: 'Center Cross', x: 0, y: 0, z: 0, radius: 3.2 },
+    { id: 'HP2', label: 'North Corner', x: 12.5, y: 0, z: -12.5, radius: 3.0 },
+    { id: 'HP3', label: 'South Corner', x: -12.5, y: 0, z: 12.5, radius: 3.0 },
   ];
 
   const waypoints = [
     { x: 0, z: 0 },
-    { x: 0, z: -11 },
-    { x: 0, z: 11 },
-    { x: -11, z: 0 },
-    { x: 11, z: 0 },
-    { x: -15, z: -15 },
-    { x: 15, z: 15 },
-    { x: -15, z: 15 },
-    { x: 15, z: -15 },
-    { x: -11, z: -18 },
-    { x: 11, z: 18 },
+    { x: 0, z: -9.2 },
+    { x: 0, z: 9.2 },
+    { x: -9.2, z: 0 },
+    { x: 9.2, z: 0 },
+    { x: -13.5, z: -13.5 },
+    { x: 13.5, z: 13.5 },
+    { x: -13.5, z: 13.5 },
+    { x: 13.5, z: -13.5 },
   ];
 
   const landmarks = [
-    { type: 'crane' as const, x: -30, z: -28, scale: 1.1 },
-    { type: 'crane' as const, x: 30, z: 26, scale: 1.0 },
-    { type: 'tower' as const, x: 28, z: -30, scale: 1.0 },
+    { type: 'crane' as const, x: -24, z: -22, scale: 1.1 },
+    { type: 'crane' as const, x: 24, z: 22, scale: 1.0 },
+    { type: 'tower' as const, x: 22, z: -24, scale: 1.0 },
   ];
 
   return { preset, colliders, spawns, zones, waypoints, landmarks };

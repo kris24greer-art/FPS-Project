@@ -197,6 +197,8 @@ export interface MatchStartOptions {
   modeId: GameModeId;
   botCount: number;
   botDifficulty?: BotDifficulty;
+  customScoreLimit?: number;
+  customTimeLimitSec?: number;
   localTeam: TeamId;
   localName: string;
   loadout: LoadoutSlot;
@@ -875,6 +877,12 @@ export class VanguardFPSEngine {
     if (typeof opts.localLevel === 'number') this.localLevel = opts.localLevel;
     this.localLoadout = opts.loadout;
     this.modeState = createInitialModeState(this.modeId, this.layout.zones);
+    if (typeof opts.customScoreLimit === 'number' && opts.customScoreLimit > 0) {
+      this.modeState.scoreLimit = opts.customScoreLimit;
+    }
+    if (typeof opts.customTimeLimitSec === 'number' && opts.customTimeLimitSec > 0) {
+      this.modeState.timeRemainingSec = opts.customTimeLimitSec;
+    }
     this.matchElapsed = 0;
     this.sndIntermissionTimer = 0;
     this.sndIntermissionBanner = '';
@@ -1725,11 +1733,11 @@ export class VanguardFPSEngine {
     this.shotsFired += 1;
     this.slotAmmo[this.activeSlot] -= 1;
     this.fireCooldown = 60 / weapon.rpm;
-    this.muzzleFlashTimer = 0.052;
+    this.muzzleFlashTimer = 0.025;
     const hideMuzzleFlash = stats.suppressed || attachments.muzzle === 'flash_hider';
     if (this.settings.dynamicLighting && !hideMuzzleFlash) {
       this.muzzleLight.visible = true;
-      this.muzzleLight.intensity = 7.5;
+      this.muzzleLight.intensity = 2.4;
     } else if (this.settings.dynamicLighting && stats.suppressed) {
       this.muzzleLight.visible = true;
       this.muzzleLight.intensity = 1.2;
@@ -3202,7 +3210,8 @@ export class VanguardFPSEngine {
       if (this.viewModel) {
         this.viewModel.muzzleFlashMesh.visible = !hideMuzzleFlash && this.weaponHolder.visible;
         this.viewModel.muzzleFlashMesh.rotation.z = Math.random() * Math.PI * 2;
-        const flashScale = 0.85 + Math.random() * 0.45;
+        const adsDamp = this.adsFactor > 0.45 ? 0.38 : 0.68;
+        const flashScale = (0.75 + Math.random() * 0.3) * adsDamp;
         this.viewModel.muzzleFlashMesh.scale.setScalar(flashScale);
       }
       if (this.settings.dynamicLighting && !hideMuzzleFlash) {

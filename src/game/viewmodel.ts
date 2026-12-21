@@ -1242,15 +1242,15 @@ export function buildWeaponViewmodel(
       }
     } else {
       for (const s of [-1, 1]) {
-        const wing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.0044, 0.022, 0.013)), gunmetalMat);
-        wing.position.set(s * 0.012, sightLineY - 0.003, rearZ);
+        const wing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.0032, 0.016, 0.011)), gunmetalMat);
+        wing.position.set(s * 0.0115, sightLineY - 0.002, rearZ);
         sightGroup.add(wing);
-        const rDot = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.0015, 6, 6)), tritiumGreenMat);
-        rDot.position.set(s * 0.012, sightLineY, rearZ + 0.007);
+        const rDot = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.0014, 6, 6)), tritiumGreenMat);
+        rDot.position.set(s * 0.0115, sightLineY, rearZ + 0.006);
         sightGroup.add(rDot);
       }
       if (!isPistol && wid !== 'smg_ump45') {
-        const peep = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.0086, 0.0018, 8, 18)), gunmetalMat);
+        const peep = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.0082, 0.0015, 8, 18)), gunmetalMat);
         peep.position.set(0, sightLineY, rearZ);
         sightGroup.add(peep);
       }
@@ -1595,7 +1595,7 @@ export function buildWeaponViewmodel(
   }
 
   // =========================================================================
-  // 11. MULTI-PLANE STAR SPRITE MUZZLE FLASH (Additive Blending)
+  // 11. SUBTLE COMPACT MUZZLE FLASH (Never obstructs ADS iron sights!)
   // =========================================================================
   const muzzleFlashGroup = new THREE.Group();
   const flashMat = trackMat(
@@ -1603,28 +1603,27 @@ export function buildWeaponViewmodel(
       map: sharedTex.muzzleStar,
       color: 0xffd27d,
       transparent: true,
-      opacity: 0.96,
+      opacity: 0.42,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
     }),
   );
 
-  // Front star disk (visible head-on and at grazing angles)
-  const frontStar = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.24, 0.24)), flashMat);
+  // Compact front star disk & side flame wisps
+  const frontStar = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.085, 0.085)), flashMat);
   muzzleFlashGroup.add(frontStar);
 
-  // Two crossed elongated side flame cones along -Z
-  const sidePlaneGeo = trackGeo(new THREE.PlaneGeometry(0.28, 0.13));
+  const sidePlaneGeo = trackGeo(new THREE.PlaneGeometry(0.10, 0.048));
   const flameH = new THREE.Mesh(sidePlaneGeo, flashMat);
   flameH.rotation.y = Math.PI / 2;
-  flameH.position.z = -0.1;
+  flameH.position.z = -0.04;
   muzzleFlashGroup.add(flameH);
 
   const flameV = new THREE.Mesh(sidePlaneGeo, flashMat);
   flameV.rotation.y = Math.PI / 2;
   flameV.rotation.x = Math.PI / 2;
-  flameV.position.z = -0.1;
+  flameV.position.z = -0.04;
   muzzleFlashGroup.add(flameV);
 
   const muzzlePoint = new THREE.Vector3(0, isLauncher ? 0.01 : g.bodyHeight * 0.14, muzzleEndZ - 0.02);
@@ -1699,7 +1698,7 @@ export function buildWeaponViewmodel(
         const glbH = Math.max(0.08, glbBox.max.y - glbBox.min.y);
         const glbLen = Math.max(0.28, glbBox.max.z - glbBox.min.z);
         const frontZ = glbBox.min.z + Math.max(0.045, glbLen * 0.12);
-        const rearZ = Math.min(glbBox.max.z - glbLen * 0.28, 0.04);
+        const rearZ = Math.min(glbBox.max.z - glbLen * 0.34, 0.0);
 
         // Sample actual receiver & barrel top surface Y so sights never float above a lower barrel/rail!
         const fallbackRailY = glbBox.min.y + glbH * 0.78;

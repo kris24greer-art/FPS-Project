@@ -57,6 +57,8 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectedMapId, setSelectedMapId] = useState<string>('canyon_killhouse');
   const [selectedModeId, setSelectedModeId] = useState<GameModeId>('tdm');
+  const [customScoreLimit, setCustomScoreLimit] = useState<number | null>(null);
+  const [customTimeLimitMin, setCustomTimeLimitMin] = useState<number | null>(null);
   const [botCount, setBotCount] = useState<number>(6);
   const [localTeam, setLocalTeam] = useState<TeamId>('alpha');
   const [isMuted, setIsMuted] = useState<boolean>(() => settings.muteAll);
@@ -86,6 +88,8 @@ export default function App() {
     screen,
     selectedMapId,
     selectedModeId,
+    customScoreLimit,
+    customTimeLimitMin,
     botCount,
     botDifficulty,
     localTeam,
@@ -97,6 +101,8 @@ export default function App() {
     screen,
     selectedMapId,
     selectedModeId,
+    customScoreLimit,
+    customTimeLimitMin,
     botCount,
     botDifficulty,
     localTeam,
@@ -174,6 +180,8 @@ export default function App() {
         modeId,
         botCount: bots,
         botDifficulty: difficulty,
+        customScoreLimit: st.customScoreLimit ?? undefined,
+        customTimeLimitSec: st.customTimeLimitMin ? st.customTimeLimitMin * 60 : undefined,
         localTeam: st.localTeam,
         localName: st.callsign || 'OPERATOR',
         loadout: activeLoadout,
@@ -638,6 +646,8 @@ export default function App() {
           localTeam={localTeam}
           selectedMapId={selectedMapId}
           selectedModeId={selectedModeId}
+          customScoreLimit={customScoreLimit}
+          customTimeLimitMin={customTimeLimitMin}
           botCount={botCount}
           botDifficulty={botDifficulty}
           profile={profile}
@@ -646,6 +656,8 @@ export default function App() {
           onToggleUnlockAllPrivate={handleToggleUnlockAllPrivate}
           onSelectMap={handleSelectMap}
           onSelectMode={handleSelectMode}
+          onCustomScoreLimitChange={setCustomScoreLimit}
+          onCustomTimeLimitMinChange={setCustomTimeLimitMin}
           onBotCountChange={handleBotCountChange}
           onBotDifficultyChange={handleBotDifficultyChange}
           onSwitchTeam={handleSwitchTeam}
