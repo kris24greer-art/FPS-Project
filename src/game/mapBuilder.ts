@@ -809,6 +809,19 @@ export function buildMap3D(
     // Asynchronously mount full Blender-built 3D map environment GLB when available in manifest.json (`mapEnvs`)
     void loadMapEnvironmentModel(preset.id, enableShadows).then((envGroup) => {
       if (disposed || !envGroup) return;
+      const keepSet = new Set<THREE.Object3D>();
+      if (skyDomeMesh) keepSet.add(skyDomeMesh);
+      if (atmosphereResult.dustPoints) keepSet.add(atmosphereResult.dustPoints);
+      fixtureResult.fixtureLights.forEach((l) => keepSet.add(l));
+      zoneVisuals.forEach((zv) => {
+        keepSet.add(zv.ringMesh);
+        keepSet.add(zv.beaconMesh);
+      });
+      for (const child of group.children) {
+        if (!keepSet.has(child) && !(child instanceof THREE.Light)) {
+          child.visible = false;
+        }
+      }
       envGroup.name = `BlenderEnv_${preset.id}`;
       group.add(envGroup);
     });

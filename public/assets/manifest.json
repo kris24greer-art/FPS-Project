@@ -70,5 +70,25 @@
     "soldier",
     "wooden_military_crate"
   ],
-  "weaponModels": []
+  "weaponModels": [
+    "ar_acr_vanguard",
+    "ar_fal_osw",
+    "ar_honey_s",
+    "ar_kestrel47",
+    "ar_m16_legacy",
+    "ar_scarab_h",
+    "ar_valkyrie_b",
+    "ar_vx4",
+    "smg_mp5_k",
+    "smg_mp7_pdw",
+    "smg_p90_pdw",
+    "smg_ump45",
+    "smg_vector_k",
+    "sr_barrett",
+    "sr_inter",
+    "sr_l96"
+  ],
+  "mapEnvs": [
+    "canyon_killhouse_env"
+  ]
 }
