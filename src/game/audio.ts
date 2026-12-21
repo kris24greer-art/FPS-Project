@@ -83,6 +83,45 @@ export class TacticalAudioEngine {
   private menuMusicRig: MenuMusicRig | null = null;
   private menuPulseStep = 0;
 
+  private outputDeviceId = '';
+
+  public async listAudioOutputDevices(): Promise<{ deviceId: string; label: string }[]> {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) {
+      return [];
+    }
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      return devices
+        .filter((d) => d.kind === 'audiooutput')
+        .map((d, idx) => ({
+          deviceId: d.deviceId,
+          label:
+            d.label ||
+            (d.deviceId === 'default'
+              ? 'System Default Output'
+              : d.deviceId === 'communications'
+              ? 'Communications Headset'
+              : `Audio Output Device ${idx + 1}`),
+        }));
+    } catch {
+      return [];
+    }
+  }
+
+  public async setOutputDevice(deviceId: string): Promise<boolean> {
+    this.outputDeviceId = deviceId || '';
+    const ctx = this.ensureGraph(true);
+    if (!ctx) return false;
+    const sinkCtx = ctx as AudioContext & { setSinkId?: (id: string) => Promise<void> };
+    if (typeof sinkCtx.setSinkId !== 'function') return false;
+    try {
+      await sinkCtx.setSinkId(this.outputDeviceId);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   public updateSettings(s: GameSettings): void {
     this.config = {
       masterVolume: clamp01(s.masterVolume, this.config.masterVolume),
@@ -94,6 +133,9 @@ export class TacticalAudioEngine {
       audioMixPreset: s.audioMixPreset ?? this.config.audioMixPreset,
       muteAll: typeof s.muteAll === 'boolean' ? s.muteAll : this.config.muteAll,
     };
+    if (typeof s.audioOutputDeviceId === 'string' && s.audioOutputDeviceId !== this.outputDeviceId) {
+      void this.setOutputDevice(s.audioOutputDeviceId);
+    }
     this.applyMixAndVolumes();
     if (this.menuMusicDesired && this.ctx && !this.menuMusicRig && !this.isMuted() && this.config.musicVolume > 0.001) {
       this.startMenuMusicLoop();
@@ -132,6 +174,7 @@ export class TacticalAudioEngine {
       this.ctx
         .resume()
         .then(() => {
+          this.applyMixAndVolumes();
           if (this.menuMusicDesired && !this.menuMusicRig && !this.isMuted() && this.config.musicVolume > 0.001) {
             this.startMenuMusicLoop();
           }
@@ -186,6 +229,10 @@ export class TacticalAudioEngine {
 
   private setParamSmooth(param: AudioParam, value: number, timeConstant = 0.015): void {
     if (!this.ctx) return;
+    if (this.ctx.state !== 'running') {
+      param.value = value;
+      return;
+    }
     const now = this.ctx.currentTime;
     try {
       param.setTargetAtTime(value, now, timeConstant);
@@ -409,82 +456,262 @@ export class TacticalAudioEngine {
   // ---------------------------------------------------------------------------
   // Combat SFX Bus (sfxBus)
   // ---------------------------------------------------------------------------
-  public playGunshot(weaponClass: WeaponClass, suppressed = false, distance = 0): void {
+  public playGunshot(
+    weaponClass: WeaponClass,
+    suppressed = false,
+    distance = 0,
+    weaponId?: string,
+  ): void {
     if (!this.hasAudibleBus('sfx')) return;
     const ctx = this.ensureGraph();
     if (!ctx || !this.noiseBuffer || !this.sfxBus) return;
 
-    const distAtten = distance <= 1 ? 1 : Math.max(0.06, 1 / (1 + distance * 0.085));
-    const vol = distAtten * (suppressed ? 0.55 : 1.0);
+    const distAtten = distance <= 1 ? 1 : Math.max(0.05, 1 / (1 + distance * 0.075));
+    const vol = distAtten * (suppressed ? 0.56 : 1.0);
     const now = ctx.currentTime;
-    const pitchJitter = 0.94 + Math.random() * 0.12;
+    const pitchJitter = 0.96 + Math.random() * 0.08;
 
-    const profiles: Record<WeaponClass, { freq: number; bodyHz: number; decay: number; crackHz: number; tail: number }> = {
-      AR: { freq: 1150, bodyHz: 155, decay: 0.14, crackHz: 2600, tail: 0.28 },
-      SMG: { freq: 1550, bodyHz: 210, decay: 0.09, crackHz: 3200, tail: 0.18 },
-      Shotgun: { freq: 680, bodyHz: 95, decay: 0.24, crackHz: 1650, tail: 0.42 },
-      LMG: { freq: 920, bodyHz: 135, decay: 0.16, crackHz: 2200, tail: 0.34 },
-      Sniper: { freq: 760, bodyHz: 88, decay: 0.32, crackHz: 2400, tail: 0.55 },
-      Marksman: { freq: 980, bodyHz: 120, decay: 0.22, crackHz: 2500, tail: 0.38 },
-      Handgun: { freq: 1750, bodyHz: 230, decay: 0.085, crackHz: 3400, tail: 0.15 },
-      Launcher: { freq: 380, bodyHz: 68, decay: 0.45, crackHz: 900, tail: 0.55 },
+    // Deterministic multi-parameter acoustic fingerprint so all 40 weapons sound distinctly unique
+    let idHash = 2166136261;
+    if (weaponId) {
+      for (let i = 0; i < weaponId.length; i++) {
+        idHash ^= weaponId.charCodeAt(i);
+        idHash = Math.imul(idHash, 16777619) >>> 0;
+      }
+    }
+    const h1 = (idHash & 0xff) / 255; // 0..1 crack/pitch character
+    const h2 = ((idHash >>> 8) & 0xff) / 255; // 0..1 body/bark resonance
+    const h3 = ((idHash >>> 16) & 0xff) / 255; // 0..1 mechanical bolt timbre
+    const h4 = ((idHash >>> 24) & 0xff) / 255; // 0..1 decay/tail weight
+
+    // Class base profile + bespoke caliber overrides for iconic guns
+    const classProfiles: Record<
+      WeaponClass,
+      {
+        crackHz: number;
+        blastHz: number;
+        bodyHz: number;
+        subHz: number;
+        decay: number;
+        tail: number;
+        mechHz: number;
+        drive: number;
+        actionDelay?: number;
+      }
+    > = {
+      AR: { crackHz: 3450, blastHz: 1180, bodyHz: 148, subHz: 62, decay: 0.145, tail: 0.34, mechHz: 1950, drive: 2.6 },
+      SMG: { crackHz: 4150, blastHz: 1620, bodyHz: 215, subHz: 92, decay: 0.088, tail: 0.2, mechHz: 2450, drive: 1.9 },
+      Shotgun: { crackHz: 2100, blastHz: 620, bodyHz: 86, subHz: 44, decay: 0.26, tail: 0.48, mechHz: 1350, drive: 4.2, actionDelay: 0.22 },
+      LMG: { crackHz: 2900, blastHz: 940, bodyHz: 128, subHz: 54, decay: 0.165, tail: 0.4, mechHz: 1720, drive: 3.1 },
+      Sniper: { crackHz: 3650, blastHz: 760, bodyHz: 78, subHz: 38, decay: 0.34, tail: 0.68, mechHz: 1620, drive: 4.8, actionDelay: 0.32 },
+      Marksman: { crackHz: 3350, blastHz: 980, bodyHz: 112, subHz: 48, decay: 0.22, tail: 0.44, mechHz: 1850, drive: 3.3 },
+      Handgun: { crackHz: 4300, blastHz: 1850, bodyHz: 235, subHz: 105, decay: 0.082, tail: 0.17, mechHz: 2700, drive: 2.0 },
+      Launcher: { crackHz: 950, blastHz: 320, bodyHz: 64, subHz: 34, decay: 0.48, tail: 0.62, mechHz: 680, drive: 5.0 },
     };
 
-    const p = profiles[weaponClass];
+    const base = { ...classProfiles[weaponClass] };
+    // Apply per-weapon deterministic signature variation across all 40 weapons
+    if (weaponId) {
+      base.crackHz *= 0.80 + h1 * 0.42;
+      base.blastHz *= 0.78 + h2 * 0.44;
+      base.bodyHz *= 0.82 + (1 - h2) * 0.36;
+      base.mechHz *= 0.76 + h3 * 0.48;
+      base.decay *= 0.88 + h4 * 0.26;
+      base.tail *= 0.86 + h4 * 0.28;
+    }
 
-    // 1. High-energy noise transient (crack)
-    const noise = ctx.createBufferSource();
-    noise.buffer = this.noiseBuffer;
-    const filter = ctx.createBiquadFilter();
-    filter.type = suppressed ? 'bandpass' : 'lowpass';
-    filter.frequency.setValueAtTime((suppressed ? p.freq * 1.4 : p.crackHz) * pitchJitter, now);
-    filter.frequency.exponentialRampToValueAtTime(240, now + p.decay);
-    if (suppressed) filter.Q.value = 1.6;
+    // Caliber-specific realism tuning for flagship weapons
+    if (weaponId === 'ar_vx4' || weaponId === 'ar_m16_legacy' || weaponId === 'ar_acr_vanguard') {
+      // Crisp 5.56mm NATO direct-impingement / short-stroke snap
+      base.crackHz = weaponId === 'ar_m16_legacy' ? 3900 : 3550;
+      base.mechHz = 2350;
+      base.drive = 2.8;
+    } else if (weaponId === 'ar_kestrel47' || weaponId === 'ar_scarab_h' || weaponId === 'ar_fal_osw') {
+      // Heavy 7.62mm deep metallic bark & heavy piston clack
+      base.bodyHz = weaponId === 'ar_kestrel47' ? 116 : 104;
+      base.blastHz = weaponId === 'ar_kestrel47' ? 920 : 840;
+      base.mechHz = 1480;
+      base.decay *= 1.18;
+      base.tail *= 1.15;
+      base.drive = 3.6;
+    } else if (weaponId === 'ar_valkyrie_b') {
+      // Bullpup tight chamber resonance
+      base.mechHz = 2850;
+      base.crackHz = 3800;
+    } else if (weaponId === 'ar_honey_s' || weaponId === 'mr_vss') {
+      // Subsonic .300 BLK / 9x39 deep muffled thump
+      base.crackHz *= 0.68;
+      base.bodyHz *= 0.82;
+      base.drive = 2.2;
+    } else if (weaponId === 'smg_mp5_k') {
+      // Roller-delayed 9mm tight punch
+      base.bodyHz = 195;
+      base.mechHz = 2150;
+    } else if (weaponId === 'smg_vector_k' || weaponId === 'smg_ump45') {
+      // .45 ACP punchy sub-snap (Vector ultra-fast zip vs UMP heavy chug)
+      base.bodyHz = weaponId === 'smg_ump45' ? 158 : 210;
+      base.decay = weaponId === 'smg_ump45' ? 0.115 : 0.068;
+      base.crackHz *= 0.9;
+    } else if (weaponId === 'smg_p90_pdw' || weaponId === 'smg_mp7_pdw') {
+      // High-velocity 5.7mm / 4.6mm sharp supersonic crack
+      base.crackHz = 4750;
+      base.bodyHz = 245;
+      base.mechHz = 3100;
+    } else if (weaponId === 'sr_barrett' || weaponId === 'sr_ax50') {
+      // .50 BMG anti-materiel cannon crack + shockwave thunder
+      base.bodyHz = 56;
+      base.subHz = 30;
+      base.blastHz = 580;
+      base.decay = 0.44;
+      base.tail = 0.86;
+      base.drive = 5.4;
+      base.actionDelay = weaponId === 'sr_barrett' ? undefined : 0.36;
+    } else if (weaponId === 'sr_inter' || weaponId === 'sr_l96') {
+      // High-velocity .408 / .338 Lapua whip crack + crisp bolt cycle
+      base.crackHz = weaponId === 'sr_inter' ? 4200 : 3800;
+      base.bodyHz = 74;
+      base.drive = 4.6;
+      base.actionDelay = 0.34;
+    } else if (weaponId === 'sg_aa12') {
+      // Auto shotgun — heavy cyclic thump, no manual pump rack
+      base.actionDelay = undefined;
+      base.bodyHz = 96;
+    } else if (weaponId === 'hg_deagle' || weaponId === 'hg_revolver') {
+      // .50 AE / .357 Magnum hand cannon
+      base.bodyHz = 112;
+      base.blastHz = 1020;
+      base.decay = 0.21;
+      base.tail = 0.4;
+      base.drive = 3.9;
+    }
 
-    const noiseGain = ctx.createGain();
-    noiseGain.gain.setValueAtTime(vol * (suppressed ? 0.48 : 0.72), now);
-    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + (suppressed ? p.decay * 0.65 : p.decay));
+    const crackHz = base.crackHz * pitchJitter;
+    const blastHz = base.blastHz * pitchJitter;
+    const bodyHz = base.bodyHz * pitchJitter;
 
-    noise.connect(filter);
-    filter.connect(noiseGain);
-    noiseGain.connect(this.sfxBus);
-    noise.start(now);
-    noise.stop(now + p.decay + 0.05);
+    // Soft-clipping WaveShaper saturator for realistic percussive muzzle punch
+    const shaper = ctx.createWaveShaper();
+    const drive = suppressed ? Math.max(1.2, base.drive * 0.5) : base.drive;
+    const curve = new Float32Array(256);
+    for (let i = 0; i < 256; i++) {
+      const x = (i * 2) / 255 - 1;
+      curve[i] = Math.tanh(x * drive);
+    }
+    shaper.curve = curve;
+    shaper.connect(this.sfxBus);
 
-    // 2. Low-end chest thump (oscillator punch)
+    // 1. Supersonic Ballistic Crack (ultra-fast high-frequency transient snap)
+    const crack = ctx.createBufferSource();
+    crack.buffer = this.noiseBuffer;
+    const crackFilter = ctx.createBiquadFilter();
+    crackFilter.type = suppressed ? 'bandpass' : 'highpass';
+    crackFilter.frequency.setValueAtTime(suppressed ? crackHz * 0.65 : Math.min(6200, crackHz * 0.62), now);
+    if (suppressed) crackFilter.Q.value = 2.4;
+
+    const crackGain = ctx.createGain();
+    crackGain.gain.setValueAtTime(vol * (suppressed ? 0.38 : 0.72), now);
+    crackGain.gain.exponentialRampToValueAtTime(0.0008, now + (suppressed ? 0.028 : 0.038));
+    crack.connect(crackFilter);
+    crackFilter.connect(crackGain);
+    crackGain.connect(shaper);
+    crack.start(now);
+    crack.stop(now + 0.048);
+
+    // 2. Muzzle Blast Broadband Body (band-swept explosive gas expansion through saturator)
+    const blast = ctx.createBufferSource();
+    blast.buffer = this.noiseBuffer;
+    const blastFilter = ctx.createBiquadFilter();
+    blastFilter.type = suppressed ? 'bandpass' : 'lowpass';
+    blastFilter.frequency.setValueAtTime(suppressed ? blastHz * 1.15 : blastHz * 2.15, now);
+    blastFilter.frequency.exponentialRampToValueAtTime(suppressed ? 340 : 180, now + base.decay);
+    blastFilter.Q.value = suppressed ? 2.2 : 1.2;
+
+    const blastGain = ctx.createGain();
+    blastGain.gain.setValueAtTime(vol * (suppressed ? 0.44 : 0.86), now);
+    blastGain.gain.exponentialRampToValueAtTime(0.0008, now + (suppressed ? base.decay * 0.55 : base.decay));
+    blast.connect(blastFilter);
+    blastFilter.connect(blastGain);
+    blastGain.connect(shaper);
+    blast.start(now);
+    blast.stop(now + base.decay + 0.045);
+
+    // 3. Sub-Bass Chest Thump (caliber punch)
     const osc = ctx.createOscillator();
-    osc.type = weaponClass === 'Launcher' ? 'sawtooth' : 'triangle';
-    osc.frequency.setValueAtTime(p.bodyHz * pitchJitter * (suppressed ? 1.25 : 1), now);
-    osc.frequency.exponentialRampToValueAtTime(36, now + p.decay * 0.85);
+    osc.type = weaponClass === 'Launcher' || weaponClass === 'Sniper' ? 'sawtooth' : 'triangle';
+    osc.frequency.setValueAtTime(bodyHz * (suppressed ? 1.18 : 1), now);
+    osc.frequency.exponentialRampToValueAtTime(base.subHz, now + base.decay * 0.72);
 
     const oscGain = ctx.createGain();
-    oscGain.gain.setValueAtTime(vol * (suppressed ? 0.32 : 0.65), now);
-    oscGain.gain.exponentialRampToValueAtTime(0.001, now + p.decay * 0.85);
-
+    oscGain.gain.setValueAtTime(vol * (suppressed ? 0.28 : 0.76), now);
+    oscGain.gain.exponentialRampToValueAtTime(0.0008, now + base.decay * 0.78);
     osc.connect(oscGain);
-    oscGain.connect(this.sfxBus);
+    oscGain.connect(shaper);
     osc.start(now);
-    osc.stop(now + p.decay);
+    osc.stop(now + base.decay * 0.85);
 
-    // 3. Distant tactical echo tail (skip if suppressed)
-    if (!suppressed && distance < 25) {
+    // 4. Crisp Mechanical Bolt / Receiver Action Clack (unique per gun)
+    if (distance < 6) {
+      const mech = ctx.createOscillator();
+      mech.type = 'square';
+      const mechT = now + 0.011;
+      mech.frequency.setValueAtTime(base.mechHz * pitchJitter, mechT);
+      mech.frequency.exponentialRampToValueAtTime(base.mechHz * 0.42, mechT + 0.025);
+
+      const mechFilter = ctx.createBiquadFilter();
+      mechFilter.type = 'bandpass';
+      mechFilter.frequency.setValueAtTime(base.mechHz, mechT);
+      mechFilter.Q.value = 3.4;
+
+      const mechGain = ctx.createGain();
+      mechGain.gain.setValueAtTime(vol * (suppressed ? 0.36 : 0.24), mechT);
+      mechGain.gain.exponentialRampToValueAtTime(0.0008, mechT + 0.029);
+
+      mech.connect(mechFilter);
+      mechFilter.connect(mechGain);
+      mechGain.connect(this.sfxBus);
+      mech.start(mechT);
+      mech.stop(mechT + 0.034);
+    }
+
+    // 5. Realistic Canyon / Outdoor Early Reflection & Rolling Decay Tail
+    if (!suppressed && distance < 32) {
       const tail = ctx.createBufferSource();
       tail.buffer = this.noiseBuffer;
       const tailFilter = ctx.createBiquadFilter();
       tailFilter.type = 'bandpass';
-      tailFilter.frequency.setValueAtTime(520, now + 0.05);
-      tailFilter.Q.value = 0.7;
+      tailFilter.frequency.setValueAtTime(Math.max(320, blastHz * 0.48), now + 0.04);
+      tailFilter.frequency.exponentialRampToValueAtTime(190, now + base.tail);
+      tailFilter.Q.value = 0.85;
 
       const tailGain = ctx.createGain();
-      tailGain.gain.setValueAtTime(0.001, now);
-      tailGain.gain.linearRampToValueAtTime(vol * 0.16, now + 0.06);
-      tailGain.gain.exponentialRampToValueAtTime(0.001, now + p.tail);
+      tailGain.gain.setValueAtTime(0.0008, now);
+      tailGain.gain.linearRampToValueAtTime(vol * 0.22, now + 0.055);
+      tailGain.gain.exponentialRampToValueAtTime(0.0008, now + base.tail);
 
       tail.connect(tailFilter);
       tailFilter.connect(tailGain);
       tailGain.connect(this.sfxBus);
-      tail.start(now + 0.03);
-      tail.stop(now + p.tail + 0.04);
+      tail.start(now + 0.025);
+      tail.stop(now + base.tail + 0.04);
+    }
+
+    // 6. Delayed Shotgun Pump-Rack or Bolt-Action Sniper Rechamber Clack
+    if (base.actionDelay && distance < 5) {
+      const tRack = now + base.actionDelay;
+      for (let step = 0; step < 2; step++) {
+        const ts = tRack + step * 0.085;
+        const click = ctx.createOscillator();
+        click.type = 'triangle';
+        click.frequency.setValueAtTime(step === 0 ? 780 : 1080, ts);
+        click.frequency.exponentialRampToValueAtTime(step === 0 ? 420 : 620, ts + 0.045);
+        const cg = ctx.createGain();
+        cg.gain.setValueAtTime(vol * 0.24, ts);
+        cg.gain.exponentialRampToValueAtTime(0.0008, ts + 0.052);
+        click.connect(cg);
+        cg.connect(this.sfxBus);
+        click.start(ts);
+        click.stop(ts + 0.06);
+      }
     }
   }
 

@@ -9,6 +9,7 @@
   ],
   "maps": [
     "bazaar",
+    "canyon_killhouse",
     "culdesac",
     "freight",
     "ironbox",
@@ -31,13 +32,63 @@
     "tdm"
   ],
   "weapons": [
+    "ar_acr_vanguard",
+    "ar_fal_osw",
+    "ar_honey_s",
+    "ar_kestrel47",
+    "ar_m16_legacy",
+    "ar_scarab_h",
+    "ar_valkyrie_b",
     "ar_vx4",
     "lmg_m249",
     "sg_rem870",
     "smg_mp5_k",
-    "sr_inter"
+    "smg_mp7_pdw",
+    "smg_p90_pdw",
+    "smg_ump45",
+    "smg_vector_k",
+    "sr_inter",
+    "sr_l96"
   ],
   "version": 1,
   "phase1_only": true,
-  "generated_at": "2026-12-21T09:54:54.078490+00:00"
+  "generated_at": "2026-12-21T09:54:54.078490+00:00",
+  "hdris": [
+    "docklands_01",
+    "goegap_road",
+    "industrial_workshop_foundry",
+    "kloofendal_48d_partly_cloudy_puresky",
+    "shanghai_bund",
+    "snowy_park_01"
+  ],
+  "models": [
+    "ammo_box",
+    "barrel_03",
+    "concrete_road_barrier",
+    "old_tyre",
+    "portable_generator",
+    "soldier",
+    "wooden_military_crate"
+  ],
+  "weaponModels": [
+    "ar_acr_vanguard",
+    "ar_fal_osw",
+    "ar_honey_s",
+    "ar_kestrel47",
+    "ar_m16_legacy",
+    "ar_scarab_h",
+    "ar_valkyrie_b",
+    "ar_vx4",
+    "smg_mp5_k",
+    "smg_mp7_pdw",
+    "smg_p90_pdw",
+    "smg_ump45",
+    "smg_vector_k",
+    "sr_barrett",
+    "sr_inter",
+    "sr_l96"
+  ],
+  "mapEnvs": [
+    "canyon_killhouse_env"
+  ]
 }

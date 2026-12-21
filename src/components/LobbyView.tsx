@@ -14,9 +14,16 @@ import {
 import { MAP_BY_ID, MAP_REGISTRY } from '../data/maps';
 import { GAME_MODES } from '../data/weapons';
 import { soundEngine } from '../game/audio';
-import { CareerProfile, GameModeId, LobbyPlayer, MapSize, TeamId } from '../types/game';
+import { BotDifficulty, CareerProfile, GameModeId, LobbyPlayer, MapSize, TeamId } from '../types/game';
 import { PrestigeBadge } from './PrestigeEmblem';
 import { MapThumbnailSvg, VanguardEmblem } from './TitleEmblem';
+
+const BOT_DIFFICULTY_OPTIONS: { id: BotDifficulty; label: string; desc: string }[] = [
+  { id: 'recruit', label: 'Recruit', desc: 'Forgiving aim & slower reaction' },
+  { id: 'regular', label: 'Regular', desc: 'Balanced classic tactical pace' },
+  { id: 'hardened', label: 'Hardened', desc: 'Tighter bursts & sharper flanks' },
+  { id: 'veteran', label: 'Veteran', desc: 'Lethal aim & aggressive pressure' },
+];
 
 interface LobbyViewProps {
   roomCode: string;
@@ -28,14 +35,20 @@ interface LobbyViewProps {
   localTeam: TeamId;
   selectedMapId: string;
   selectedModeId: GameModeId;
+  customScoreLimit: number | null;
+  customTimeLimitMin: number | null;
   botCount: number;
+  botDifficulty: BotDifficulty;
   profile: CareerProfile;
   showPrestigeBadge: boolean;
   unlockAllPrivate: boolean;
   onToggleUnlockAllPrivate: (next: boolean) => void;
   onSelectMap: (mapId: string) => void;
   onSelectMode: (modeId: GameModeId) => void;
+  onCustomScoreLimitChange: (limit: number | null) => void;
+  onCustomTimeLimitMinChange: (minutes: number | null) => void;
   onBotCountChange: (count: number) => void;
+  onBotDifficultyChange: (difficulty: BotDifficulty) => void;
   onSwitchTeam: (team: TeamId) => void;
   onStartMatch: () => void;
   onOpenArmory: () => void;
@@ -54,14 +67,20 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
   localTeam,
   selectedMapId,
   selectedModeId,
+  customScoreLimit,
+  customTimeLimitMin,
   botCount,
+  botDifficulty,
   profile,
   showPrestigeBadge,
   unlockAllPrivate,
   onToggleUnlockAllPrivate,
   onSelectMap,
   onSelectMode,
+  onCustomScoreLimitChange,
+  onCustomTimeLimitMinChange,
   onBotCountChange,
+  onBotDifficultyChange,
   onSwitchTeam,
   onStartMatch,
   onOpenArmory,
@@ -321,6 +340,90 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                 );
               })}
             </div>
+
+            {/* Edit Game Mode Rules (Private Match Score/Kill Limit & Time Limit) */}
+            <div className="mt-3 pt-2.5 border-t border-white/10 space-y-2">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-semibold text-slate-300 uppercase tracking-wider">Edit Mode Rules</span>
+                <span className="text-amber-300 font-mono-num">
+                  {customScoreLimit ? (customScoreLimit >= 9999 ? 'Unlimited' : `${customScoreLimit} pts`) : 'Default'}
+                  {' · '}
+                  {customTimeLimitMin ? `${customTimeLimitMin}m` : 'Default'}
+                </span>
+              </div>
+              <div className="space-y-1.5">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">Score / Kill Limit</div>
+                <div className="grid grid-cols-5 gap-1">
+                  {[
+                    { label: 'Default', val: null },
+                    { label: '15', val: 15 },
+                    { label: '30', val: 30 },
+                    { label: '50', val: 50 },
+                    { label: '75', val: 75 },
+                    { label: '100', val: 100 },
+                    { label: '150', val: 150 },
+                    { label: '250', val: 250 },
+                    { label: '500', val: 500 },
+                    { label: '∞', val: 9999 },
+                  ].map((opt) => {
+                    const active = customScoreLimit === opt.val;
+                    return (
+                      <button
+                        key={opt.label}
+                        type="button"
+                        disabled={!isHost}
+                        onClick={() => {
+                          soundEngine.playUiClick();
+                          onCustomScoreLimitChange(opt.val);
+                        }}
+                        className={`py-1 px-1 rounded border text-[10px] font-bold font-mono-num transition-colors ${
+                          isHost ? 'cursor-pointer' : 'cursor-default opacity-75'
+                        } ${
+                          active
+                            ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                            : 'bg-[#121722] border-white/10 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="text-[10px] uppercase tracking-wider text-slate-400 pt-1">Time Limit</div>
+                <div className="grid grid-cols-6 gap-1">
+                  {[
+                    { label: 'Def', val: null },
+                    { label: '5m', val: 5 },
+                    { label: '10m', val: 10 },
+                    { label: '15m', val: 15 },
+                    { label: '20m', val: 20 },
+                    { label: '30m', val: 30 },
+                  ].map((opt) => {
+                    const active = customTimeLimitMin === opt.val;
+                    return (
+                      <button
+                        key={opt.label}
+                        type="button"
+                        disabled={!isHost}
+                        onClick={() => {
+                          soundEngine.playUiClick();
+                          onCustomTimeLimitMinChange(opt.val);
+                        }}
+                        className={`py-1 px-1 rounded border text-[10px] font-bold font-mono-num transition-colors ${
+                          isHost ? 'cursor-pointer' : 'cursor-default opacity-75'
+                        } ${
+                          active
+                            ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                            : 'bg-[#121722] border-white/10 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
           </div>
 
           {/* Bot Count Slider */}
@@ -348,6 +451,38 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
               onChange={(e) => onBotCountChange(Number(e.target.value))}
               className="w-full"
             />
+            <div className="pt-2 mt-1 border-t border-white/10 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-semibold text-slate-300 uppercase tracking-wider">Bot Difficulty</span>
+                <span className="text-amber-300 font-mono-num uppercase">{botDifficulty}</span>
+              </div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {BOT_DIFFICULTY_OPTIONS.map((opt) => {
+                  const active = botDifficulty === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={!isHost}
+                      title={opt.desc}
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        onBotDifficultyChange(opt.id);
+                      }}
+                      className={`py-1.5 px-1 rounded border text-[11px] font-bold uppercase tracking-wider transition-colors ${
+                        isHost ? 'cursor-pointer' : 'cursor-default opacity-80'
+                      } ${
+                        active
+                          ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                          : 'bg-[#121722] border-white/10 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
 
           {/* Primary Deploy CTA */}

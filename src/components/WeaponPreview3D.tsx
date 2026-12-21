@@ -226,7 +226,15 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({
       const activeCtx = sceneRef.current;
       if (!activeCtx) return;
 
-      const built = buildWeaponViewmodel(weapon, attachments);
+      const built = buildWeaponViewmodel(weapon, attachments, {
+        showArms: false,
+        onGlbMounted: () => {
+          const cur = sceneRef.current;
+          if (!cur || cur.model !== built) return;
+          built.root.position.set(0, 0.012, 0.04);
+          cur.renderOnce();
+        },
+      });
 
       // Center & scale weapon cleanly inside preview frame, accounting for barrel length mods
       const barrelMult =

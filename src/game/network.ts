@@ -1,5 +1,5 @@
 import Peer, { DataConnection } from 'peerjs';
-import { GameModeId, LobbyPlayer, TeamId } from '../types/game';
+import { BotDifficulty, GameModeId, LobbyPlayer, TeamId } from '../types/game';
 
 export interface RemotePlayerSnapshot {
   id: string;
@@ -23,6 +23,7 @@ export interface LobbyConfigState {
   mapId: string;
   modeId: GameModeId;
   botCount: number;
+  botDifficulty?: BotDifficulty;
   matchStarted: boolean;
   players: LobbyPlayer[];
 }
@@ -31,7 +32,7 @@ export type NetMessage =
   | { type: 'hello'; name: string; weaponId: string }
   | { type: 'lobby_sync'; state: LobbyConfigState }
   | { type: 'switch_team'; playerId: string; team: TeamId }
-  | { type: 'start_match'; mapId: string; modeId: GameModeId; botCount: number }
+  | { type: 'start_match'; mapId: string; modeId: GameModeId; botCount: number; botDifficulty?: BotDifficulty }
   | { type: 'player_state'; snapshot: RemotePlayerSnapshot }
   | { type: 'hit_event'; targetId: string; attackerId: string; damage: number; headshot: boolean; weaponName: string }
   | { type: 'ping'; sentAt: number }
@@ -40,7 +41,7 @@ export type NetMessage =
 export interface NetworkCallbacks {
   onLobbySync?: (state: LobbyConfigState) => void;
   onStatusChange?: (status: 'idle' | 'connecting' | 'connected' | 'error', message?: string) => void;
-  onStartMatch?: (config: { mapId: string; modeId: GameModeId; botCount: number }) => void;
+  onStartMatch?: (config: { mapId: string; modeId: GameModeId; botCount: number; botDifficulty?: BotDifficulty }) => void;
   onRemoteState?: (snapshot: RemotePlayerSnapshot) => void;
   onHitEvent?: (ev: { targetId: string; attackerId: string; damage: number; headshot: boolean; weaponName: string }) => void;
   onPingUpdate?: (pingMs: number) => void;
@@ -104,6 +105,7 @@ export class MultiplayerNetwork {
     initialMapId: string,
     initialModeId: GameModeId,
     initialBotCount: number,
+    initialBotDifficulty: BotDifficulty = 'regular',
   ): string {
     this.disconnect();
     this.isHost = true;
@@ -116,6 +118,7 @@ export class MultiplayerNetwork {
       mapId: initialMapId,
       modeId: initialModeId,
       botCount: initialBotCount,
+      botDifficulty: initialBotDifficulty,
       matchStarted: false,
       players: [
         {
@@ -264,6 +267,7 @@ export class MultiplayerNetwork {
               mapId: msg.mapId,
               modeId: msg.modeId,
               botCount: msg.botCount,
+              botDifficulty: msg.botDifficulty,
             });
           } else if (msg.type === 'player_state') {
             if (msg.snapshot.id !== this.localId) {
@@ -300,7 +304,7 @@ export class MultiplayerNetwork {
     }, 2500);
   }
 
-  public updateHostLobbyConfig(patch: Partial<Pick<LobbyConfigState, 'mapId' | 'modeId' | 'botCount'>>): void {
+  public updateHostLobbyConfig(patch: Partial<Pick<LobbyConfigState, 'mapId' | 'modeId' | 'botCount' | 'botDifficulty'>>): void {
     if (!this.isHost || !this.lobbyState) return;
     Object.assign(this.lobbyState, patch);
     this.broadcastLobbySync();
@@ -326,6 +330,7 @@ export class MultiplayerNetwork {
       mapId: this.lobbyState.mapId,
       modeId: this.lobbyState.modeId,
       botCount: this.lobbyState.botCount,
+      botDifficulty: this.lobbyState.botDifficulty,
     };
     this.broadcast(msg);
     this.broadcastLobbySync();

@@ -1,7 +1,65 @@
 import { MapLayoutData } from '../data/maps';
 import { WEAPON_BY_ID } from '../data/weapons';
-import { GameModeId, TeamId, Vec3, WeaponDef } from '../types/game';
+import { BotDifficulty, GameModeId, TeamId, Vec3, WeaponDef } from '../types/game';
 import { hasLineOfSight, MatchModeState, resolveCylinderCollisions } from './rules';
+
+export interface BotDifficultyProfile {
+  id: BotDifficulty;
+  label: string;
+  desc: string;
+  spreadMult: number;
+  warmupMult: number;
+  cadenceMult: number;
+  damageMult: number;
+  speedMult: number;
+}
+
+export const BOT_DIFFICULTY_PROFILES: Record<BotDifficulty, BotDifficultyProfile> = {
+  recruit: {
+    id: 'recruit',
+    label: 'Recruit',
+    desc: 'Relaxed bots with wider spread and slower reactions.',
+    spreadMult: 1.95,
+    warmupMult: 1.75,
+    cadenceMult: 1.45,
+    damageMult: 0.36,
+    speedMult: 0.86,
+  },
+  regular: {
+    id: 'regular',
+    label: 'Regular',
+    desc: 'Balanced classic arcade gunfights.',
+    spreadMult: 1.0,
+    warmupMult: 1.0,
+    cadenceMult: 1.0,
+    damageMult: 0.58,
+    speedMult: 1.0,
+  },
+  hardened: {
+    id: 'hardened',
+    label: 'Hardened',
+    desc: 'Sharp tactical bots that flank and punish open lanes.',
+    spreadMult: 0.65,
+    warmupMult: 0.62,
+    cadenceMult: 0.82,
+    damageMult: 0.78,
+    speedMult: 1.08,
+  },
+  veteran: {
+    id: 'veteran',
+    label: 'Veteran',
+    desc: 'Elite competitive bots with rapid target lock and lethal bursts.',
+    spreadMult: 0.4,
+    warmupMult: 0.38,
+    cadenceMult: 0.68,
+    damageMult: 0.98,
+    speedMult: 1.15,
+  },
+};
+
+export function getBotDifficultyProfile(difficulty?: BotDifficulty): BotDifficultyProfile {
+  return BOT_DIFFICULTY_PROFILES[difficulty ?? 'regular'] ?? BOT_DIFFICULTY_PROFILES.regular;
+}
 
 export type BotArchetype = 'rusher' | 'anchor' | 'overwatch';
 
@@ -148,7 +206,9 @@ export function stepBotAI(
   targets: CombatTarget[],
   nowSec: number,
   gracePeriodActive: boolean,
+  difficulty: BotDifficulty = 'regular',
 ): BotShotEvent | null {
+  const diff = getBotDifficultyProfile(difficulty);
   if (!bot.alive) {
     if (bot.koTimer > 0) {
       bot.koTimer = Math.max(0, bot.koTimer - dt);
@@ -198,30 +258,48 @@ export function stepBotAI(
   const baseSpeed =
     bot.archetype === 'rusher' ? 5.9 : bot.archetype === 'anchor' ? 4.8 : 4.3;
 
+  let speedScale = 1.0;
+
   if (bestTarget) {
     // Face target smoothly
     const dx = bestTarget.x - bot.x;
     const dz = bestTarget.z - bot.z;
-    const desiredYaw = Math.atan2(-dx, -dz);
-    bot.yaw = lerpAngle(bot.yaw, desiredYaw, Math.min(1, dt * 8));
+    const targetYaw = Math.atan2(-dx, -dz);
 
-    // Strafe & range-keeping by archetype
+    // Tactical range-keeping without sideways ice-skating
     bot.strafeTimer -= dt;
     if (bot.strafeTimer <= 0) {
-      bot.strafeTimer = 0.9 + Math.random() * 1.4;
+      bot.strafeTimer = 1.4 + Math.random() * 1.8;
       bot.strafeDir *= -1;
     }
 
     const desiredRange =
-      bot.archetype === 'rusher' ? 6.5 : bot.archetype === 'anchor' ? 14 : 22;
-    const forwardSign = bestDist > desiredRange + 2.5 ? 1 : bestDist < desiredRange - 3 ? -0.7 : 0;
+      bot.archetype === 'rusher' ? 7.5 : bot.archetype === 'anchor' ? 14 : 22;
     const nx = dx / Math.max(0.01, bestDist);
     const nz = dz / Math.max(0.01, bestDist);
     const rx = -nz * bot.strafeDir;
     const rz = nx * bot.strafeDir;
 
-    moveX = nx * forwardSign + rx * 0.72;
-    moveZ = nz * forwardSign + rz * 0.72;
+    if (bestDist > desiredRange + 3.0) {
+      // Advance cleanly forward with only slight diagonal angle, facing direction of travel
+      moveX = nx * 0.94 + rx * 0.22;
+      moveZ = nz * 0.94 + rz * 0.22;
+      speedScale = 0.88;
+      const moveYaw = Math.atan2(-moveX, -moveZ);
+      bot.yaw = lerpAngle(bot.yaw, moveYaw, Math.min(1, dt * 8));
+    } else if (bestDist < desiredRange - 3.5) {
+      // Tactical backpedal while keeping rifle on target
+      moveX = -nx * 0.85;
+      moveZ = -nz * 0.85;
+      speedScale = 0.38;
+      bot.yaw = lerpAngle(bot.yaw, targetYaw, Math.min(1, dt * 9));
+    } else {
+      // Plant feet in firing stance (no sideways sliding!)
+      moveX = 0;
+      moveZ = 0;
+      speedScale = 0;
+      bot.yaw = lerpAngle(bot.yaw, targetYaw, Math.min(1, dt * 9));
+    }
 
     // Aim telegraph warmup before firing
     bot.aimWarmup = Math.max(0, bot.aimWarmup - dt);
@@ -241,16 +319,16 @@ export function stepBotAI(
         moveX = dx / d;
         moveZ = dz / d;
         const desiredYaw = Math.atan2(-moveX, -moveZ);
-        bot.yaw = lerpAngle(bot.yaw, desiredYaw, Math.min(1, dt * 6));
+        bot.yaw = lerpAngle(bot.yaw, desiredYaw, Math.min(1, dt * 8));
       }
     }
   }
 
   // Normalize movement vector & apply collision resolution
   const moveLen = Math.hypot(moveX, moveZ);
-  if (moveLen > 0.01) {
-    bot.vx = (moveX / moveLen) * baseSpeed;
-    bot.vz = (moveZ / moveLen) * baseSpeed;
+  if (moveLen > 0.01 && speedScale > 0) {
+    bot.vx = (moveX / moveLen) * baseSpeed * speedScale;
+    bot.vz = (moveZ / moveLen) * baseSpeed * speedScale;
   } else {
     bot.vx = 0;
     bot.vz = 0;
@@ -298,20 +376,21 @@ export function stepBotAI(
     }
 
     bot.ammoInMag -= 1;
-    // Slightly paced arcade bot RPM so gunfights feel tense & fair
+    // Slightly paced arcade bot RPM scaled by BotDifficulty
     const baseInterval = 60 / weapon.rpm;
-    bot.fireCooldown = Math.max(baseInterval * 1.45, 0.16);
+    bot.fireCooldown = Math.max(baseInterval * 1.45 * diff.cadenceMult, 0.11);
     bot.lastFireTime = nowSec;
 
-    // Calculate aim direction with archetype-based angular spread
+    // Calculate aim direction with archetype & difficulty angular spread
     const targetPos: Vec3 = { x: bestTarget.x, y: bestTarget.y + 1.25, z: bestTarget.z };
     const dx = targetPos.x - botEye.x;
     const dy = targetPos.y - botEye.y;
     const dz = targetPos.z - botEye.z;
     const dist = Math.max(0.01, Math.hypot(dx, dy, dz));
 
-    const spreadRad =
+    const baseSpreadRad =
       bot.archetype === 'overwatch' ? 0.032 : bot.archetype === 'anchor' ? 0.048 : 0.064;
+    const spreadRad = baseSpreadRad * diff.spreadMult;
     const sx = (Math.random() - 0.5) * spreadRad;
     const sy = (Math.random() - 0.5) * spreadRad;
     const sz = (Math.random() - 0.5) * spreadRad;

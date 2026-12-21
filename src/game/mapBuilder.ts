@@ -1,6 +1,14 @@
 import * as THREE from 'three';
 import { MapLayoutData } from '../data/maps';
 import { MapBoxCollider, TeamId } from '../types/game';
+import {
+  createFittedPropInstance,
+  createRiggedSoldierInstance,
+  loadMapEnvironmentModel,
+  loadPropTemplate,
+  preloadSoldierTemplate,
+  RiggedSoldierController,
+} from './realAssets';
 import { createProceduralMaterials, MaterialBundle } from './textures';
 
 export interface ZoneVisual {
@@ -12,6 +20,7 @@ export interface ZoneVisual {
 
 export interface BuiltMapScene {
   group: THREE.Group;
+  skyDomeMesh?: THREE.Mesh;
   zoneVisuals: ZoneVisual[];
   dustPoints?: THREE.Points;
   fixtureLights: THREE.PointLight[];
@@ -282,9 +291,10 @@ export function buildMap3D(
     }),
   );
 
-  // 0. Atmospheric Gradient Sky Dome (outdoor maps)
+  // 0. Atmospheric Gradient Sky Dome (outdoor maps — automatically hidden once real photographic HDRI loads)
+  let skyDomeMesh: THREE.Mesh | undefined;
   if (preset.biome !== 'warehouse') {
-    const skyDome = buildGradientSkyDome(
+    skyDomeMesh = buildGradientSkyDome(
       preset.skyColor,
       preset.fogColor,
       preset.sunColor,
@@ -292,8 +302,45 @@ export function buildMap3D(
       trackGeo,
       trackMat,
     );
-    group.add(skyDome);
+    group.add(skyDomeMesh);
   }
+
+  // Soft Ground Contact Ambient Occlusion (AO) texture grounded under every cover piece & structure
+  const aoCanvas = document.createElement('canvas');
+  aoCanvas.width = 128;
+  aoCanvas.height = 128;
+  const aoCtx = aoCanvas.getContext('2d');
+  if (aoCtx) {
+    aoCtx.clearRect(0, 0, 128, 128);
+    // Soft feathered dark contact shadow rectangle
+    for (let ring = 24; ring >= 0; ring -= 3) {
+      const alpha = 0.042 * (1 - ring / 26);
+      aoCtx.fillStyle = `rgba(4,6,10,${alpha.toFixed(3)})`;
+      aoCtx.fillRect(ring, ring, 128 - ring * 2, 128 - ring * 2);
+    }
+  }
+  const aoTex = trackTex(new THREE.CanvasTexture(aoCanvas));
+  aoTex.needsUpdate = true;
+  const contactAoMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: aoTex,
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+  );
+  const contactAoGeo = trackGeo(new THREE.PlaneGeometry(1, 1));
+  contactAoGeo.rotateX(-Math.PI / 2);
+
+  const addContactAoSkirt = (x: number, z: number, w: number, d: number, pad = 0.72) => {
+    const skirt = new THREE.Mesh(contactAoGeo, contactAoMat);
+    skirt.position.set(x, 0.011, z);
+    skirt.scale.set(w + pad, 1, d + pad);
+    group.add(skirt);
+  };
 
   // 1. Extended outer apron ground so outdoor maps blend smoothly into horizon haze
   const outerGroundMat = trackMat(
@@ -381,10 +428,17 @@ export function buildMap3D(
 
   // Collect container rib transforms so ALL shipping container 3D steel ribs render in ONE InstancedMesh!
   const containerRibTransforms: { x: number; y: number; z: number; sx: number; sy: number; sz: number; color: number }[] = [];
+  const barrierSlots: { box: MapBoxCollider; fallback: THREE.Object3D }[] = [];
+  const crateSlots: { box: MapBoxCollider; fallback: THREE.Object3D }[] = [];
 
   // 3. Build Detailed Composite Structures from Colliders (Zero Bare Primitives)
   for (const box of colliders) {
-    // Low/narrow concrete barriers -> true Trapezoidal Jersey Barriers!
+    // Ground contact AO skirt under every ground-anchored structure/cover piece
+    if (box.y < 0.15 && box.h >= 0.7 && box.w < spanX * 0.85 && box.d < spanZ * 0.85) {
+      addContactAoSkirt(box.x, box.z, box.w, box.d, box.h > 2.2 ? 1.15 : 0.65);
+    }
+
+    // Low/narrow concrete barriers -> true Trapezoidal Jersey Barriers (upgraded to scanned GLB!)
     const isJerseyBarrier =
       box.material === 'concrete' &&
       box.y < 0.2 &&
@@ -396,6 +450,7 @@ export function buildMap3D(
     if (isJerseyBarrier) {
       const jb = buildJerseyBarrier(box, matBundle.materials.concrete, reflectorMat, trackGeo, enableShadows);
       group.add(jb);
+      barrierSlots.push({ box, fallback: jb });
       continue;
     }
 
@@ -415,10 +470,11 @@ export function buildMap3D(
       continue;
     }
 
-    // Wooden Crates -> palletized crate with raised border frame, base pallet skids & corner iron straps
+    // Wooden Crates -> palletized crate (upgraded to scanned military crate GLB!)
     if (box.material === 'crate') {
+      const crateFallback = new THREE.Group();
       buildDetailedCrate(
-        group,
+        crateFallback,
         box,
         matBundle.materials.crate,
         matBundle.materials.wood,
@@ -426,6 +482,8 @@ export function buildMap3D(
         trackGeo,
         enableShadows,
       );
+      group.add(crateFallback);
+      crateSlots.push({ box, fallback: crateFallback });
       continue;
     }
 
@@ -556,8 +614,23 @@ export function buildMap3D(
     buildLandmark(group, lm, matBundle.materials, darkSteelMat, accentTrimMat, galvSteelMat, trackGeo, enableShadows);
   }
 
-  // Distant multi-tiered skyline silhouettes blending into horizon fog
-  if (preset.biome !== 'warehouse') {
+  // Bespoke AAA Set-Pieces for Canyon Killhouse (Red-Rock Canyon Cliffs, Rooftop Helicopter, Overhead Catwalks, Wrecked Vehicles, Bullseyes)
+  if (preset.id === 'canyon_killhouse') {
+    buildCanyonKillhouseSetPieces(
+      group,
+      matBundle.materials,
+      darkSteelMat,
+      galvSteelMat,
+      trackGeo,
+      trackMat,
+      trackTex,
+      enableShadows,
+      rand,
+    );
+  }
+
+  // Distant multi-tiered skyline silhouettes blending into horizon fog (skip on canyon_killhouse which has red-rock cliffs)
+  if (preset.biome !== 'warehouse' && preset.id !== 'canyon_killhouse') {
     const bgBuildingMat = trackMat(
       new THREE.MeshStandardMaterial({
         color: new THREE.Color(preset.fogColor).multiplyScalar(0.74),
@@ -646,6 +719,114 @@ export function buildMap3D(
   );
   group.add(atmosphereResult.dustPoints);
 
+  // 10. Async CC0 Photogrammetry 3D Prop Swaps & Battlefield Dressing (zero layout shift, safe on fast map switch)
+  let disposed = false;
+  const realPropsGroup = new THREE.Group();
+  group.add(realPropsGroup);
+
+  if (typeof window !== 'undefined') {
+    // Replace procedural Jersey barriers with real scanned concrete_road_barrier.glb
+    if (barrierSlots.length > 0) {
+      void loadPropTemplate('concrete_road_barrier').then((tpl) => {
+        if (disposed || !tpl) return;
+        for (const slot of barrierSlots) {
+          const { box, fallback } = slot;
+          const alongX = box.w >= box.d;
+          const len = alongX ? box.w : box.d;
+          const thick = alongX ? box.d : box.w;
+          const inst = createFittedPropInstance(tpl, len, box.h, thick, enableShadows, false);
+          inst.position.set(box.x, box.y, box.z);
+          if (!alongX) inst.rotation.y = Math.PI / 2;
+          realPropsGroup.add(inst);
+          fallback.visible = false;
+        }
+      });
+    }
+
+    // Replace procedural wooden crates with real scanned wooden_military_crate.glb
+    if (crateSlots.length > 0) {
+      void loadPropTemplate('wooden_military_crate').then((tpl) => {
+        if (disposed || !tpl) return;
+        for (const slot of crateSlots) {
+          const { box, fallback } = slot;
+          const inst = createFittedPropInstance(tpl, box.w, box.h, box.d, enableShadows, false);
+          inst.position.set(box.x, box.y, box.z);
+          realPropsGroup.add(inst);
+          fallback.visible = false;
+        }
+      });
+    }
+
+    // Scatter authentic scanned tactical props (oil drums, ammo boxes, generators, tires) cleanly around cover corners
+    const propAnchors: { x: number; z: number; yaw: number; idx: number }[] = [];
+    for (let i = 0; i < colliders.length && propAnchors.length < 12; i++) {
+      const c = colliders[i];
+      if (c.y > 0.1 || c.h < 2.2) continue;
+      if (Math.abs(c.x) > preset.bounds.maxX - 1.8 || Math.abs(c.z) > preset.bounds.maxZ - 1.8) continue;
+      const sx = c.x >= 0 ? -1 : 1;
+      const sz = c.z >= 0 ? -1 : 1;
+      const px = c.x + sx * (c.w * 0.5 + 0.65);
+      const pz = c.z - sz * (c.d * 0.5 - 0.8);
+      if (Math.abs(px) > preset.bounds.maxX - 2.2 || Math.abs(pz) > preset.bounds.maxZ - 2.2) continue;
+      propAnchors.push({ x: px, z: pz, yaw: (i * 1.13) % (Math.PI * 2), idx: propAnchors.length });
+    }
+
+    if (propAnchors.length > 0) {
+      void Promise.all([
+        loadPropTemplate('barrel_03'),
+        loadPropTemplate('ammo_box'),
+        loadPropTemplate('portable_generator'),
+        loadPropTemplate('old_tyre'),
+      ]).then(([barrelTpl, ammoTpl, genTpl, tyreTpl]) => {
+        if (disposed) return;
+        for (const a of propAnchors) {
+          const pick = a.idx % 4;
+          if (pick === 0 && barrelTpl) {
+            const b1 = createFittedPropInstance(barrelTpl, 0.65, 0.96, 0.65, enableShadows, true);
+            b1.position.set(a.x, 0, a.z);
+            b1.rotation.y = a.yaw;
+            realPropsGroup.add(b1);
+          } else if (pick === 1 && ammoTpl) {
+            const am = createFittedPropInstance(ammoTpl, 0.72, 0.42, 0.44, enableShadows, true);
+            am.position.set(a.x, 0, a.z);
+            am.rotation.y = a.yaw;
+            realPropsGroup.add(am);
+          } else if (pick === 2 && genTpl) {
+            const gen = createFittedPropInstance(genTpl, 0.95, 0.76, 0.68, enableShadows, true);
+            gen.position.set(a.x, 0, a.z);
+            gen.rotation.y = a.yaw;
+            realPropsGroup.add(gen);
+          } else if (tyreTpl) {
+            const ty = createFittedPropInstance(tyreTpl, 0.78, 0.34, 0.78, enableShadows, true);
+            ty.position.set(a.x, 0, a.z);
+            ty.rotation.y = a.yaw;
+            realPropsGroup.add(ty);
+          }
+        }
+      });
+    }
+
+    // Asynchronously mount Blender-sculpted outer canyon cliffs & floor (no shadow casting on giant scenic backdrop for locked 60 FPS)
+    void loadMapEnvironmentModel(preset.id, false).then((envGroup) => {
+      if (disposed || !envGroup) return;
+      envGroup.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const n = obj.name || '';
+          const isScenic = n.startsWith('RedRockCliff') || n.startsWith('CanyonFloor');
+          obj.castShadow = false;
+          if (!isScenic) {
+            obj.visible = false;
+          } else if (n.startsWith('CanyonFloor')) {
+            // Sit slightly below flat playable floor so outer sculpted canyon hills rise seamlessly with zero z-fighting
+            obj.position.y -= 0.08;
+          }
+        }
+      });
+      envGroup.name = `BlenderEnv_${preset.id}`;
+      group.add(envGroup);
+    });
+  }
+
   let atmosphereClock = 0;
   const updateAtmosphere = (dt: number, showFogParticles: boolean, useDynamicLighting: boolean) => {
     atmosphereClock += dt;
@@ -655,11 +836,13 @@ export function buildMap3D(
 
   return {
     group,
+    skyDomeMesh,
     zoneVisuals,
     dustPoints: atmosphereResult.dustPoints,
     fixtureLights: fixtureResult.fixtureLights,
     updateAtmosphere,
     dispose: () => {
+      disposed = true;
       geometries.forEach((g) => g.dispose());
       extraMaterials.forEach((m) => m.dispose());
       extraTextures.forEach((t) => t.dispose());
@@ -1411,6 +1594,359 @@ function buildLandmark(
   group.add(g);
 }
 
+/**
+ * Bespoke high-detail 3D set-pieces for Canyon Killhouse matching Kris's 5 reference views:
+ * - Terraced terracotta red-rock desert canyon cliffs encircling the compound
+ * - Crashed olive-drab military helicopter perched on rooftop steel scaffolding + red command stripe
+ * - Overhead wooden & steel catwalk bridges draped with camo netting across Center Lane
+ * - Rusted burned-out vehicles (sedan, pickup, van, tactical jeep) in Junkyard, Mid & Courtyard
+ * - Painted shooting-range bullseye target boards
+ */
+function buildCanyonKillhouseSetPieces(
+  group: THREE.Group,
+  mats: Record<string, THREE.MeshStandardMaterial>,
+  darkSteelMat: THREE.Material,
+  galvSteelMat: THREE.Material,
+  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
+  trackMat: <T extends THREE.Material>(m: T) => T,
+  trackTex: <T extends THREE.Texture>(t: T) => T,
+  enableShadows: boolean,
+  rand: () => number,
+) {
+  // 1. Terraced Red-Rock Desert Canyon Cliffs encircling the compound
+  const cliffMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xb96a48,
+      map: mats.sandstone.map,
+      normalMap: mats.sandstone.normalMap,
+      roughnessMap: mats.sandstone.roughnessMap,
+      roughness: 0.94,
+      metalness: 0.02,
+    }),
+  );
+  const cliffDarkMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x8e4c32,
+      map: mats.sandstone.map,
+      normalMap: mats.sandstone.normalMap,
+      roughness: 0.96,
+      metalness: 0.02,
+    }),
+  );
+
+  const cliffCount = 26;
+  for (let i = 0; i < cliffCount; i++) {
+    const angle = (i / cliffCount) * Math.PI * 2;
+    const radX = 46 + (i % 3) * 8 + rand() * 5;
+    const radZ = 40 + ((i + 1) % 3) * 7 + rand() * 5;
+    const cx = Math.cos(angle) * radX;
+    const cz = Math.sin(angle) * radZ;
+    const baseW = 14 + rand() * 12;
+    const baseH = 14 + rand() * 14;
+    const baseD = 12 + rand() * 8;
+
+    const mesa = new THREE.Group();
+    mesa.position.set(cx, 0, cz);
+    mesa.rotation.y = angle + (rand() - 0.5) * 0.4;
+
+    const tier1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(baseW, baseH, baseD)), cliffMat);
+    tier1.position.y = baseH * 0.5 - 0.5;
+    mesa.add(tier1);
+
+    const tier2 = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(baseW * 0.72, baseH * 0.55, baseD * 0.74)),
+      cliffDarkMat,
+    );
+    tier2.position.set((rand() - 0.5) * 2.5, baseH + baseH * 0.22, (rand() - 0.5) * 2.0);
+    mesa.add(tier2);
+
+    const cap = new THREE.Mesh(
+      trackGeo(new THREE.DodecahedronGeometry(Math.min(baseW, baseD) * 0.34, 1)),
+      cliffMat,
+    );
+    cap.scale.set(1.5, 0.7, 1.2);
+    cap.position.set(0, baseH * 1.45, 0);
+    mesa.add(cap);
+
+    group.add(mesa);
+  }
+
+  // 2. Iconic Red Horizontal Command Stripe around East Command Building (x=15.5, z=-2.0, w=10.5, d=13.5)
+  const redStripeMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xa62a21, roughness: 0.76, metalness: 0.08 }),
+  );
+  const stripeGeo = trackGeo(new THREE.BoxGeometry(10.66, 0.36, 13.66));
+  const stripe = new THREE.Mesh(stripeGeo, redStripeMat);
+  stripe.position.set(15.5, 3.05, -2.0);
+  group.add(stripe);
+
+  // 3. Crashed Military Helicopter perched on Rooftop Steel Scaffolding (x=15.5, y=6.4, z=-2.0)
+  const heli = new THREE.Group();
+  heli.position.set(15.5, 6.4, -2.0);
+  heli.rotation.y = -0.58;
+
+  const heliOliveMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x353b30,
+      roughness: 0.56,
+      metalness: 0.42,
+      envMapIntensity: 1.2,
+    }),
+  );
+  const heliGlassMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x1a2630,
+      roughness: 0.14,
+      metalness: 0.85,
+      envMapIntensity: 1.6,
+    }),
+  );
+
+  // Rooftop scaffolding support frame
+  for (const sx of [-2.4, 2.4]) {
+    for (const sz of [-3.2, 3.2]) {
+      const post = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.06, 0.06, 1.3, 8)), galvSteelMat);
+      post.position.set(sx, 0.65, sz);
+      heli.add(post);
+    }
+  }
+  // Landing skids
+  for (const sx of [-1.15, 1.15]) {
+    const skid = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.06, 0.06, 4.6, 8)), darkSteelMat);
+    skid.rotation.x = Math.PI / 2;
+    skid.position.set(sx, 0.18, 0.2);
+    heli.add(skid);
+    for (const sz of [-1.1, 1.3]) {
+      const strut = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.05, 0.05, 0.85, 6)), darkSteelMat);
+      strut.position.set(sx * 0.82, 0.55, sz);
+      strut.rotation.z = sx > 0 ? 0.32 : -0.32;
+      heli.add(strut);
+    }
+  }
+  // Main cabin fuselage + nose + cockpit canopy
+  const cabin = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.3, 1.85, 5.2)), heliOliveMat);
+  cabin.position.set(0, 1.75, 0.2);
+  cabin.castShadow = enableShadows;
+  heli.add(cabin);
+
+  const nose = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.05, 1.35, 1.9)), heliOliveMat);
+  nose.position.set(0, 1.48, -3.1);
+  nose.rotation.x = 0.2;
+  nose.castShadow = enableShadows;
+  heli.add(nose);
+
+  const windshield = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.9, 0.82, 1.25)), heliGlassMat);
+  windshield.position.set(0, 2.08, -2.55);
+  windshield.rotation.x = -0.45;
+  heli.add(windshield);
+
+  // Tail boom + vertical tail fin + tail rotor
+  const tailBoom = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.24, 0.56, 5.6, 10)), heliOliveMat);
+  tailBoom.rotation.x = Math.PI / 2;
+  tailBoom.position.set(0, 2.05, 5.2);
+  tailBoom.castShadow = enableShadows;
+  heli.add(tailBoom);
+
+  const tailFin = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, 1.85, 1.15)), heliOliveMat);
+  tailFin.position.set(0, 2.85, 7.65);
+  tailFin.rotation.x = -0.25;
+  heli.add(tailFin);
+
+  const tailRotor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.06, 1.7, 0.16)), darkSteelMat);
+  tailRotor.position.set(0.24, 3.25, 7.85);
+  tailRotor.rotation.x = 0.4;
+  heli.add(tailRotor);
+
+  // Main rotor mast + two long rotor blades
+  const mast = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.16, 0.22, 0.85, 10)), darkSteelMat);
+  mast.position.set(0, 3.05, 0.1);
+  heli.add(mast);
+
+  const mainBlade1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(9.6, 0.06, 0.36)), darkSteelMat);
+  mainBlade1.position.set(0, 3.46, 0.1);
+  mainBlade1.rotation.y = 0.38;
+  mainBlade1.castShadow = enableShadows;
+  heli.add(mainBlade1);
+
+  const mainBlade2 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.36, 0.06, 9.6)), darkSteelMat);
+  mainBlade2.position.set(0, 3.49, 0.1);
+  mainBlade2.rotation.y = 0.38;
+  heli.add(mainBlade2);
+
+  group.add(heli);
+
+  // 4. Overhead Wooden & Steel Catwalk Bridges draped with Camo Netting across Center Lane
+  const camoNetMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x454a36,
+      roughness: 0.94,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.84,
+    }),
+  );
+
+  const addCatwalkBridge = (x: number, y: number, z: number, spanW: number, depth: number) => {
+    const bridge = new THREE.Group();
+    bridge.position.set(x, y, z);
+
+    const deck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(spanW, 0.24, depth)), mats.wood);
+    deck.castShadow = enableShadows;
+    deck.receiveShadow = enableShadows;
+    bridge.add(deck);
+
+    // Side safety handrails
+    for (const sz of [-depth * 0.48, depth * 0.48]) {
+      const topRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(spanW, 0.1, 0.1)), mats.wood);
+      topRail.position.set(0, 1.05, sz);
+      bridge.add(topRail);
+      const midRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(spanW, 0.08, 0.08)), mats.wood);
+      midRail.position.set(0, 0.55, sz);
+      bridge.add(midRail);
+      for (let px = -spanW * 0.46; px <= spanW * 0.46 + 0.01; px += spanW / 6) {
+        const post = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.1, 1.15, 0.1)), darkSteelMat);
+        post.position.set(px, 0.55, sz);
+        bridge.add(post);
+      }
+    }
+
+    // Draped olive camo netting curtain hanging under the bridge
+    const netGeo = trackGeo(new THREE.PlaneGeometry(spanW * 0.88, 0.85, 8, 2));
+    const pos = netGeo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const nx = pos.getX(i);
+      const ny = pos.getY(i);
+      if (ny < 0) {
+        const sag = Math.abs(Math.sin((nx / (spanW * 0.44)) * Math.PI)) * 0.45;
+        pos.setY(i, ny - sag);
+      }
+    }
+    netGeo.computeVertexNormals();
+    const netFront = new THREE.Mesh(netGeo, camoNetMat);
+    netFront.position.set(0, -0.52, depth * 0.42);
+    const netBack = new THREE.Mesh(netGeo, camoNetMat);
+    netBack.position.set(0, -0.52, -depth * 0.42);
+    bridge.add(netFront, netBack);
+
+    group.add(bridge);
+  };
+
+  // Bridge spanning the twin Center Lane containers + longer overpass connecting Command Bldg to West Shanty
+  addCatwalkBridge(0.0, 3.35, 3.5, 8.6, 2.2);
+  addCatwalkBridge(0.5, 4.15, -4.8, 20.5, 2.1);
+
+  // 5. Rusted Burned-Out Tactical Vehicles (Junkyard Lane, Mid Lane, Helicopter Courtyard, Shanty Flank)
+  const rustCarMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x5c4234,
+      map: mats.container_red.map,
+      normalMap: mats.container_red.normalMap,
+      roughness: 0.88,
+      metalness: 0.35,
+    }),
+  );
+  const burntVanMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x4b4c4e,
+      normalMap: mats.concrete.normalMap,
+      roughness: 0.9,
+      metalness: 0.3,
+    }),
+  );
+  const wheelMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.92, metalness: 0.08 }),
+  );
+
+  const addWreckedVehicle = (x: number, z: number, yaw: number, kind: 'sedan' | 'van' | 'jeep') => {
+    const v = new THREE.Group();
+    v.position.set(x, 0, z);
+    v.rotation.y = yaw;
+
+    const bodyW = kind === 'van' ? 2.05 : 1.85;
+    const bodyL = kind === 'van' ? 4.4 : kind === 'jeep' ? 3.5 : 4.2;
+    const bodyH = kind === 'van' ? 1.55 : 0.72;
+    const mat = kind === 'van' ? burntVanMat : rustCarMat;
+
+    const lower = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(bodyW, bodyH, bodyL)), mat);
+    lower.position.y = 0.34 + bodyH * 0.5;
+    lower.castShadow = enableShadows;
+    lower.receiveShadow = enableShadows;
+    v.add(lower);
+
+    if (kind !== 'van') {
+      const cab = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(bodyW * 0.88, 0.62, bodyL * 0.48)),
+        mat,
+      );
+      cab.position.set(0, 0.34 + bodyH + 0.3, kind === 'jeep' ? 0.15 : 0.1);
+      cab.castShadow = enableShadows;
+      v.add(cab);
+    }
+
+    const wheelGeo = trackGeo(new THREE.CylinderGeometry(0.34, 0.34, 0.24, 12));
+    wheelGeo.rotateZ(Math.PI / 2);
+    for (const wx of [-bodyW * 0.48, bodyW * 0.48]) {
+      for (const wz of [-bodyL * 0.32, bodyL * 0.32]) {
+        const w = new THREE.Mesh(wheelGeo, wheelMat);
+        w.position.set(wx, 0.34, wz);
+        v.add(w);
+      }
+    }
+    group.add(v);
+  };
+
+  // Junkyard Lane wrecked cars (Map 2)
+  addWreckedVehicle(-25.5, 11.5, 0.22, 'sedan');
+  addWreckedVehicle(-25.8, -1.5, -0.18, 'jeep');
+  addWreckedVehicle(-24.8, -11.8, 0.45, 'sedan');
+  // Helicopter Courtyard burned van & truck (Map 4)
+  addWreckedVehicle(24.5, 10.2, -0.42, 'van');
+  addWreckedVehicle(25.2, -4.5, 0.35, 'jeep');
+
+  // 6. Painted Shooting-Range Bullseye Targets (Canvas texture mounted on plywood boards)
+  const tCanvas = document.createElement('canvas');
+  tCanvas.width = 128;
+  tCanvas.height = 128;
+  const tCtx = tCanvas.getContext('2d');
+  if (tCtx) {
+    tCtx.fillStyle = '#c8b698';
+    tCtx.fillRect(0, 0, 128, 128);
+    const rings: [number, string][] = [
+      [48, '#a83226'],
+      [36, '#e5dec9'],
+      [24, '#a83226'],
+      [12, '#e5dec9'],
+      [5, '#8c2218'],
+    ];
+    for (const [r, col] of rings) {
+      tCtx.fillStyle = col;
+      tCtx.beginPath();
+      tCtx.arc(64, 64, r, 0, Math.PI * 2);
+      tCtx.fill();
+    }
+  }
+  const bullseyeTex = trackTex(new THREE.CanvasTexture(tCanvas));
+  bullseyeTex.colorSpace = THREE.SRGBColorSpace;
+  const bullseyeMat = trackMat(
+    new THREE.MeshStandardMaterial({ map: bullseyeTex, roughness: 0.9, metalness: 0.02 }),
+  );
+  const targetGeo = trackGeo(new THREE.PlaneGeometry(1.15, 1.15));
+  const targetSpots: [number, number, number, number][] = [
+    [-10.5, 1.35, 16.08, Math.PI],
+    [9.5, 1.35, 16.08, Math.PI],
+    [10.2, 1.4, -2.0, -Math.PI / 2],
+    [-13.35, 1.4, 2.5, Math.PI / 2],
+    [20.82, 1.4, -2.0, Math.PI / 2],
+  ];
+  for (const [tx, ty, tz, ry] of targetSpots) {
+    const tMesh = new THREE.Mesh(targetGeo, bullseyeMat);
+    tMesh.position.set(tx, ty, tz);
+    tMesh.rotation.y = ry;
+    group.add(tMesh);
+  }
+}
+
 interface FixtureSpec {
   x: number;
   z: number;
@@ -1922,17 +2458,23 @@ function buildAtmosphericParticles(
  * with contoured helmet, NVG mount, visor, plate carrier, pouches, kneepads, and multi-part rifle.
  * Pivoted strictly at bottom-center (y = 0) with grounded contact shadow disc.
  */
-export function buildOperatorAvatar(team: TeamId): {
+export function buildOperatorAvatar(
+  team: TeamId,
+  enableShadows = true,
+): {
   root: THREE.Group;
   bodyGroup: THREE.Group;
   headMesh: THREE.Mesh;
   leftLeg: THREE.Mesh;
   rightLeg: THREE.Mesh;
   muzzleFlash: THREE.Mesh;
+  updateAnimation: (dt: number, moveSpeed: number) => void;
   dispose: () => void;
 } {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
+  const fallbackGroup = new THREE.Group();
+  bodyGroup.add(fallbackGroup);
   root.add(bodyGroup);
 
   const geos: THREE.BufferGeometry[] = [];
@@ -2004,78 +2546,108 @@ export function buildOperatorAvatar(team: TeamId): {
   shadowDisc.position.y = 0.015;
   root.add(shadowDisc);
 
-  // Tapered Legs + Boots
+  // Procedural fallback meshes (visible instantly, hidden as soon as rigged Soldier.glb mounts)
   const legGeo = tg(new THREE.CapsuleGeometry(0.095, 0.58, 4, 8));
   const leftLeg = new THREE.Mesh(legGeo, uniformMat);
   leftLeg.position.set(-0.14, 0.39, 0);
-  bodyGroup.add(leftLeg);
+  fallbackGroup.add(leftLeg);
 
   const rightLeg = new THREE.Mesh(legGeo, uniformMat);
   rightLeg.position.set(0.14, 0.39, 0);
-  bodyGroup.add(rightLeg);
+  fallbackGroup.add(rightLeg);
 
-  // Torso + Contoured Plate Carrier + Ammo Pouches
   const torso = new THREE.Mesh(tg(new THREE.BoxGeometry(0.44, 0.62, 0.26)), uniformMat);
   torso.position.set(0, 1.06, 0);
-  bodyGroup.add(torso);
+  fallbackGroup.add(torso);
 
   const vest = new THREE.Mesh(tg(new THREE.BoxGeometry(0.49, 0.44, 0.32)), vestMat);
   vest.position.set(0, 1.08, 0);
-  bodyGroup.add(vest);
+  fallbackGroup.add(vest);
 
-  // Chest magazine pouches
   const pouch = new THREE.Mesh(tg(new THREE.BoxGeometry(0.32, 0.15, 0.07)), helmetMat);
   pouch.position.set(0, 0.98, -0.18);
-  bodyGroup.add(pouch);
+  fallbackGroup.add(pouch);
 
-  // Shoulder IFF Armor Pads
   const shoulderBar = new THREE.Mesh(tg(new THREE.BoxGeometry(0.58, 0.09, 0.18)), accentMat);
   shoulderBar.position.set(0, 1.32, 0);
-  bodyGroup.add(shoulderBar);
+  fallbackGroup.add(shoulderBar);
 
-  // Contoured Ballistic Helmet + Reflective Visor + NVG Mount
   const headMesh = new THREE.Mesh(tg(new THREE.SphereGeometry(0.165, 14, 12)), helmetMat);
   headMesh.scale.set(0.95, 1.02, 1.06);
   headMesh.position.set(0, 1.56, 0);
-  bodyGroup.add(headMesh);
+  fallbackGroup.add(headMesh);
 
   const visor = new THREE.Mesh(tg(new THREE.BoxGeometry(0.22, 0.09, 0.08)), visorMat);
   visor.position.set(0, 1.55, -0.14);
-  bodyGroup.add(visor);
+  fallbackGroup.add(visor);
 
   const nvgMount = new THREE.Mesh(tg(new THREE.BoxGeometry(0.08, 0.06, 0.06)), gunMat);
   nvgMount.position.set(0, 1.64, -0.15);
-  bodyGroup.add(nvgMount);
+  fallbackGroup.add(nvgMount);
 
-  // Articulated Arms + Composite Rifle held forward (-Z)
   const armGeo = tg(new THREE.CapsuleGeometry(0.065, 0.34, 4, 8));
   armGeo.rotateX(Math.PI / 2);
   const rightArm = new THREE.Mesh(armGeo, uniformMat);
   rightArm.position.set(0.28, 1.18, -0.2);
-  bodyGroup.add(rightArm);
+  fallbackGroup.add(rightArm);
 
   const leftArm = new THREE.Mesh(armGeo, uniformMat);
   leftArm.position.set(-0.22, 1.16, -0.24);
   leftArm.rotation.y = -0.35;
-  bodyGroup.add(leftArm);
+  fallbackGroup.add(leftArm);
 
+  // Tactical rifle kept visible in operator's hands even with rigged Soldier.glb
   const rifleBody = new THREE.Mesh(tg(new THREE.BoxGeometry(0.065, 0.11, 0.56)), gunMat);
-  rifleBody.position.set(0.18, 1.2, -0.44);
+  rifleBody.position.set(0.18, 1.18, -0.44);
+  rifleBody.castShadow = enableShadows;
   bodyGroup.add(rifleBody);
 
   const rifleBarrelGeo = tg(new THREE.CylinderGeometry(0.016, 0.018, 0.36, 8));
   rifleBarrelGeo.rotateX(Math.PI / 2);
   const rifleBarrel = new THREE.Mesh(rifleBarrelGeo, gunMat);
-  rifleBarrel.position.set(0.18, 1.22, -0.78);
+  rifleBarrel.position.set(0.18, 1.2, -0.78);
+  rifleBarrel.castShadow = enableShadows;
   bodyGroup.add(rifleBarrel);
 
   const muzzleFlash = new THREE.Mesh(
     tg(new THREE.OctahedronGeometry(0.12, 0)),
     tm(new THREE.MeshBasicMaterial({ color: 0xffc857, transparent: true, opacity: 0.92 })),
   );
-  muzzleFlash.position.set(0.18, 1.22, -0.98);
+  muzzleFlash.position.set(0.18, 1.2, -0.98);
   muzzleFlash.visible = false;
   bodyGroup.add(muzzleFlash);
+
+  // Asynchronously mount real rigged & animated Soldier.glb
+  let disposed = false;
+  let soldierCtrl: RiggedSoldierController | null = null;
+  if (typeof window !== 'undefined') {
+    void preloadSoldierTemplate().then((gltf) => {
+      if (disposed || !gltf) return;
+      soldierCtrl = createRiggedSoldierInstance(gltf, team, enableShadows);
+      bodyGroup.add(soldierCtrl.group);
+      fallbackGroup.visible = false;
+    });
+  }
+
+  let fallbackWalkPhase = 0;
+  const updateAnimation = (dt: number, moveSpeed: number) => {
+    if (soldierCtrl) {
+      if (moveSpeed > 3.6) soldierCtrl.setState('run');
+      else if (moveSpeed > 0.45) soldierCtrl.setState('walk');
+      else soldierCtrl.setState('idle');
+      soldierCtrl.update(dt);
+    } else {
+      if (moveSpeed > 0.35) {
+        fallbackWalkPhase += dt * Math.min(12, moveSpeed * 2.1);
+        const swing = Math.sin(fallbackWalkPhase) * 0.48;
+        leftLeg.rotation.x = swing;
+        rightLeg.rotation.x = -swing;
+      } else {
+        leftLeg.rotation.x *= 0.85;
+        rightLeg.rotation.x *= 0.85;
+      }
+    }
+  };
 
   return {
     root,
@@ -2084,7 +2656,11 @@ export function buildOperatorAvatar(team: TeamId): {
     leftLeg,
     rightLeg,
     muzzleFlash,
+    updateAnimation,
     dispose: () => {
+      disposed = true;
+      soldierCtrl?.dispose();
+      soldierCtrl = null;
       geos.forEach((g) => g.dispose());
       mats.forEach((m) => m.dispose());
     },

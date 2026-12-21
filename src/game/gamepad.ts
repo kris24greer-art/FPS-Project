@@ -306,8 +306,8 @@ export function computeAimAssistDelta(params: AimAssistParams): AimAssistResult 
     return { yawDelta: 0, pitchDelta: 0, slowdownFactor: 1, locked: false };
   }
 
-  const maxRange = params.maxRange ?? 45;
-  const baseCone = params.coneRad ?? (params.isAds ? 0.185 : 0.15);
+  const maxRange = params.maxRange ?? 55;
+  const baseCone = params.coneRad ?? (params.isAds ? 0.27 : 0.22);
 
   let bestYawErr = 0;
   let bestPitchErr = 0;
@@ -345,23 +345,23 @@ export function computeAimAssistDelta(params: AimAssistParams): AimAssistResult 
   }
 
   const closeness = Math.max(0, 1 - bestAngDist / baseCone);
-  const rangeWeight = Math.max(0.25, 1 - Math.max(0, bestRangeDist - 8) / Math.max(1, maxRange));
+  const rangeWeight = Math.max(0.35, 1 - Math.max(0, bestRangeDist - 12) / Math.max(1, maxRange));
 
-  // Reticle slowdown smoothly reduces stick turn speed near targets
-  const maxSlowdown = params.isAds ? 0.48 : 0.36;
-  const slowdownFactor = Math.max(0.45, 1 - maxSlowdown * strength * closeness * rangeWeight);
+  // Strong reticle slowdown smoothly reduces stick turn speed near targets
+  const maxSlowdown = params.isAds ? 0.58 : 0.45;
+  const slowdownFactor = Math.max(0.32, 1 - maxSlowdown * strength * (0.35 + 0.65 * closeness) * rangeWeight);
 
-  // Rotational aim assist engages only while player is actively moving or aiming
-  if (!params.isMovingOrAiming) {
+  // Rotational aim assist engages when moving, aiming, or holding ADS
+  if (!params.isMovingOrAiming && !params.isAds) {
     return { yawDelta: 0, pitchDelta: 0, slowdownFactor, locked: true };
   }
 
-  const pullRate = (params.isAds ? 4.4 : 3.2) * strength * (0.35 + 0.65 * closeness) * rangeWeight;
-  const stepFrac = Math.min(0.28, pullRate * Math.min(params.dt, 0.05));
+  const pullRate = (params.isAds ? 7.6 : 5.4) * strength * (0.45 + 0.55 * closeness) * rangeWeight;
+  const stepFrac = Math.min(0.42, pullRate * Math.min(params.dt, 0.05));
 
   return {
     yawDelta: bestYawErr * stepFrac,
-    pitchDelta: bestPitchErr * stepFrac * 0.72,
+    pitchDelta: bestPitchErr * stepFrac * 0.85,
     slowdownFactor,
     locked: true,
   };
@@ -398,6 +398,35 @@ export class GamepadManager {
   private prevButtons: boolean[] = new Array(20).fill(false);
   private activeGamepadIndex: number | null = null;
 
+  constructor() {
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('gamepadconnected', (e: Event) => {
+        const gpEvent = e as GamepadEvent;
+        if (gpEvent.gamepad && gpEvent.gamepad.buttons.length >= 8) {
+          this.activeGamepadIndex = gpEvent.gamepad.index;
+        }
+      });
+      window.addEventListener('gamepaddisconnected', (e: Event) => {
+        const gpEvent = e as GamepadEvent;
+        if (gpEvent.gamepad && this.activeGamepadIndex === gpEvent.gamepad.index) {
+          this.activeGamepadIndex = null;
+          this.prevButtons.fill(false);
+        }
+      });
+    }
+  }
+
+  private hasRawActivity(gp: Gamepad): boolean {
+    for (let i = 0; i < Math.min(4, gp.axes.length); i++) {
+      if (Math.abs(gp.axes[i] ?? 0) > 0.18) return true;
+    }
+    for (let i = 0; i < Math.min(18, gp.buttons.length); i++) {
+      const b = gp.buttons[i];
+      if (b && (b.pressed || b.value > 0.2)) return true;
+    }
+    return false;
+  }
+
   private getActiveGamepad(): Gamepad | null {
     if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
       return null;
@@ -409,6 +438,20 @@ export class GamepadManager {
       return null;
     }
 
+    // 1. Always prefer whichever connected gamepad currently has real stick/button activity
+    //    (prevents locking onto a phantom HID / gyro / virtual device sitting in slot 0!)
+    for (let i = 0; i < pads.length; i++) {
+      const gp = pads[i];
+      if (gp && gp.connected && gp.buttons.length >= 6 && this.hasRawActivity(gp)) {
+        if (this.activeGamepadIndex !== i) {
+          this.activeGamepadIndex = i;
+          this.prevButtons.fill(false);
+        }
+        return gp;
+      }
+    }
+
+    // 2. Keep current active pad if still connected
     if (this.activeGamepadIndex !== null) {
       const current = pads[this.activeGamepadIndex];
       if (current && current.connected) {
@@ -417,9 +460,19 @@ export class GamepadManager {
       this.activeGamepadIndex = null;
     }
 
+    // 3. Prefer a 'standard' mapped controller with >= 10 buttons
     for (let i = 0; i < pads.length; i++) {
       const gp = pads[i];
-      if (gp && gp.connected) {
+      if (gp && gp.connected && gp.mapping === 'standard' && gp.buttons.length >= 10) {
+        this.activeGamepadIndex = i;
+        return gp;
+      }
+    }
+
+    // 4. Fallback to any connected gamepad with buttons
+    for (let i = 0; i < pads.length; i++) {
+      const gp = pads[i];
+      if (gp && gp.connected && gp.buttons.length >= 4) {
         this.activeGamepadIndex = i;
         return gp;
       }
@@ -445,6 +498,35 @@ export class GamepadManager {
     };
   }
 
+  public getRawDiagnostics(): {
+    connected: boolean;
+    id: string;
+    mapping: string;
+    axes: number[];
+    pressedButtons: number[];
+    ltValue: number;
+    rtValue: number;
+  } {
+    const gp = this.getActiveGamepad();
+    if (!gp) {
+      return { connected: false, id: '', mapping: '', axes: [], pressedButtons: [], ltValue: 0, rtValue: 0 };
+    }
+    const pressedButtons: number[] = [];
+    for (let i = 0; i < gp.buttons.length; i++) {
+      const b = gp.buttons[i];
+      if (b && (b.pressed || b.value > 0.12)) pressedButtons.push(i);
+    }
+    return {
+      connected: true,
+      id: gp.id || 'Controller',
+      mapping: gp.mapping || 'non-standard',
+      axes: Array.from(gp.axes).map((a) => Number((a ?? 0).toFixed(2))),
+      pressedButtons,
+      ltValue: Number((gp.buttons[6]?.value ?? 0).toFixed(2)),
+      rtValue: Number((gp.buttons[7]?.value ?? 0).toFixed(2)),
+    };
+  }
+
   public poll(settings?: Partial<GameSettings>): GamepadActionState {
     const gp = this.getActiveGamepad();
     if (!gp) {
@@ -459,13 +541,46 @@ export class GamepadManager {
     const dzRight = settings?.controllerDeadzoneRight ?? 0.1;
 
     const leftStick = applyRadialStick(gp.axes[0] ?? 0, gp.axes[1] ?? 0, dzLeft, 'linear');
-    const rightStick = applyRadialStick(gp.axes[2] ?? 0, gp.axes[3] ?? 0, dzRight, curve);
+
+    // Standard right stick is axes[2], axes[3].
+    // Non-standard DualSense/DS4 over Bluetooth on macOS/Linux often maps right stick to axes[2], axes[5]
+    // while axes[3]/axes[4] are L2/R2 resting near -1.0.
+    let rx = gp.axes[2] ?? 0;
+    let ry = gp.axes[3] ?? 0;
+    let nonStdLtAxis: number | null = null;
+    let nonStdRtAxis: number | null = null;
+
+    if (gp.mapping !== 'standard' && gp.axes.length >= 6) {
+      const a3 = gp.axes[3] ?? 0;
+      const a4 = gp.axes[4] ?? 0;
+      const a5 = gp.axes[5] ?? 0;
+      // DualSense/DS4 non-standard: a3 & a4 are triggers (often resting at -1), a2 & a5 are right stick
+      if (deviceKind === 'playstation' && (a3 < -0.75 || a4 < -0.75) && Math.abs(a5) < 0.75) {
+        ry = a5;
+        nonStdLtAxis = a3;
+        nonStdRtAxis = a4;
+      } else {
+        // Generic / Xbox non-standard: a4 & a5 are triggers (resting at -1)
+        if (a4 < -0.5 || a4 > 0.25) nonStdLtAxis = a4;
+        if (a5 < -0.5 || a5 > 0.25) nonStdRtAxis = a5;
+      }
+    }
+
+    const rightStick = applyRadialStick(rx, ry, dzRight, curve);
 
     const map = getButtonMap(layout);
     const currButtons: boolean[] = new Array(20).fill(false);
     for (let i = 0; i < Math.min(20, gp.buttons.length); i++) {
       const isTrigger = i === 6 || i === 7;
-      currButtons[i] = this.readButton(gp, i, isTrigger ? 0.2 : 0.5);
+      currButtons[i] = this.readButton(gp, i, isTrigger ? 0.1 : 0.4);
+    }
+
+    // Apply non-standard analog trigger axes only when clearly pulled past -0.45 (and not stuck at 0 resting)
+    if (nonStdLtAxis !== null && nonStdLtAxis > -0.45 && Math.abs(nonStdLtAxis) > 0.05) {
+      currButtons[6] = true;
+    }
+    if (nonStdRtAxis !== null && nonStdRtAxis > -0.45 && Math.abs(nonStdRtAxis) > 0.05) {
+      currButtons[7] = true;
     }
 
     const isHeld = (idx: number) => Boolean(currButtons[idx]);

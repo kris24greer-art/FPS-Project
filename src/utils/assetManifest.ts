@@ -2,22 +2,38 @@ export interface AssetManifest {
   textures: string[];
   maps: string[];
   audio: string[];
+  hdris: string[];
+  models: string[];
+  weaponModels: string[];
+  mapEnvs?: string[];
 }
 
 const EMPTY_MANIFEST: AssetManifest = {
   textures: [],
   maps: [],
   audio: [],
+  hdris: [],
+  models: [],
+  weaponModels: [],
+  mapEnvs: [],
 };
 
 const textureSet = new Set<string>();
 const mapSet = new Set<string>();
 const audioSet = new Set<string>();
+const hdriSet = new Set<string>();
+const modelSet = new Set<string>();
+const weaponModelSet = new Set<string>();
+const mapEnvSet = new Set<string>();
 
 let cachedManifest: AssetManifest = {
   textures: [],
   maps: [],
   audio: [],
+  hdris: [],
+  models: [],
+  weaponModels: [],
+  mapEnvs: [],
 };
 let manifestLoaded = false;
 let loadPromise: Promise<AssetManifest> | null = null;
@@ -29,7 +45,7 @@ function normalizeEntry(raw: string): string[] {
   const results = [trimmed];
   const base = trimmed.split('/').pop() ?? trimmed;
   if (base !== trimmed) results.push(base);
-  const stem = base.replace(/\.(webp|png|jpg|jpeg|mp3|ogg|wav)$/i, '');
+  const stem = base.replace(/\.(webp|png|jpg|jpeg|mp3|ogg|wav|hdr|glb|gltf)$/i, '');
   if (stem && stem !== base) results.push(stem);
   // Also strip common PBR suffix if a filename like "container_rust_albedo.webp" was listed
   const texStem = stem.replace(/_(albedo|normal|roughness)$/i, '');
@@ -58,7 +74,11 @@ function applyManifestData(data: unknown): AssetManifest {
   const textures = populateSet(textureSet, obj.textures);
   const maps = populateSet(mapSet, obj.maps);
   const audio = populateSet(audioSet, obj.audio);
-  cachedManifest = { textures, maps, audio };
+  const hdris = populateSet(hdriSet, obj.hdris);
+  const models = populateSet(modelSet, obj.models);
+  const weaponModels = populateSet(weaponModelSet, obj.weaponModels);
+  const mapEnvs = populateSet(mapEnvSet, obj.mapEnvs);
+  cachedManifest = { textures, maps, audio, hdris, models, weaponModels, mapEnvs };
   manifestLoaded = true;
   listeners.forEach((cb) => {
     try {
@@ -114,6 +134,9 @@ export function getAssetManifest(): AssetManifest {
     textures: [...cachedManifest.textures],
     maps: [...cachedManifest.maps],
     audio: [...cachedManifest.audio],
+    hdris: [...cachedManifest.hdris],
+    models: [...cachedManifest.models],
+    weaponModels: [...cachedManifest.weaponModels],
   };
 }
 
@@ -146,6 +169,21 @@ export function hasAudioAsset(key: string): boolean {
   return audioSet.has(key);
 }
 
+/** Synchronous check: returns true only when CC0 photographic HDRI `<slug>.hdr` is listed in manifest.json. */
+export function hasHdriAsset(slug: string): boolean {
+  return hdriSet.has(slug);
+}
+
+/** Synchronous check: returns true only when 3D GLB model `<slug>.glb` is listed in manifest.json. */
+export function hasModelAsset(slug: string): boolean {
+  return modelSet.has(slug);
+}
+
+/** Synchronous check: returns true only when 3D weapon GLB `<weaponId>.glb` is listed in manifest.json. */
+export function hasWeaponModelAsset(weaponId: string): boolean {
+  return weaponModelSet.has(weaponId);
+}
+
 export function getTextureAssetUrls(name: string): { albedo: string; normal: string; roughness: string } {
   return {
     albedo: `/assets/textures/${name}_albedo.webp`,
@@ -163,6 +201,27 @@ export function getAudioAssetUrls(key: string): { mp3: string; ogg: string } {
     mp3: `/assets/audio/announcer/${key}.mp3`,
     ogg: `/assets/audio/announcer/${key}.ogg`,
   };
+}
+
+export function getHdriAssetUrl(slug: string): string {
+  return `/assets/hdri/${slug}.hdr`;
+}
+
+export function getModelAssetUrl(slug: string): string {
+  return `/assets/models/${slug}.glb`;
+}
+
+export function getWeaponModelAssetUrl(weaponId: string): string {
+  return `/assets/models/weapons/${weaponId}.glb`;
+}
+
+/** Synchronous check: returns true only when Blender 3D map GLB `<mapId>_env.glb` is listed in manifest.json. */
+export function hasMapEnvAsset(mapId: string): boolean {
+  return mapEnvSet.has(`${mapId}_env`) || mapEnvSet.has(mapId);
+}
+
+export function getMapEnvAssetUrl(mapId: string): string {
+  return `/assets/models/maps/${mapId}_env.glb`;
 }
 
 // Eagerly begin loading manifest in browser environments so sync checks become ready quickly.

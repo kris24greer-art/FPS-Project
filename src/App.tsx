@@ -8,10 +8,12 @@ import { SettingsModal } from './components/SettingsModal';
 import { DEFAULT_LOADOUTS } from './data/weapons';
 import { soundEngine } from './game/audio';
 import { CareerMatchEvent, MatchCareerDelta, VanguardFPSEngine } from './game/engine';
+import { gamepadManager } from './game/gamepad';
 import { multiplayerNet } from './game/network';
 import { applyXpGain, canEnterPrestige, enterPrestige } from './game/progression';
 import {
   AppScreen,
+  BotDifficulty,
   CareerProfile,
   GameModeId,
   GameSettings,
@@ -53,8 +55,10 @@ export default function App() {
   const [screen, setScreen] = useState<AppScreen>('title');
   const [previousScreen, setPreviousScreen] = useState<AppScreen>('title');
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [selectedMapId, setSelectedMapId] = useState<string>('ironbox');
+  const [selectedMapId, setSelectedMapId] = useState<string>('canyon_killhouse');
   const [selectedModeId, setSelectedModeId] = useState<GameModeId>('tdm');
+  const [customScoreLimit, setCustomScoreLimit] = useState<number | null>(null);
+  const [customTimeLimitMin, setCustomTimeLimitMin] = useState<number | null>(null);
   const [botCount, setBotCount] = useState<number>(6);
   const [localTeam, setLocalTeam] = useState<TeamId>('alpha');
   const [isMuted, setIsMuted] = useState<boolean>(() => settings.muteAll);
@@ -78,11 +82,16 @@ export default function App() {
     xp: profile.xp,
   });
 
+  const botDifficulty: BotDifficulty = settings.botDifficulty ?? 'regular';
+
   const latestStateRef = useRef({
     screen,
     selectedMapId,
     selectedModeId,
+    customScoreLimit,
+    customTimeLimitMin,
     botCount,
+    botDifficulty,
     localTeam,
     callsign,
     loadouts,
@@ -92,7 +101,10 @@ export default function App() {
     screen,
     selectedMapId,
     selectedModeId,
+    customScoreLimit,
+    customTimeLimitMin,
     botCount,
+    botDifficulty,
     localTeam,
     callsign,
     loadouts,
@@ -104,17 +116,17 @@ export default function App() {
     void loadAssetManifest();
   }, []);
 
-  // Unlock Web Audio cleanly on first user gesture so menu music & SFX work without browser blocks
+  // Unlock & resume Web Audio cleanly on any user gesture so menu music & gameplay SFX never stay suspended
   useEffect(() => {
-    const unlockOnce = () => {
+    const ensureAudio = () => {
       soundEngine.unlock();
       soundEngine.setMenuMusicActive(latestStateRef.current.screen !== 'playing');
     };
-    window.addEventListener('pointerdown', unlockOnce, { once: true, passive: true });
-    window.addEventListener('keydown', unlockOnce, { once: true, passive: true });
+    window.addEventListener('pointerdown', ensureAudio, { passive: true });
+    window.addEventListener('keydown', ensureAudio, { passive: true });
     return () => {
-      window.removeEventListener('pointerdown', unlockOnce);
-      window.removeEventListener('keydown', unlockOnce);
+      window.removeEventListener('pointerdown', ensureAudio);
+      window.removeEventListener('keydown', ensureAudio);
     };
   }, []);
 
@@ -137,12 +149,13 @@ export default function App() {
   }, [screen]);
 
   const deployMatch = useCallback(
-    (override?: { mapId?: string; modeId?: GameModeId; botCount?: number }) => {
+    (override?: { mapId?: string; modeId?: GameModeId; botCount?: number; botDifficulty?: BotDifficulty }) => {
       const st = latestStateRef.current;
       const curProfile = profileRef.current;
       const mapId = override?.mapId ?? st.selectedMapId;
       const modeId = override?.modeId ?? st.selectedModeId;
       const bots = override?.botCount ?? st.botCount;
+      const difficulty = override?.botDifficulty ?? st.botDifficulty;
       const activeLoadout = st.loadouts[st.activeLoadoutIndex] ?? st.loadouts[0];
 
       // Record match start rank/XP for post-match XP summary fill bar
@@ -166,6 +179,9 @@ export default function App() {
         mapId,
         modeId,
         botCount: bots,
+        botDifficulty: difficulty,
+        customScoreLimit: st.customScoreLimit ?? undefined,
+        customTimeLimitSec: st.customTimeLimitMin ? st.customTimeLimitMin * 60 : undefined,
         localTeam: st.localTeam,
         localName: st.callsign || 'OPERATOR',
         loadout: activeLoadout,
@@ -253,7 +269,7 @@ export default function App() {
       engineRef.current?.setMatchXpSummary(breakdown);
     };
 
-    const engine = new VanguardFPSEngine(mount, 'ironbox', activeLoadout, settings, {
+    const engine = new VanguardFPSEngine(mount, 'canyon_killhouse', activeLoadout, settings, {
       onHudUpdate: (snapshot) => setHud(snapshot),
       onPauseRequested: () => {
         if (latestStateRef.current.screen === 'playing') {
@@ -282,13 +298,25 @@ export default function App() {
         setSelectedMapId(sync.mapId);
         setSelectedModeId(sync.modeId);
         setBotCount(sync.botCount);
+        if (sync.botDifficulty) {
+          setSettings((prev) => {
+            const next = { ...prev, botDifficulty: sync.botDifficulty! };
+            engineRef.current?.applySettings(next);
+            return next;
+          });
+        }
         setLobbyPlayers(sync.players);
         const me = sync.players.find((p) => p.id === multiplayerNet.getLocalId());
         if (me) setLocalTeam(me.team);
         engineRef.current?.loadMap(sync.mapId);
       },
       onStartMatch: (cfg) => {
-        deployMatch({ mapId: cfg.mapId, modeId: cfg.modeId, botCount: cfg.botCount });
+        deployMatch({
+          mapId: cfg.mapId,
+          modeId: cfg.modeId,
+          botCount: cfg.botCount,
+          botDifficulty: cfg.botDifficulty,
+        });
       },
       onRemoteState: (snap) => engineRef.current?.handleRemoteSnapshot(snap),
       onHitEvent: (ev) => engineRef.current?.handleRemoteHitEvent(ev),
@@ -429,6 +457,7 @@ export default function App() {
       selectedMapId,
       selectedModeId,
       botCount,
+      botDifficulty,
     );
     setRoomCode(code);
     setScreen('lobby');
@@ -460,6 +489,14 @@ export default function App() {
     if (isHost) multiplayerNet.updateHostLobbyConfig({ botCount: count });
   };
 
+  const handleBotDifficultyChange = (difficulty: BotDifficulty) => {
+    const nextSettings: GameSettings = { ...settings, botDifficulty: difficulty };
+    setSettings(nextSettings);
+    saveSettings(nextSettings);
+    engineRef.current?.applySettings(nextSettings);
+    if (isHost) multiplayerNet.updateHostLobbyConfig({ botDifficulty: difficulty });
+  };
+
   const handleSwitchTeam = (team: TeamId) => {
     setLocalTeam(team);
     multiplayerNet.requestTeamSwitch(team);
@@ -480,11 +517,28 @@ export default function App() {
     setScreen('title');
   };
 
-  const handleResume = () => {
+  const handleResume = useCallback(() => {
     engineRef.current?.setPaused(false);
     setScreen('playing');
     engineRef.current?.requestPointerLock();
-  };
+  }, []);
+
+  // Allow controller Start/Menu or A/Cross to resume cleanly while paused
+  useEffect(() => {
+    if (screen !== 'paused' || settingsOpen) return;
+    let rafId = 0;
+    const armedAt = performance.now() + 260;
+    const pollPause = () => {
+      const gp = gamepadManager.poll(settings);
+      if (gp.connected && performance.now() >= armedAt && (gp.pausePressed || gp.jumpPressed)) {
+        handleResume();
+        return;
+      }
+      rafId = requestAnimationFrame(pollPause);
+    };
+    rafId = requestAnimationFrame(pollPause);
+    return () => cancelAnimationFrame(rafId);
+  }, [screen, settingsOpen, settings, handleResume]);
 
   const handleExitToMenu = () => {
     engineRef.current?.setTourMode();
@@ -592,14 +646,20 @@ export default function App() {
           localTeam={localTeam}
           selectedMapId={selectedMapId}
           selectedModeId={selectedModeId}
+          customScoreLimit={customScoreLimit}
+          customTimeLimitMin={customTimeLimitMin}
           botCount={botCount}
+          botDifficulty={botDifficulty}
           profile={profile}
           showPrestigeBadge={showPrestigeBadge}
           unlockAllPrivate={unlockAllPrivate}
           onToggleUnlockAllPrivate={handleToggleUnlockAllPrivate}
           onSelectMap={handleSelectMap}
           onSelectMode={handleSelectMode}
+          onCustomScoreLimitChange={setCustomScoreLimit}
+          onCustomTimeLimitMinChange={setCustomTimeLimitMin}
           onBotCountChange={handleBotCountChange}
+          onBotDifficultyChange={handleBotDifficultyChange}
           onSwitchTeam={handleSwitchTeam}
           onStartMatch={handleStartFromLobby}
           onOpenArmory={() => {

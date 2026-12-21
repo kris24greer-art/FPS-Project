@@ -56,6 +56,7 @@ export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
   musicVolume: 0.35,
   audioMixPreset: 'headphones',
   muteAll: false,
+  audioOutputDeviceId: '',
 };
 
 export const DEFAULT_MOUSE_SETTINGS: MouseSettings = {
@@ -91,6 +92,7 @@ export const DEFAULT_GAMEPLAY_SETTINGS: GameplaySettings = {
   dynamicCrosshair: true,
   screenShakeScale: 1.0,
   showPrestigeBadge: true,
+  botDifficulty: 'regular',
 };
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -128,7 +130,21 @@ export const DEFAULT_CAREER_PROFILE: CareerProfile = {
   stats: { ...DEFAULT_CAREER_STATS, weaponKills: {} },
 };
 
-const VALID_OPTICS = new Set<OpticId>(['iron', 'red_dot', 'holo', 'acog', 'sniper_8x', 'thermal']);
+const VALID_OPTICS = new Set<OpticId>([
+  'iron',
+  'red_dot',
+  'red_dot_2',
+  'red_dot_3',
+  'red_dot_4',
+  'red_dot_5',
+  'red_dot_6',
+  'holo_1',
+  'holo',
+  'holo_3',
+  'acog',
+  'sniper_8x',
+  'thermal',
+]);
 const VALID_BARRELS = new Set<BarrelId>(['standard', 'long_heavy', 'short_cqb', 'fluted_match']);
 const VALID_MUZZLES = new Set<MuzzleId>(['standard', 'suppressor', 'compensator', 'flash_hider', 'heavy_brake']);
 const VALID_GRIPS = new Set<GripId>(['none', 'angled', 'vertical', 'stubby', 'bipod']);
@@ -296,6 +312,8 @@ export function loadSettings(): GameSettings {
         ? (parsed.audioMixPreset as AudioMixPreset)
         : DEFAULT_AUDIO_SETTINGS.audioMixPreset,
       muteAll: typeof parsed.muteAll === 'boolean' ? parsed.muteAll : DEFAULT_AUDIO_SETTINGS.muteAll,
+      audioOutputDeviceId:
+        typeof parsed.audioOutputDeviceId === 'string' ? parsed.audioOutputDeviceId : '',
       // Mouse / Aim
       mouseSensitivity: legacyMouse,
       mouseSensX,
@@ -344,6 +362,13 @@ export function loadSettings(): GameSettings {
       screenShakeScale: clampNum(parsed.screenShakeScale, DEFAULT_GAMEPLAY_SETTINGS.screenShakeScale, 0, 1),
       showPrestigeBadge:
         typeof parsed.showPrestigeBadge === 'boolean' ? parsed.showPrestigeBadge : DEFAULT_GAMEPLAY_SETTINGS.showPrestigeBadge,
+      botDifficulty:
+        parsed.botDifficulty === 'recruit' ||
+        parsed.botDifficulty === 'regular' ||
+        parsed.botDifficulty === 'hardened' ||
+        parsed.botDifficulty === 'veteran'
+          ? parsed.botDifficulty
+          : DEFAULT_GAMEPLAY_SETTINGS.botDifficulty,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
