@@ -405,7 +405,11 @@ export const REAR_GRIP_OPTIONS: AttachmentOption<RearGripId>[] = [
 ];
 
 export const CAMO_OPTIONS: AttachmentOption<CamoId>[] = [
-  { id: 'factory', name: 'Factory Matte', desc: 'Standard military anodized finish.', colorHex: '', accentHex: '', unlockLevel: 1 },
+  { id: 'factory', name: 'Factory Gunmetal', desc: 'Tactical dark anodized steel finish.', colorHex: '#2b313c', accentHex: '#181c24', unlockLevel: 1 },
+  { id: 'bo1_gold', name: 'BO1 24K Gold', desc: 'Classic Black Ops mirror-polished 24K solid gold plating.', colorHex: '#f5c542', accentHex: '#92620a', unlockLevel: 1 },
+  { id: 'dark_matter', name: 'Dark Matter', desc: 'Reactive cosmic nebula plasma with glowing violet-magenta veins.', colorHex: '#9333ea', accentHex: '#ec4899', unlockLevel: 1 },
+  { id: 'diamond_mastery', name: 'Diamond Mastery', desc: 'Mirror-chrome platinum receiver encrusted with cut diamonds.', colorHex: '#e2e8f0', accentHex: '#38bdf8', unlockLevel: 1 },
+  { id: 'dark_aether', name: 'Dark Aether', desc: 'Glowing ultraviolet amethyst crystal energy finish.', colorHex: '#6d28d9', accentHex: '#22d3ee', unlockLevel: 1 },
   { id: 'matte_obsidian', name: 'Obsidian Carbon', desc: 'Stealth black ceramic coat.', colorHex: '#181b20', accentHex: '#2f3540', unlockLevel: 1 },
   { id: 'desert_tan', name: 'Coyote FDE', desc: 'Arid flat dark earth coating.', colorHex: '#9c8462', accentHex: '#6e5c44', unlockLevel: 1 },
   { id: 'olive_drab', name: 'Ranger Olive', desc: 'Woodland tactical drab.', colorHex: '#4b5842', accentHex: '#333d2e', unlockLevel: 1 },

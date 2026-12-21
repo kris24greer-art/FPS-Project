@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { MapBiome, TeamId } from '../types/game';
+import { CamoId, MapBiome, TeamId } from '../types/game';
 import {
   getHdriAssetUrl,
   getMapEnvAssetUrl,
@@ -374,19 +375,265 @@ export function loadWeaponModelTemplate(weaponId: string): Promise<LoadedPropTem
   return promise;
 }
 
+const camoTextureCache = new Map<string, THREE.CanvasTexture>();
+
+function getMasteryCamoTexture(kind: 'bo1_gold' | 'dark_matter' | 'diamond_mastery' | 'dark_aether'): THREE.CanvasTexture | null {
+  const existing = camoTextureCache.get(kind);
+  if (existing) return existing;
+  if (typeof document === 'undefined') return null;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  if (kind === 'bo1_gold') {
+    // Classic Black Ops 1 24K Mirror-Polished Gold with fine brushed grain & rich specular highlights
+    const grad = ctx.createLinearGradient(0, 0, 512, 512);
+    grad.addColorStop(0, '#ffd86b');
+    grad.addColorStop(0.28, '#f5b82e');
+    grad.addColorStop(0.55, '#ffe285');
+    grad.addColorStop(0.8, '#d49415');
+    grad.addColorStop(1, '#ffd55e');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 512);
+    // Subtle micro-brushed horizontal metallic luster
+    for (let y = 0; y < 512; y += 2) {
+      const a = 0.03 + ((y * 37) % 10) * 0.008;
+      ctx.fillStyle = y % 4 === 0 ? `rgba(255,250,210,${a})` : `rgba(120,76,8,${a})`;
+      ctx.fillRect(0, y, 512, 1);
+    }
+  } else if (kind === 'dark_matter') {
+    // Iconic BO3 Dark Matter: deep cosmic obsidian-violet base with glowing purple/magenta/cyan plasma nebula veins
+    ctx.fillStyle = '#090314';
+    ctx.fillRect(0, 0, 512, 512);
+    const blobs = [
+      [110, 130, 175, 'rgba(147,51,234,0.85)'],
+      [350, 180, 190, 'rgba(236,72,153,0.75)'],
+      [240, 360, 200, 'rgba(124,58,237,0.85)'],
+      [420, 410, 150, 'rgba(56,189,248,0.58)'],
+      [85, 390, 155, 'rgba(219,39,119,0.72)'],
+      [270, 90, 140, 'rgba(56,189,248,0.45)'],
+    ] as const;
+    for (const [x, y, r, col] of blobs) {
+      const g = ctx.createRadialGradient(x, y, 8, x, y, r);
+      g.addColorStop(0, col);
+      g.addColorStop(0.55, 'rgba(88,28,135,0.32)');
+      g.addColorStop(1, 'rgba(9,3,20,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 512, 512);
+    }
+    // Glowing plasma energy veins
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 26; i++) {
+      ctx.beginPath();
+      let px = (i * 97) % 512;
+      let py = (i * 53) % 512;
+      ctx.moveTo(px, py);
+      for (let s = 0; s < 6; s++) {
+        px += Math.sin(i * 1.7 + s * 1.1) * 44;
+        py += Math.cos(i * 1.3 + s * 0.9) * 44;
+        ctx.lineTo(px, py);
+      }
+      ctx.strokeStyle = i % 3 === 0 ? 'rgba(244,114,182,0.85)' : i % 3 === 1 ? 'rgba(192,132,252,0.85)' : 'rgba(56,189,248,0.75)';
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+    }
+    // Crisp starfield flecks
+    for (let i = 0; i < 160; i++) {
+      const sx = (i * 193 + 41) % 512;
+      const sy = (i * 127 + 89) % 512;
+      const sr = (i % 3 === 0) ? 1.8 : 1.0;
+      ctx.fillStyle = i % 4 === 0 ? 'rgba(186,230,253,0.95)' : 'rgba(255,255,255,0.9)';
+      ctx.beginPath();
+      ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (kind === 'diamond_mastery') {
+    // Sparkling cut-diamond platinum mosaic
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(0, 0, 512, 512);
+    const cell = 32;
+    for (let y = 0; y < 512; y += cell) {
+      for (let x = 0; x < 512; x += cell) {
+        const hash = ((x * 73 + y * 139) % 100) / 100;
+        const bright = Math.round(195 + hash * 60);
+        ctx.fillStyle = `rgb(${bright},${bright + (hash > 0.7 ? 5 : 0)},255)`;
+        ctx.beginPath();
+        ctx.moveTo(x + cell / 2, y + 2);
+        ctx.lineTo(x + cell - 2, y + cell / 2);
+        ctx.lineTo(x + cell / 2, y + cell - 2);
+        ctx.lineTo(x + 2, y + cell / 2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+    }
+  } else {
+    // Dark Aether: deep ultraviolet crystalline shimmer
+    ctx.fillStyle = '#120524';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 42; i++) {
+      const x = (i * 113) % 512;
+      const y = (i * 79) % 512;
+      const g = ctx.createRadialGradient(x, y, 4, x, y, 90);
+      g.addColorStop(0, i % 2 === 0 ? 'rgba(139,92,246,0.9)' : 'rgba(34,211,238,0.65)');
+      g.addColorStop(1, 'rgba(18,5,36,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 512, 512);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2.2, 2.2);
+  tex.needsUpdate = true;
+  camoTextureCache.set(kind, tex);
+  return tex;
+}
+
+/** Applies BO1 Gold, Dark Matter, Diamond, Dark Aether, or tactical anodized finish to any PBR material. */
+export function applyCamoFinishToMaterial(
+  mat: THREE.MeshStandardMaterial,
+  camoId?: CamoId,
+  camoHex?: string,
+  isGlbMesh = false,
+): void {
+  if (camoId === 'bo1_gold') {
+    const tex = getMasteryCamoTexture('bo1_gold');
+    mat.vertexColors = false;
+    mat.map = tex;
+    mat.color.setHex(0xffd459);
+    mat.metalness = 0.96;
+    mat.roughness = 0.14;
+    mat.envMapIntensity = 2.75;
+    mat.emissive.setHex(0x3a2504);
+    mat.emissiveIntensity = 0.45;
+    mat.needsUpdate = true;
+    return;
+  }
+  if (camoId === 'dark_matter') {
+    const tex = getMasteryCamoTexture('dark_matter');
+    mat.vertexColors = false;
+    mat.map = tex;
+    mat.emissiveMap = tex;
+    mat.color.setHex(0x2a1448);
+    mat.metalness = 0.82;
+    mat.roughness = 0.22;
+    mat.envMapIntensity = 2.15;
+    mat.emissive.setHex(0xffffff);
+    mat.emissiveIntensity = 1.35;
+    mat.needsUpdate = true;
+    return;
+  }
+  if (camoId === 'diamond_mastery') {
+    const tex = getMasteryCamoTexture('diamond_mastery');
+    mat.vertexColors = false;
+    mat.map = tex;
+    mat.color.setHex(0xf1f5f9);
+    mat.metalness = 0.95;
+    mat.roughness = 0.12;
+    mat.envMapIntensity = 2.7;
+    mat.emissive.setHex(0x1e293b);
+    mat.emissiveIntensity = 0.35;
+    mat.needsUpdate = true;
+    return;
+  }
+  if (camoId === 'dark_aether') {
+    const tex = getMasteryCamoTexture('dark_aether');
+    mat.vertexColors = false;
+    mat.map = tex;
+    mat.emissiveMap = tex;
+    mat.color.setHex(0x1e1038);
+    mat.metalness = 0.8;
+    mat.roughness = 0.24;
+    mat.envMapIntensity = 2.0;
+    mat.emissive.setHex(0xc4b5fd);
+    mat.emissiveIntensity = 1.15;
+    mat.needsUpdate = true;
+    return;
+  }
+
+  // Standard tactical camo or sleek dark anodized factory gunmetal
+  if (isGlbMesh) {
+    mat.envMapIntensity = 1.95;
+    mat.roughness = 0.34;
+    mat.metalness = 0.68;
+    if (camoHex && camoId && camoId !== 'factory') {
+      mat.vertexColors = false;
+      mat.color.set(camoHex);
+    } else {
+      // Darken washed-out silver TripoSR vertex colors into rich dark anodized gunmetal
+      mat.color.setHex(0x3a424e);
+    }
+    mat.needsUpdate = true;
+  } else if (camoHex && camoId && camoId !== 'factory') {
+    mat.color.set(camoHex);
+    mat.needsUpdate = true;
+  }
+}
+
+function ensureTriplanarUvsAndSmoothNormals(srcGeom: THREE.BufferGeometry): THREE.BufferGeometry {
+  let geom = srcGeom.clone();
+  try {
+    // Weld duplicate TripoSR triangle vertices so computeVertexNormals produces smooth curved metal
+    const nonIndexed = geom.index ? geom.toNonIndexed() : geom;
+    // Strip attributes that block mergeVertices if mismatched, keep position & color
+    geom = BufferGeometryUtils.mergeVertices(nonIndexed, 1e-4);
+    if (nonIndexed !== srcGeom) nonIndexed.dispose();
+  } catch {
+    // Keep original clone if welding fails
+  }
+  geom.computeVertexNormals();
+
+  if (!geom.getAttribute('uv')) {
+    const pos = geom.getAttribute('position');
+    const norm = geom.getAttribute('normal');
+    const uvs = new Float32Array(pos.count * 2);
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const nx = Math.abs(norm.getX(i));
+      const ny = Math.abs(norm.getY(i));
+      const nz = Math.abs(norm.getZ(i));
+      if (nx >= ny && nx >= nz) {
+        uvs[i * 2] = y * 3.0;
+        uvs[i * 2 + 1] = z * 3.0;
+      } else if (ny >= nx && ny >= nz) {
+        uvs[i * 2] = x * 3.0;
+        uvs[i * 2 + 1] = z * 3.0;
+      } else {
+        uvs[i * 2] = x * 3.0;
+        uvs[i * 2 + 1] = y * 3.0;
+      }
+    }
+    geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  }
+  return geom;
+}
+
 /**
  * Instantiates a sculpted 3D weapon GLB normalized to targetLength along -Z (camera forward),
- * centered cleanly for first-person viewmodel & Armory turntable display.
+ * upright (top rail +Y, magazine/grip -Y), with welded smooth normals & Mastery camo support.
  */
 export function createFittedWeaponModelInstance(
   tpl: LoadedPropTemplate,
   targetLength: number,
   camoHex?: string,
+  camoId?: CamoId,
 ): { group: THREE.Group; dispose: () => void } {
   const wrapper = new THREE.Group();
+  const uprightPivot = new THREE.Group();
   const orientPivot = new THREE.Group();
   const clone = tpl.scene.clone(true);
   const ownedMaterials: THREE.Material[] = [];
+  const ownedGeometries: THREE.BufferGeometry[] = [];
 
   const maxSpan = Math.max(tpl.size.x, tpl.size.y, tpl.size.z, 0.001);
   const s = targetLength / maxSpan;
@@ -394,44 +641,45 @@ export function createFittedWeaponModelInstance(
   clone.position.set(-tpl.center.x * s, -tpl.center.y * s, -tpl.center.z * s);
   orientPivot.add(clone);
 
-  // TripoSR exports weapon length along +Y (pointing straight up) and top rail along +Z.
-  // Rotate -90 deg around X so barrel points straight forward (-Z), top rail points up (+Y), and grip points down (-Y).
+  // TripoSR exports weapon length along +Y and magazine/grip along +Z.
+  // 1) Inner orientPivot: rotX(-90 deg) points barrel straight forward along -Z.
+  // 2) Outer uprightPivot: rotZ(180 deg) flips magazine & pistol grip straight DOWN (-Y) and top rail UP (+Y)!
   if (tpl.size.y > tpl.size.z * 1.35 && tpl.size.y > tpl.size.x * 1.35) {
     orientPivot.rotation.x = -Math.PI / 2;
+    uprightPivot.rotation.z = Math.PI;
   } else if (tpl.size.x > tpl.size.z * 1.35 && tpl.size.x > tpl.size.y * 1.35) {
     orientPivot.rotation.y = Math.PI / 2;
   }
-  // Nudge slightly forward so receiver & grip seat naturally in operator's hands
-  orientPivot.position.set(0, 0.015, -targetLength * 0.08);
+  uprightPivot.add(orientPivot);
+  // Nudge cleanly into operator's hands
+  uprightPivot.position.set(0, 0.01, -targetLength * 0.06);
 
-  const tintColor = camoHex ? new THREE.Color(camoHex) : null;
   clone.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh) {
       const mesh = obj as THREE.Mesh;
       mesh.castShadow = false;
       mesh.receiveShadow = false;
+      const smoothGeom = ensureTriplanarUvsAndSmoothNormals(mesh.geometry);
+      mesh.geometry = smoothGeom;
+      ownedGeometries.push(smoothGeom);
+
       const srcMat = mesh.material;
-      if (srcMat && !Array.isArray(srcMat)) {
-        const mat = srcMat.clone();
-        if (mat instanceof THREE.MeshStandardMaterial) {
-          mat.envMapIntensity = Math.max(mat.envMapIntensity, 1.75);
-          mat.roughness = Math.min(mat.roughness, 0.44);
-          mat.metalness = Math.max(mat.metalness, 0.42);
-          if (tintColor) {
-            mat.color.lerp(tintColor, 0.42);
-          }
-        }
-        mesh.material = mat;
-        ownedMaterials.push(mat);
-      }
+      const mat =
+        srcMat && !Array.isArray(srcMat) && srcMat instanceof THREE.MeshStandardMaterial
+          ? srcMat.clone()
+          : new THREE.MeshStandardMaterial({ color: 0x3a424e, metalness: 0.68, roughness: 0.34 });
+      applyCamoFinishToMaterial(mat, camoId, camoHex, true);
+      mesh.material = mat;
+      ownedMaterials.push(mat);
     }
   });
 
-  wrapper.add(orientPivot);
+  wrapper.add(uprightPivot);
   return {
     group: wrapper,
     dispose: () => {
       ownedMaterials.forEach((m) => m.dispose());
+      ownedGeometries.forEach((g) => g.dispose());
     },
   };
 }

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CAMO_OPTIONS } from '../data/weapons';
 import { WeaponAttachments, WeaponDef } from '../types/game';
-import { createFittedWeaponModelInstance, loadWeaponModelTemplate } from './realAssets';
+import { applyCamoFinishToMaterial, createFittedWeaponModelInstance, loadWeaponModelTemplate } from './realAssets';
 import { getSharedCombatTextures } from './textures';
 
 export interface BuiltWeaponModel {
@@ -133,6 +133,18 @@ export function buildWeaponViewmodel(
       envMapIntensity: 1.12,
     }),
   );
+
+  if (
+    attachments.camo === 'bo1_gold' ||
+    attachments.camo === 'dark_matter' ||
+    attachments.camo === 'diamond_mastery' ||
+    attachments.camo === 'dark_aether'
+  ) {
+    applyCamoFinishToMaterial(bodyMat, attachments.camo, camo?.colorHex, false);
+    if (attachments.camo === 'dark_matter' || attachments.camo === 'dark_aether') {
+      applyCamoFinishToMaterial(accentMat, attachments.camo, camo?.colorHex, false);
+    }
+  }
 
   // Cold-hammer-forged Gunmetal Steel (Barrels, Rails, Muzzle Brakes, Bolt)
   const gunmetalMat = trackMat(
@@ -1169,7 +1181,7 @@ export function buildWeaponViewmodel(
     const camoHex = camo && camo.colorHex ? camo.colorHex : undefined;
     void loadWeaponModelTemplate(weapon.id).then((tpl) => {
       if (disposed || !tpl) return;
-      const fitted = createFittedWeaponModelInstance(tpl, targetLen, camoHex);
+      const fitted = createFittedWeaponModelInstance(tpl, targetLen, camoHex, attachments.camo);
       glbDispose = fitted.dispose;
       // Hide procedural gun parts while keeping muzzle flash & arms visible
       for (const child of root.children) {

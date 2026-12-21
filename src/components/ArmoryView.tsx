@@ -616,6 +616,63 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
             />
           </div>
 
+          {/* Mastery & Tactical Weapon Camos (BO1 24K Gold, Dark Matter, Diamond, Dark Aether + Tactical) */}
+          <div className="bg-[#0d1119]/92 border border-amber-400/20 rounded-lg p-3.5 flex flex-col gap-2.5 shrink-0">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-[0.14em] text-amber-300 flex items-center gap-1.5">
+                <Crosshair className="w-3.5 h-3.5 text-amber-400" />
+                Mastery &amp; Tactical Camos
+              </span>
+              <span className="text-[10px] font-mono-num text-slate-400">
+                Hover for live 3D preview · Kept across Prestiges
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {CAMO_OPTIONS.map((camo) => {
+                const active = baseAttachmentsForView.camo === camo.id;
+                const isMastery =
+                  camo.id === 'bo1_gold' ||
+                  camo.id === 'dark_matter' ||
+                  camo.id === 'diamond_mastery' ||
+                  camo.id === 'dark_aether';
+                const swatchBg =
+                  camo.id === 'bo1_gold'
+                    ? 'linear-gradient(135deg, #fff1a8 0%, #f5c542 45%, #a16207 100%)'
+                    : camo.id === 'dark_matter'
+                    ? 'linear-gradient(135deg, #1e0838 0%, #9333ea 48%, #ec4899 78%, #38bdf8 100%)'
+                    : camo.id === 'diamond_mastery'
+                    ? 'linear-gradient(135deg, #ffffff 0%, #cbd5e1 45%, #38bdf8 100%)'
+                    : camo.id === 'dark_aether'
+                    ? 'linear-gradient(135deg, #1a0736 0%, #7c3aed 55%, #22d3ee 100%)'
+                    : camo.colorHex || activeWeapon.geometry.primaryColor;
+                return (
+                  <button
+                    key={camo.id}
+                    type="button"
+                    disabled={isInspectingLocked}
+                    title={camo.desc}
+                    onMouseEnter={() => setHoverCandidate({ slot: 'camo', id: camo.id })}
+                    onMouseLeave={() => setHoverCandidate(null)}
+                    onClick={() => updateAttachment('camo', camo.id)}
+                    className={`flex items-center gap-2 px-3 py-1.5 text-xs rounded border transition-colors ${
+                      active
+                        ? 'bg-[#1c2435] border-amber-400 text-white shadow-[0_0_12px_rgba(245,158,11,0.28)]'
+                        : isMastery
+                        ? 'bg-[#131826] border-purple-400/35 text-slate-100 hover:border-amber-300/60'
+                        : 'bg-[#0b0f17] border-white/10 text-slate-300 hover:border-white/25'
+                    } ${isInspectingLocked ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
+                  >
+                    <span
+                      className="w-4 h-4 rounded-sm border border-white/30 shrink-0"
+                      style={{ background: swatchBg }}
+                    />
+                    <span className={isMastery ? 'font-semibold' : ''}>{camo.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Gunsmith Telemetry: 10-Spec Grid + TTK Curve + 2D Recoil Plot */}
           <GunsmithTelemetry
             weapon={activeWeapon}
@@ -704,47 +761,6 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                 );
               }}
             />
-          </div>
-
-          {/* Camo Finish Swatches (with live 3D hover preview) */}
-          <div className="bg-[#0d1119]/92 border border-white/12 rounded-lg p-3.5 flex flex-col gap-2.5 shrink-0">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-200 flex items-center gap-1.5">
-                <Crosshair className="w-3.5 h-3.5 text-amber-400" />
-                Weapon Camo Finish
-              </span>
-              <span className="text-[10px] font-mono-num text-slate-400">
-                Kept permanently across Prestige resets
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {CAMO_OPTIONS.map((camo) => {
-                const active = baseAttachmentsForView.camo === camo.id;
-                return (
-                  <button
-                    key={camo.id}
-                    type="button"
-                    disabled={isInspectingLocked}
-                    onMouseEnter={() => setHoverCandidate({ slot: 'camo', id: camo.id })}
-                    onMouseLeave={() => setHoverCandidate(null)}
-                    onClick={() => updateAttachment('camo', camo.id)}
-                    className={`flex items-center gap-2 px-3 py-1.5 text-xs rounded border transition-colors ${
-                      active
-                        ? 'bg-[#1c2435] border-amber-400 text-white'
-                        : 'bg-[#0b0f17] border-white/10 text-slate-300 hover:border-white/25'
-                    } ${isInspectingLocked ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
-                  >
-                    <span
-                      className="w-3.5 h-3.5 rounded-sm border border-white/25 shrink-0"
-                      style={{
-                        backgroundColor: camo.colorHex || activeWeapon.geometry.primaryColor,
-                      }}
-                    />
-                    {camo.name}
-                  </button>
-                );
-              })}
-            </div>
           </div>
         </div>
       </div>

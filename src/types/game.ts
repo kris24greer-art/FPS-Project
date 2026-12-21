@@ -18,6 +18,10 @@ export type MagId = 'standard' | 'extended' | 'fast_mag' | 'drum';
 export type RearGripId = 'standard' | 'stippled' | 'rubberized' | 'skeleton';
 export type CamoId =
   | 'factory'
+  | 'bo1_gold'
+  | 'dark_matter'
+  | 'diamond_mastery'
+  | 'dark_aether'
   | 'matte_obsidian'
   | 'desert_tan'
   | 'olive_drab'
