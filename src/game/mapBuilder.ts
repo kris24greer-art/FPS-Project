@@ -4,6 +4,7 @@ import { MapBoxCollider, TeamId } from '../types/game';
 import {
   createFittedPropInstance,
   createRiggedSoldierInstance,
+  loadMapEnvironmentModel,
   loadPropTemplate,
   preloadSoldierTemplate,
   RiggedSoldierController,
@@ -804,6 +805,13 @@ export function buildMap3D(
         }
       });
     }
+
+    // Asynchronously mount full Blender-built 3D map environment GLB when available in manifest.json (`mapEnvs`)
+    void loadMapEnvironmentModel(preset.id, enableShadows).then((envGroup) => {
+      if (disposed || !envGroup) return;
+      envGroup.name = `BlenderEnv_${preset.id}`;
+      group.add(envGroup);
+    });
   }
 
   let atmosphereClock = 0;

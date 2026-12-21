@@ -5,9 +5,11 @@ import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { MapBiome, TeamId } from '../types/game';
 import {
   getHdriAssetUrl,
+  getMapEnvAssetUrl,
   getModelAssetUrl,
   getWeaponModelAssetUrl,
   hasHdriAsset,
+  hasMapEnvAsset,
   hasModelAsset,
   hasWeaponModelAsset,
   loadAssetManifest,
@@ -420,4 +422,40 @@ export function createFittedWeaponModelInstance(
       ownedMaterials.forEach((m) => m.dispose());
     },
   };
+}
+
+const mapEnvCache = new Map<string, Promise<THREE.Group | null>>();
+
+/** Loads and caches a full Blender-built 3D map environment GLB if listed in manifest.json (`mapEnvs`). */
+export function loadMapEnvironmentModel(mapId: string, enableShadows = true): Promise<THREE.Group | null> {
+  const existing = mapEnvCache.get(mapId);
+  if (existing) {
+    return existing.then((scene) => (scene ? scene.clone(true) : null));
+  }
+
+  const promise = (async (): Promise<THREE.Group | null> => {
+    await loadAssetManifest();
+    if (!hasMapEnvAsset(mapId)) return null;
+    try {
+      const gltf = await gltfLoader.loadAsync(getMapEnvAssetUrl(mapId));
+      const root = gltf.scene;
+      root.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const mesh = obj as THREE.Mesh;
+          mesh.castShadow = enableShadows;
+          mesh.receiveShadow = enableShadows;
+          const m = mesh.material;
+          if (m instanceof THREE.MeshStandardMaterial) {
+            m.envMapIntensity = Math.max(m.envMapIntensity, 1.15);
+          }
+        }
+      });
+      return root;
+    } catch {
+      return null;
+    }
+  })();
+
+  mapEnvCache.set(mapId, promise);
+  return promise.then((scene) => (scene ? scene.clone(true) : null));
 }

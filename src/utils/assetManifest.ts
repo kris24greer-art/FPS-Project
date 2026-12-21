@@ -5,6 +5,7 @@ export interface AssetManifest {
   hdris: string[];
   models: string[];
   weaponModels: string[];
+  mapEnvs?: string[];
 }
 
 const EMPTY_MANIFEST: AssetManifest = {
@@ -14,6 +15,7 @@ const EMPTY_MANIFEST: AssetManifest = {
   hdris: [],
   models: [],
   weaponModels: [],
+  mapEnvs: [],
 };
 
 const textureSet = new Set<string>();
@@ -22,6 +24,7 @@ const audioSet = new Set<string>();
 const hdriSet = new Set<string>();
 const modelSet = new Set<string>();
 const weaponModelSet = new Set<string>();
+const mapEnvSet = new Set<string>();
 
 let cachedManifest: AssetManifest = {
   textures: [],
@@ -30,6 +33,7 @@ let cachedManifest: AssetManifest = {
   hdris: [],
   models: [],
   weaponModels: [],
+  mapEnvs: [],
 };
 let manifestLoaded = false;
 let loadPromise: Promise<AssetManifest> | null = null;
@@ -73,7 +77,8 @@ function applyManifestData(data: unknown): AssetManifest {
   const hdris = populateSet(hdriSet, obj.hdris);
   const models = populateSet(modelSet, obj.models);
   const weaponModels = populateSet(weaponModelSet, obj.weaponModels);
-  cachedManifest = { textures, maps, audio, hdris, models, weaponModels };
+  const mapEnvs = populateSet(mapEnvSet, obj.mapEnvs);
+  cachedManifest = { textures, maps, audio, hdris, models, weaponModels, mapEnvs };
   manifestLoaded = true;
   listeners.forEach((cb) => {
     try {
@@ -208,6 +213,15 @@ export function getModelAssetUrl(slug: string): string {
 
 export function getWeaponModelAssetUrl(weaponId: string): string {
   return `/assets/models/weapons/${weaponId}.glb`;
+}
+
+/** Synchronous check: returns true only when Blender 3D map GLB `<mapId>_env.glb` is listed in manifest.json. */
+export function hasMapEnvAsset(mapId: string): boolean {
+  return mapEnvSet.has(`${mapId}_env`) || mapEnvSet.has(mapId);
+}
+
+export function getMapEnvAssetUrl(mapId: string): string {
+  return `/assets/models/maps/${mapId}_env.glb`;
 }
 
 // Eagerly begin loading manifest in browser environments so sync checks become ready quickly.
