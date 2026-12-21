@@ -190,15 +190,15 @@ export function buildWeaponViewmodel(
     }),
   );
 
-  // Tinted Anti-Reflective Optical Lens Glass
+  // Crystal-Clear Anti-Reflective Optical Lens Glass (subtle tint, unobstructed view)
   const lensGlassMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: attachments.optic === 'thermal' ? 0x38bdf8 : 0x64b5e8,
-      roughness: 0.04,
-      metalness: 0.88,
-      envMapIntensity: 2.1,
+      color: attachments.optic === 'thermal' ? 0x38bdf8 : 0x93c5fd,
+      roughness: 0.06,
+      metalness: 0.15,
+      envMapIntensity: 0.6,
       transparent: true,
-      opacity: 0.32,
+      opacity: 0.07,
       depthWrite: false,
       side: THREE.DoubleSide,
     }),

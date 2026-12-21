@@ -938,6 +938,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange
                 />
               </div>
 
+              <div className="pt-3 border-t border-white/10 space-y-2.5">
+                <SectionHeading title="AI Bot Difficulty" />
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {(
+                    [
+                      { id: 'recruit', label: 'Recruit', detail: 'Easy' },
+                      { id: 'regular', label: 'Regular', detail: 'Balanced' },
+                      { id: 'hardened', label: 'Hardened', detail: 'Tough' },
+                      { id: 'veteran', label: 'Veteran', detail: 'Lethal' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = (settings.botDifficulty ?? 'regular') === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playUiClick();
+                          patch('botDifficulty', opt.id);
+                        }}
+                        className={`px-3 py-2.5 rounded border text-center transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-amber-500/15 border-amber-400 text-white'
+                            : 'bg-[#0d121b] border-white/10 text-slate-300 hover:border-white/25'
+                        }`}
+                      >
+                        <div className="text-xs font-bold uppercase tracking-wider">{opt.label}</div>
+                        <div className="text-[10px] font-mono-num text-slate-400 mt-0.5">{opt.detail}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="pt-3 border-t border-white/10">
                 <SliderRow
                   id="set-screen-shake"

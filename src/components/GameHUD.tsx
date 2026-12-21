@@ -160,17 +160,150 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </div>
           )}
 
-          {/* Sniper Scope Vignette when ADS with sniper */}
-          {hud.adsFactor > 0.78 && hud.weaponClass === 'Sniper' && (
+          {/* Clear Functional Optic Overlays (works on ALL weapons) */}
+          {hud.adsFactor > 0.72 && hud.activeOptic === 'red_dot' && (
+            <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none">
+              <div className="w-1.5 h-1.5 rounded-full bg-red-500 shadow-[0_0_8px_#ef4444]" />
+            </div>
+          )}
+
+          {hud.adsFactor > 0.72 && hud.activeOptic === 'holo' && (
             <svg
-              viewBox="0 0 240 240"
-              className="w-[340px] h-[340px] -translate-x-1/2 -translate-y-1/2 fixed left-1/2 top-1/2"
+              viewBox="0 0 64 64"
+              className="w-14 h-14 fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
             >
-              <circle cx="120" cy="120" r="110" fill="none" stroke="rgba(0,0,0,0.92)" strokeWidth="20" />
-              <line x1="15" y1="120" x2="225" y2="120" stroke="rgba(20,20,20,0.85)" strokeWidth="1" />
-              <line x1="120" y1="15" x2="120" y2="225" stroke="rgba(20,20,20,0.85)" strokeWidth="1" />
-              <circle cx="120" cy="120" r="2.2" fill="#ef4444" />
+              <circle
+                cx="32"
+                cy="32"
+                r="16"
+                fill="none"
+                stroke="#ef4444"
+                strokeWidth="1.4"
+                strokeDasharray="6 3"
+                opacity="0.9"
+              />
+              <line x1="32" y1="10" x2="32" y2="16" stroke="#ef4444" strokeWidth="1.4" />
+              <line x1="32" y1="48" x2="32" y2="54" stroke="#ef4444" strokeWidth="1.4" />
+              <line x1="10" y1="32" x2="16" y2="32" stroke="#ef4444" strokeWidth="1.4" />
+              <line x1="48" y1="32" x2="54" y2="32" stroke="#ef4444" strokeWidth="1.4" />
+              <circle cx="32" cy="32" r="1.6" fill="#ef4444" />
             </svg>
+          )}
+
+          {hud.adsFactor > 0.72 && hud.activeOptic === 'acog' && (
+            <div className="fixed inset-0 pointer-events-none flex items-center justify-center">
+              <div
+                className="w-full h-full flex items-center justify-center"
+                style={{
+                  background:
+                    'radial-gradient(circle at center, transparent 0%, transparent 33%, rgba(5,8,12,0.78) 37%, rgba(3,5,8,0.92) 55%)',
+                }}
+              >
+                <svg viewBox="0 0 400 400" className="w-[min(76vh,76vw)] h-[min(76vh,76vw)]">
+                  <circle cx="200" cy="200" r="186" fill="none" stroke="rgba(12,16,22,0.96)" strokeWidth="18" />
+                  <circle cx="200" cy="200" r="176" fill="none" stroke="rgba(148,163,184,0.22)" strokeWidth="1" />
+                  {/* Horizontal stadia */}
+                  <line x1="46" y1="200" x2="176" y2="200" stroke="rgba(15,23,42,0.85)" strokeWidth="1.5" />
+                  <line x1="224" y1="200" x2="354" y2="200" stroke="rgba(15,23,42,0.85)" strokeWidth="1.5" />
+                  {/* BDC Drop Post */}
+                  <line x1="200" y1="210" x2="200" y2="335" stroke="rgba(15,23,42,0.85)" strokeWidth="1.5" />
+                  <line x1="189" y1="230" x2="211" y2="230" stroke="rgba(15,23,42,0.85)" strokeWidth="1.2" />
+                  <line x1="192" y1="252" x2="208" y2="252" stroke="rgba(15,23,42,0.85)" strokeWidth="1.2" />
+                  <line x1="194" y1="276" x2="206" y2="276" stroke="rgba(15,23,42,0.85)" strokeWidth="1.2" />
+                  {/* Glowing Tactical Chevron */}
+                  <polyline
+                    points="192,208 200,198 208,208"
+                    fill="none"
+                    stroke="#ef4444"
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <text x="315" y="216" fill="rgba(226,232,240,0.45)" fontSize="9" fontFamily="monospace">
+                    3.5x ACOG
+                  </text>
+                </svg>
+              </div>
+            </div>
+          )}
+
+          {hud.adsFactor > 0.72 && hud.activeOptic === 'sniper_8x' && (
+            <div className="fixed inset-0 pointer-events-none flex items-center justify-center">
+              <div
+                className="w-full h-full flex items-center justify-center"
+                style={{
+                  background:
+                    'radial-gradient(circle at center, transparent 0%, transparent 36%, rgba(0,0,0,0.96) 39%, rgba(0,0,0,0.99) 52%)',
+                }}
+              >
+                <svg viewBox="0 0 400 400" className="w-[min(82vh,82vw)] h-[min(82vh,82vw)]">
+                  <circle cx="200" cy="200" r="190" fill="none" stroke="#020305" strokeWidth="18" />
+                  <circle cx="200" cy="200" r="180" fill="none" stroke="rgba(148,163,184,0.18)" strokeWidth="1" />
+                  {/* Precision Hairlines */}
+                  <line x1="20" y1="200" x2="115" y2="200" stroke="#05070a" strokeWidth="3.2" />
+                  <line x1="285" y1="200" x2="380" y2="200" stroke="#05070a" strokeWidth="3.2" />
+                  <line x1="115" y1="200" x2="285" y2="200" stroke="rgba(10,14,20,0.88)" strokeWidth="1" />
+                  <line x1="200" y1="20" x2="200" y2="115" stroke="#05070a" strokeWidth="3.2" />
+                  <line x1="200" y1="285" x2="200" y2="380" stroke="#05070a" strokeWidth="3.2" />
+                  <line x1="200" y1="115" x2="200" y2="285" stroke="rgba(10,14,20,0.88)" strokeWidth="1" />
+                  {/* MIL-DOT Hash Marks */}
+                  {[135, 155, 175, 225, 245, 265].map((pos) => (
+                    <g key={pos}>
+                      <line x1={pos} y1="196" x2={pos} y2="204" stroke="rgba(10,14,20,0.9)" strokeWidth="1.2" />
+                      <line x1="196" y1={pos} x2="204" y2={pos} stroke="rgba(10,14,20,0.9)" strokeWidth="1.2" />
+                    </g>
+                  ))}
+                  <circle cx="200" cy="200" r="2.2" fill="#ef4444" />
+                  <text x="292" y="218" fill="rgba(226,232,240,0.45)" fontSize="9" fontFamily="monospace">
+                    8.0x MIL
+                  </text>
+                </svg>
+              </div>
+            </div>
+          )}
+
+          {hud.adsFactor > 0.72 && hud.activeOptic === 'thermal' && (
+            <div className="fixed inset-0 pointer-events-none flex items-center justify-center">
+              <div
+                className="w-full h-full flex items-center justify-center"
+                style={{
+                  background:
+                    'radial-gradient(circle at center, rgba(6,40,62,0.16) 0%, rgba(4,24,42,0.28) 35%, rgba(2,8,16,0.94) 40%, rgba(1,4,10,0.98) 54%)',
+                  backdropFilter: 'contrast(1.25) saturate(1.35)',
+                }}
+              >
+                <svg viewBox="0 0 400 400" className="w-[min(80vh,80vw)] h-[min(80vh,80vw)]">
+                  <circle cx="200" cy="200" r="188" fill="none" stroke="#020617" strokeWidth="18" />
+                  <circle cx="200" cy="200" r="178" fill="none" stroke="rgba(56,189,248,0.4)" strokeWidth="1.2" />
+                  {/* FLIR Brackets */}
+                  <path d="M 132 162 L 132 132 L 162 132" fill="none" stroke="rgba(56,189,248,0.75)" strokeWidth="1.6" />
+                  <path d="M 238 132 L 268 132 L 268 162" fill="none" stroke="rgba(56,189,248,0.75)" strokeWidth="1.6" />
+                  <path d="M 132 238 L 132 268 L 162 268" fill="none" stroke="rgba(56,189,248,0.75)" strokeWidth="1.6" />
+                  <path d="M 238 268 L 268 268 L 268 238" fill="none" stroke="rgba(56,189,248,0.75)" strokeWidth="1.6" />
+                  {/* Center Cross */}
+                  <line x1="150" y1="200" x2="188" y2="200" stroke="#38bdf8" strokeWidth="1.4" />
+                  <line x1="212" y1="200" x2="250" y2="200" stroke="#38bdf8" strokeWidth="1.4" />
+                  <line x1="200" y1="150" x2="200" y2="188" stroke="#38bdf8" strokeWidth="1.4" />
+                  <line x1="200" y1="212" x2="200" y2="250" stroke="#38bdf8" strokeWidth="1.4" />
+                  <circle cx="200" cy="200" r="2.4" fill="#fb923c" />
+                  <text x="110" y="92" fill="rgba(56,189,248,0.85)" fontSize="10" fontFamily="monospace">
+                    FLIR // WHITE-HOT
+                  </text>
+                  <text x="242" y="92" fill="rgba(251,146,60,0.85)" fontSize="10" fontFamily="monospace">
+                    THERMAL 4.0x
+                  </text>
+                </svg>
+              </div>
+            </div>
+          )}
+
+          {/* Sprint-Slide Posture Indicator */}
+          {hud.isSliding && (
+            <div className="fixed bottom-24 left-1/2 -translate-x-1/2 pointer-events-none">
+              <div className="px-3 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 font-display text-[11px] font-bold tracking-[0.22em] uppercase shadow-lg">
+                SLIDING
+              </div>
+            </div>
           )}
 
           {/* Hitmarker X (respects settings.showHitMarkers) */}

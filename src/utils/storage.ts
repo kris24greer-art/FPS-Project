@@ -91,6 +91,7 @@ export const DEFAULT_GAMEPLAY_SETTINGS: GameplaySettings = {
   dynamicCrosshair: true,
   screenShakeScale: 1.0,
   showPrestigeBadge: true,
+  botDifficulty: 'regular',
 };
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -344,6 +345,13 @@ export function loadSettings(): GameSettings {
       screenShakeScale: clampNum(parsed.screenShakeScale, DEFAULT_GAMEPLAY_SETTINGS.screenShakeScale, 0, 1),
       showPrestigeBadge:
         typeof parsed.showPrestigeBadge === 'boolean' ? parsed.showPrestigeBadge : DEFAULT_GAMEPLAY_SETTINGS.showPrestigeBadge,
+      botDifficulty:
+        parsed.botDifficulty === 'recruit' ||
+        parsed.botDifficulty === 'regular' ||
+        parsed.botDifficulty === 'hardened' ||
+        parsed.botDifficulty === 'veteran'
+          ? parsed.botDifficulty
+          : DEFAULT_GAMEPLAY_SETTINGS.botDifficulty,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

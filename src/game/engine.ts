@@ -8,6 +8,7 @@ import {
   WEAPON_BY_ID,
 } from '../data/weapons';
 import {
+  BotDifficulty,
   GameModeId,
   GameSettings,
   HudSnapshot,
@@ -22,7 +23,7 @@ import {
   XpFeedItem,
 } from '../types/game';
 import { soundEngine } from './audio';
-import { BotEntity, CombatTarget, createBotEntity, stepBotAI } from './botAI';
+import { BotEntity, CombatTarget, createBotEntity, getBotDifficultyProfile, stepBotAI } from './botAI';
 import { AimAssistTarget, GamepadActionState, gamepadManager } from './gamepad';
 import { buildMap3D, buildOperatorAvatar, BuiltMapScene } from './mapBuilder';
 import { multiplayerNet, RemotePlayerSnapshot } from './network';
@@ -195,6 +196,7 @@ export interface MatchStartOptions {
   mapId: string;
   modeId: GameModeId;
   botCount: number;
+  botDifficulty?: BotDifficulty;
   localTeam: TeamId;
   localName: string;
   loadout: LoadoutSlot;
@@ -260,6 +262,7 @@ export class VanguardFPSEngine {
   private enginePhase: 'tour' | 'playing' | 'paused' | 'gameover' = 'tour';
   private tourAngle = 0;
   private modeId: GameModeId = 'tdm';
+  private botDifficulty: BotDifficulty = 'regular';
   private modeState: MatchModeState;
   private matchElapsed = 0;
   private localName = 'OPERATOR';
@@ -746,6 +749,9 @@ export class VanguardFPSEngine {
 
   public applySettings(newSettings: GameSettings): void {
     this.settings = { ...newSettings };
+    if (newSettings.botDifficulty) {
+      this.botDifficulty = newSettings.botDifficulty;
+    }
     soundEngine.updateSettings(this.settings);
     this.applyPixelRatio();
     const width = this.container.clientWidth || window.innerWidth;
@@ -836,6 +842,7 @@ export class VanguardFPSEngine {
     }
 
     this.modeId = opts.modeId;
+    this.botDifficulty = opts.botDifficulty ?? this.settings.botDifficulty ?? 'regular';
     this.localTeam = opts.localTeam;
     this.localName = opts.localName;
     if (typeof opts.localPrestige === 'number') this.localPrestige = opts.localPrestige;
@@ -1066,7 +1073,7 @@ export class VanguardFPSEngine {
       peer.firingTimer = 0.08;
       const dist = Math.hypot(snap.x - this.playerPos.x, snap.z - this.playerPos.z);
       const w = WEAPON_BY_ID[snap.weaponId];
-      if (w) soundEngine.playGunshot(w.weaponClass, false, dist);
+      if (w) soundEngine.playGunshot(w.weaponClass, false, dist, w.id);
     }
     peer.lastUpdate = performance.now();
   }
@@ -1239,23 +1246,41 @@ export class VanguardFPSEngine {
   }
 
   private triggerCrouchOrSlide(isCurrentlySprinting: boolean): void {
-    if (!this.crouching && this.grounded && isCurrentlySprinting && this.slideTimer <= 0) {
+    const vx = this.playerVel.x;
+    const vz = this.playerVel.z;
+    const horizSpeed = Math.hypot(vx, vz);
+    const fastRun = horizSpeed > 4.6;
+    if (!this.crouching && this.grounded && (isCurrentlySprinting || fastRun) && this.slideTimer <= 0) {
       this.crouching = true;
-      this.slideTimer = 0.52;
+      this.slideTimer = 0.62;
       this.sprintToggled = false;
-      const vx = this.playerVel.x;
-      const vz = this.playerVel.z;
-      const speed = Math.hypot(vx, vz);
-      if (speed > 0.5) {
-        this.slideDirX = vx / speed;
-        this.slideDirZ = vz / speed;
+      this.adsToggled = false;
+      if (horizSpeed > 0.5) {
+        this.slideDirX = vx / horizSpeed;
+        this.slideDirZ = vz / horizSpeed;
       } else {
         this.slideDirX = -Math.sin(this.playerYaw);
         this.slideDirZ = -Math.cos(this.playerYaw);
       }
-      this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.08);
+      this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.14);
       soundEngine.playSlide();
-      gamepadManager.rumble(this.settings.controllerVibration, 0.22, 0.35, 140);
+      gamepadManager.rumble(this.settings.controllerVibration, 0.28, 0.42, 160);
+      // Kick up initial dust burst at feet when initiating slide
+      for (let i = 0; i < 4; i++) {
+        this.spawnSmokePuff(
+          this.playerPos.x + (Math.random() - 0.5) * 0.4,
+          this.playerPos.y + 0.12,
+          this.playerPos.z + (Math.random() - 0.5) * 0.4,
+          -this.slideDirX * (1.2 + Math.random() * 0.8) + (Math.random() - 0.5) * 0.6,
+          0.45 + Math.random() * 0.35,
+          -this.slideDirZ * (1.2 + Math.random() * 0.8) + (Math.random() - 0.5) * 0.6,
+          0.48,
+          0.22,
+          0.62,
+          0.32,
+          0xc8beae,
+        );
+      }
     } else {
       this.crouching = !this.crouching;
       if (!this.crouching) {
@@ -1432,8 +1457,9 @@ export class VanguardFPSEngine {
       } else if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && this.settings.sprintMode === 'toggle') {
         this.sprintToggled = !this.sprintToggled;
       } else if (e.code === 'KeyC' || e.code === 'ControlLeft') {
+        const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
         if (this.settings.crouchMode === 'hold') {
-          if (this.wasSprintingLastFrame && this.grounded && this.slideTimer <= 0) {
+          if ((this.wasSprintingLastFrame || horizSpeed > 4.6) && this.grounded && this.slideTimer <= 0) {
             this.triggerCrouchOrSlide(true);
           } else {
             this.crouching = true;
@@ -1643,7 +1669,7 @@ export class VanguardFPSEngine {
   }
 
   private fireLocalWeapon(): void {
-    const { weapon, stats } = this.getCurrentWeaponAndAttachments();
+    const { weapon, attachments, stats } = this.getCurrentWeaponAndAttachments();
     if (this.slotAmmo[this.activeSlot] <= 0) {
       this.startReload();
       return;
@@ -1657,9 +1683,13 @@ export class VanguardFPSEngine {
     this.slotAmmo[this.activeSlot] -= 1;
     this.fireCooldown = 60 / weapon.rpm;
     this.muzzleFlashTimer = 0.052;
-    if (this.settings.dynamicLighting) {
+    const hideMuzzleFlash = stats.suppressed || attachments.muzzle === 'flash_hider';
+    if (this.settings.dynamicLighting && !hideMuzzleFlash) {
       this.muzzleLight.visible = true;
-      this.muzzleLight.intensity = stats.suppressed ? 1.8 : 7.5;
+      this.muzzleLight.intensity = 7.5;
+    } else if (this.settings.dynamicLighting && stats.suppressed) {
+      this.muzzleLight.visible = true;
+      this.muzzleLight.intensity = 1.2;
     } else {
       this.muzzleLight.visible = false;
       this.muzzleLight.intensity = 0;
@@ -1669,6 +1699,8 @@ export class VanguardFPSEngine {
     if (this.timeSinceLastShot > 0.28) {
       this.burstShotIndex = 0;
     }
+    const bipodActive = attachments.grip === 'bipod' && this.crouching;
+    const bipodRecoilMult = bipodActive ? 0.65 : 1.0;
     let stepPitchDeg = stats.recoilVertical;
     let stepYawDeg = (Math.random() - 0.5) * stats.recoilHorizontal;
     const pat = weapon.recoilPattern;
@@ -1686,6 +1718,8 @@ export class VanguardFPSEngine {
       stepPitchDeg *= 0.94 + Math.random() * 0.12;
       stepYawDeg *= 0.92 + Math.random() * 0.16;
     }
+    stepPitchDeg *= bipodRecoilMult;
+    stepYawDeg *= bipodRecoilMult;
     this.burstShotIndex += 1;
     this.timeSinceLastShot = 0;
 
@@ -1704,7 +1738,7 @@ export class VanguardFPSEngine {
       this.cameraTrauma + (weapon.weaponClass === 'Sniper' || weapon.weaponClass === 'Shotgun' ? 0.32 : 0.1),
     );
 
-    soundEngine.playGunshot(weapon.weaponClass, stats.suppressed, 0);
+    soundEngine.playGunshot(weapon.weaponClass, stats.suppressed, 0, weapon.id);
 
     // Controller vibration pulse matched to weapon recoil weight
     if (this.settings.controllerVibration && this.controllerConnected) {
@@ -1750,7 +1784,7 @@ export class VanguardFPSEngine {
         0.55,
         0.13,
         0.44,
-        stats.suppressed ? 0.2 : 0.34,
+        hideMuzzleFlash ? 0.18 : 0.34,
         0xe2e6ea,
       );
     }
@@ -1767,14 +1801,16 @@ export class VanguardFPSEngine {
       );
       mesh.position.set(origin.x + dir.x * 0.8, origin.y + dir.y * 0.8, origin.z + dir.z * 0.8);
       this.scene.add(mesh);
+      const velocityMult = stats.muzzleVelocity / Math.max(1, weapon.muzzleVelocity);
+      const rocketSpeed = stats.muzzleVelocity * Math.max(0.75, Math.min(1.5, velocityMult));
       this.projectiles.push({
         mesh,
         x: mesh.position.x,
         y: mesh.position.y,
         z: mesh.position.z,
-        vx: dir.x * stats.muzzleVelocity,
-        vy: dir.y * stats.muzzleVelocity,
-        vz: dir.z * stats.muzzleVelocity,
+        vx: dir.x * rocketSpeed,
+        vy: dir.y * rocketSpeed,
+        vz: dir.z * rocketSpeed,
         life: 3.5,
         kind: 'rocket',
         ownerId: multiplayerNet.getLocalId(),
@@ -1790,9 +1826,15 @@ export class VanguardFPSEngine {
 
     // Hitscan pellets (1 for normal guns, 6-8 for shotguns)
     const steadyMult = this.localLoadout.perk3 === 'steady_aim' ? 0.75 : 1.0;
-    const spreadDeg = THREE.MathUtils.lerp(stats.hipSpread * steadyMult, stats.adsSpread, this.adsFactor);
+    const bipodSpreadMult = bipodActive ? 0.75 : 1.0;
+    const spreadDeg = THREE.MathUtils.lerp(
+      stats.hipSpread * steadyMult * bipodSpreadMult,
+      stats.adsSpread * bipodSpreadMult,
+      this.adsFactor,
+    );
     const spreadRad = THREE.MathUtils.degToRad(spreadDeg);
-    const rangeMult = stats.rangeFalloffStart / Math.max(1, weapon.rangeFalloffStart);
+    const velocityBonus = Math.max(0.9, Math.min(1.25, stats.muzzleVelocity / Math.max(1, weapon.muzzleVelocity)));
+    const rangeMult = (stats.rangeFalloffStart / Math.max(1, weapon.rangeFalloffStart)) * velocityBonus;
 
     let bestMarker: 'none' | 'hit' | 'headshot' | 'kill' = 'none';
 
@@ -2574,7 +2616,7 @@ export class VanguardFPSEngine {
   }
 
   private updateLocalPlayer(simDt: number, realDt: number, gp: GamepadActionState): void {
-    const { weapon, stats } = this.getCurrentWeaponAndAttachments();
+    const { weapon, attachments, stats } = this.getCurrentWeaponAndAttachments();
 
     if (!this.playerAlive) {
       if (this.modeId !== 'snd') {
@@ -2699,7 +2741,12 @@ export class VanguardFPSEngine {
 
     // Controller-Only Rotational + Slowdown Aim Assist & Right-Stick Look
     let aimAssistSlowdown = 1.0;
-    if (gp.connected && this.activeInputDevice !== 'kbm') {
+    const hasStickLook = Math.abs(gp.lookX) > 0.001 || Math.abs(gp.lookY) > 0.001;
+    const hasStickMove = Math.hypot(gp.moveX, gp.moveY) > 0.08;
+    if (gp.connected && (hasStickLook || hasStickMove)) {
+      this.activeInputDevice = gp.deviceKind;
+    }
+    if (gp.connected && (hasStickLook || this.activeInputDevice !== 'kbm')) {
       const eyeHeightNow = THREE.MathUtils.lerp(1.58, 1.12, this.crouchLerp);
       const eyePos: Vec3 = {
         x: this.playerPos.x,
@@ -2727,8 +2774,7 @@ export class VanguardFPSEngine {
           }
         });
 
-        const isMovingOrAiming =
-          Math.hypot(gp.moveX, gp.moveY) > 0.08 || Math.hypot(gp.lookX, gp.lookY) > 0.05;
+        const isMovingOrAiming = hasStickMove || hasStickLook;
         const aa = gamepadManager.computeAimAssistDelta({
           eyePos,
           playerYaw: this.playerYaw,
@@ -2747,7 +2793,7 @@ export class VanguardFPSEngine {
         aimAssistSlowdown = aa.slowdownFactor;
       }
 
-      if (Math.abs(gp.lookX) > 0.001 || Math.abs(gp.lookY) > 0.001) {
+      if (hasStickLook) {
         const gpSensX = 2.65 * (this.settings.controllerSensX ?? 1.5);
         const gpSensY = 2.15 * (this.settings.controllerSensY ?? 1.3);
         const gpAdsScale = THREE.MathUtils.lerp(1, this.settings.controllerAdsMult ?? 0.65, this.adsFactor);
@@ -2805,11 +2851,26 @@ export class VanguardFPSEngine {
 
     if (this.slideTimer > 0) {
       this.slideTimer = Math.max(0, this.slideTimer - simDt);
-      const slideFrac = this.slideTimer / 0.52;
-      const slideSpeed = THREE.MathUtils.lerp(3.6, 10.2, slideFrac) * (baseMoveSpeed / 5.4);
+      const slideFrac = this.slideTimer / 0.62;
+      const slideSpeed = THREE.MathUtils.lerp(3.6, 11.2, slideFrac) * (baseMoveSpeed / 5.4);
       this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, this.slideDirX * slideSpeed, 14, simDt);
       this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, this.slideDirZ * slideSpeed, 14, simDt);
-      this.leanLerp = THREE.MathUtils.damp(this.leanLerp, -1.15, 12, realDt);
+      this.leanLerp = THREE.MathUtils.damp(this.leanLerp, -1.9, 13, realDt);
+      if (Math.random() < simDt * 18) {
+        this.spawnSmokePuff(
+          this.playerPos.x + (Math.random() - 0.5) * 0.32,
+          this.playerPos.y + 0.1,
+          this.playerPos.z + (Math.random() - 0.5) * 0.32,
+          -this.slideDirX * 0.8 + (Math.random() - 0.5) * 0.4,
+          0.35 + Math.random() * 0.2,
+          -this.slideDirZ * 0.8 + (Math.random() - 0.5) * 0.4,
+          0.4,
+          0.18,
+          0.52,
+          0.26,
+          0xc8beae,
+        );
+      }
       if (
         this.slideTimer <= 0 &&
         this.settings.crouchMode === 'hold' &&
@@ -2932,7 +2993,7 @@ export class VanguardFPSEngine {
     this.adsFactor = THREE.MathUtils.damp(this.adsFactor, adsTarget, adsRate, realDt);
 
     const targetFov = THREE.MathUtils.lerp(
-      this.settings.fov + (isSprinting ? 5 : this.slideTimer > 0 ? 7 : 0),
+      this.settings.fov + (isSprinting ? 5 : this.slideTimer > 0 ? 8 : 0),
       stats.adsZoomFov,
       this.adsFactor,
     );
@@ -2943,7 +3004,7 @@ export class VanguardFPSEngine {
 
     // Crouch / Slide eye height interpolation
     this.crouchLerp = THREE.MathUtils.damp(this.crouchLerp, this.crouching ? 1 : 0, 14, realDt);
-    const eyeHeight = THREE.MathUtils.lerp(1.58, this.slideTimer > 0 ? 0.96 : 1.12, this.crouchLerp);
+    const eyeHeight = THREE.MathUtils.lerp(1.58, this.slideTimer > 0 ? 0.84 : 1.12, this.crouchLerp);
 
     // Camera trauma shake scaled by settings.screenShakeScale
     const shakeScale = Math.max(0, Math.min(1, this.settings.screenShakeScale ?? 1));
@@ -2952,7 +3013,7 @@ export class VanguardFPSEngine {
     const shakeY = (Math.random() - 0.5) * shake;
 
     this.camera.position.set(this.playerPos.x, this.playerPos.y + eyeHeight, this.playerPos.z);
-    this.camera.rotation.set(this.playerPitch + shakeX, this.playerYaw + shakeY, this.leanLerp * 0.06);
+    this.camera.rotation.set(this.playerPitch + shakeX, this.playerYaw + shakeY, this.leanLerp * 0.064);
 
     // Viewmodel positioning: Hip -> ADS optic center alignment + walk bob + strafe tilt + mouse sway + sprint cant + melee lunge
     this.recoilKickPos = THREE.MathUtils.damp(this.recoilKickPos, 0, 16, realDt);
@@ -2967,12 +3028,20 @@ export class VanguardFPSEngine {
     this.weaponSwayY = THREE.MathUtils.damp(this.weaponSwayY, 0, 11, realDt);
     this.sprintBlend = THREE.MathUtils.damp(this.sprintBlend, isSprinting && !this.isReloading ? 1 : 0, 10, realDt);
 
+    const activeOptic = attachments.optic;
+    const isMagnifiedScope = activeOptic === 'acog' || activeOptic === 'sniper_8x' || activeOptic === 'thermal';
+    // Hide 3D viewmodel when looking fully through magnified scope overlay so the optic is 100% unobstructed
+    this.weaponHolder.visible = !(isMagnifiedScope && this.adsFactor > 0.72);
+
     const hipX = 0.22;
     const hipY = -0.19;
     const hipZ = -0.40;
     const adsX = 0.0;
-    const adsY = -(weapon.geometry.bodyHeight * 0.5 + 0.042);
-    const adsZ = -0.28;
+    const adsY =
+      activeOptic === 'iron'
+        ? -(weapon.geometry.bodyHeight * 0.5 + 0.028)
+        : -(weapon.geometry.bodyHeight * 0.5 + 0.044);
+    const adsZ = activeOptic === 'iron' ? -0.30 : -0.27;
 
     const bobScale =
       (1 - this.adsFactor * 0.8) * (isMoving && this.grounded && this.slideTimer <= 0 ? 1 : 0.12) * shakeScale;
@@ -2998,7 +3067,7 @@ export class VanguardFPSEngine {
       meleeRotZ = swing * 0.58;
     }
 
-    const slideCant = this.slideTimer > 0 ? 0.22 : 0;
+    const slideCant = this.slideTimer > 0 ? 0.38 : 0;
 
     this.weaponHolder.position.set(
       THREE.MathUtils.lerp(hipX, adsX, this.adsFactor) + bobX + this.weaponSwayX - this.sprintBlend * 0.05 + meleeX,
@@ -3011,16 +3080,17 @@ export class VanguardFPSEngine {
       this.weaponStrafeRoll + this.sprintBlend * 0.22 + slideCant + meleeRotZ,
     );
 
-    // Muzzle flash star sprite & dynamic light fade (respects settings.dynamicLighting)
+    // Muzzle flash star sprite & dynamic light fade (respects settings.dynamicLighting, suppressor & flash_hider)
+    const hideMuzzleFlash = stats.suppressed || attachments.muzzle === 'flash_hider';
     if (this.muzzleFlashTimer > 0) {
       this.muzzleFlashTimer -= realDt;
       if (this.viewModel) {
-        this.viewModel.muzzleFlashMesh.visible = !stats.suppressed;
+        this.viewModel.muzzleFlashMesh.visible = !hideMuzzleFlash && this.weaponHolder.visible;
         this.viewModel.muzzleFlashMesh.rotation.z = Math.random() * Math.PI * 2;
         const flashScale = 0.85 + Math.random() * 0.45;
         this.viewModel.muzzleFlashMesh.scale.setScalar(flashScale);
       }
-      if (this.settings.dynamicLighting) {
+      if (this.settings.dynamicLighting && !hideMuzzleFlash) {
         this.muzzleLight.visible = true;
         this.muzzleLight.intensity = Math.max(0, this.muzzleLight.intensity * Math.exp(-realDt * 24));
       } else {
@@ -3094,7 +3164,12 @@ export class VanguardFPSEngine {
         targets,
         nowSec,
         graceActive,
+        this.botDifficulty,
       );
+
+      const { attachments: localAttachments } = this.getCurrentWeaponAndAttachments();
+      const thermalActive = localAttachments.optic === 'thermal' && this.adsFactor > 0.72;
+      const isEnemyBot = this.modeId === 'ffa' || bot.team !== this.localTeam;
 
       if (avatar) {
         avatar.root.visible = true;
@@ -3104,16 +3179,38 @@ export class VanguardFPSEngine {
         const botSpeed = Math.hypot(bot.x - prevBotX, bot.z - prevBotZ) / Math.max(0.001, simDt);
         avatar.updateAnimation(simDt, botSpeed);
         avatar.muzzleFlash.visible = nowSec - bot.lastFireTime < 0.06;
-        // Brief emissive hit flash on head/body
-        (avatar.headMesh.material as THREE.MeshStandardMaterial).emissive.setHex(
-          bot.hitFlashTimer > 0 ? 0xffffff : 0x000000,
-        );
+        // Hit flash or Thermal FLIR enemy heat signature highlight
+        const headMat = avatar.headMesh.material as THREE.MeshStandardMaterial;
+        if (bot.hitFlashTimer > 0) {
+          headMat.emissive.setHex(0xffffff);
+          headMat.emissiveIntensity = 1.0;
+        } else if (thermalActive && isEnemyBot) {
+          headMat.emissive.setHex(0xff7b1a);
+          headMat.emissiveIntensity = 1.25;
+        } else {
+          headMat.emissive.setHex(0x000000);
+          headMat.emissiveIntensity = 1.0;
+        }
+        avatar.bodyGroup.traverse((child) => {
+          if ((child as THREE.Mesh).isMesh && child !== avatar.headMesh && child !== avatar.muzzleFlash) {
+            const m = (child as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+            if (m && m.emissive) {
+              if (thermalActive && isEnemyBot) {
+                m.emissive.setHex(0xff6a00);
+                m.emissiveIntensity = 1.15;
+              } else if (m.emissive.getHex() === 0xff6a00) {
+                m.emissive.setHex(0x000000);
+                m.emissiveIntensity = 1.0;
+              }
+            }
+          }
+        });
       }
 
       if (shot) {
         const distToPlayer = Math.hypot(bot.x - this.playerPos.x, bot.z - this.playerPos.z);
         if (distToPlayer < 48) {
-          soundEngine.playGunshot(shot.weapon.weaponClass, false, distToPlayer);
+          soundEngine.playGunshot(shot.weapon.weaponClass, false, distToPlayer, shot.weapon.id);
         }
 
         // Resolve bot bullet hitscan
@@ -3131,8 +3228,12 @@ export class VanguardFPSEngine {
           if (pHit) {
             wallDist = pHit.dist;
             hitSomething = true;
-            // Balanced bot damage (0.58x arcade scaling so player has tactical response window)
-            const dmg = Math.max(6, Math.round(computeShotDamage(shot.weapon, pHit.dist, false) * 0.58));
+            // Balanced bot damage scaled by selected BotDifficulty
+            const diffProfile = getBotDifficultyProfile(this.botDifficulty);
+            const dmg = Math.max(
+              5,
+              Math.round(computeShotDamage(shot.weapon, pHit.dist, false) * 0.58 * diffProfile.damageMult),
+            );
             this.damageLocalPlayer(dmg, bot.name, bot.team, shot.weapon.name, pHit.headshot, {
               x: bot.x,
               y: bot.y + 1.5,
@@ -3617,7 +3718,7 @@ export class VanguardFPSEngine {
   }
 
   private buildHudSnapshot(): HudSnapshot {
-    const { weapon, stats } = this.getCurrentWeaponAndAttachments();
+    const { weapon, attachments, stats } = this.getCurrentWeaponAndAttachments();
     const lethalDef = LETHAL_OPTIONS.find((l) => l.id === this.localLoadout.lethal);
     const tacDef = TACTICAL_OPTIONS.find((t) => t.id === this.localLoadout.tactical);
     const nowMs = performance.now();
@@ -3749,6 +3850,9 @@ export class VanguardFPSEngine {
       isAds: this.adsFactor > 0.5,
       adsFactor: this.adsFactor,
       adsZoomFov: stats.adsZoomFov,
+      activeOptic: attachments.optic,
+      isSliding: this.slideTimer > 0,
+      isCrouching: this.crouching,
       crosshairSpread: spreadPx,
       lethalCount: this.lethalCount,
       lethalName: lethalDef?.name ?? 'Frag',

@@ -276,6 +276,7 @@ export type ResponseCurve = 'linear' | 'standard' | 'dynamic';
 export type ControllerLayout = 'default' | 'tactical' | 'bumper_jumper';
 export type InputToggleMode = 'hold' | 'toggle';
 export type InputDeviceKind = 'kbm' | 'xbox' | 'playstation' | 'generic';
+export type BotDifficulty = 'recruit' | 'regular' | 'hardened' | 'veteran';
 
 export interface GraphicsSettings {
   resolutionScale: number; // 0.5 - 2.0
@@ -332,6 +333,7 @@ export interface GameplaySettings {
   dynamicCrosshair: boolean;
   screenShakeScale: number; // 0 - 1
   showPrestigeBadge: boolean;
+  botDifficulty: BotDifficulty;
 }
 
 export interface GameSettings
@@ -447,6 +449,9 @@ export interface HudSnapshot {
   isAds: boolean;
   adsFactor: number;
   adsZoomFov: number;
+  activeOptic: OpticId;
+  isSliding: boolean;
+  isCrouching: boolean;
   crosshairSpread: number; // pixels
   lethalCount: number;
   lethalName: string;

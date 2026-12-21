@@ -398,6 +398,35 @@ export class GamepadManager {
   private prevButtons: boolean[] = new Array(20).fill(false);
   private activeGamepadIndex: number | null = null;
 
+  constructor() {
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('gamepadconnected', (e: Event) => {
+        const gpEvent = e as GamepadEvent;
+        if (gpEvent.gamepad && gpEvent.gamepad.buttons.length >= 8) {
+          this.activeGamepadIndex = gpEvent.gamepad.index;
+        }
+      });
+      window.addEventListener('gamepaddisconnected', (e: Event) => {
+        const gpEvent = e as GamepadEvent;
+        if (gpEvent.gamepad && this.activeGamepadIndex === gpEvent.gamepad.index) {
+          this.activeGamepadIndex = null;
+          this.prevButtons.fill(false);
+        }
+      });
+    }
+  }
+
+  private hasRawActivity(gp: Gamepad): boolean {
+    for (let i = 0; i < Math.min(4, gp.axes.length); i++) {
+      if (Math.abs(gp.axes[i] ?? 0) > 0.18) return true;
+    }
+    for (let i = 0; i < Math.min(18, gp.buttons.length); i++) {
+      const b = gp.buttons[i];
+      if (b && (b.pressed || b.value > 0.2)) return true;
+    }
+    return false;
+  }
+
   private getActiveGamepad(): Gamepad | null {
     if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
       return null;
@@ -409,6 +438,20 @@ export class GamepadManager {
       return null;
     }
 
+    // 1. Always prefer whichever connected gamepad currently has real stick/button activity
+    //    (prevents locking onto a phantom HID / gyro / virtual device sitting in slot 0!)
+    for (let i = 0; i < pads.length; i++) {
+      const gp = pads[i];
+      if (gp && gp.connected && gp.buttons.length >= 6 && this.hasRawActivity(gp)) {
+        if (this.activeGamepadIndex !== i) {
+          this.activeGamepadIndex = i;
+          this.prevButtons.fill(false);
+        }
+        return gp;
+      }
+    }
+
+    // 2. Keep current active pad if still connected
     if (this.activeGamepadIndex !== null) {
       const current = pads[this.activeGamepadIndex];
       if (current && current.connected) {
@@ -417,9 +460,19 @@ export class GamepadManager {
       this.activeGamepadIndex = null;
     }
 
+    // 3. Prefer a 'standard' mapped controller with >= 10 buttons
     for (let i = 0; i < pads.length; i++) {
       const gp = pads[i];
-      if (gp && gp.connected) {
+      if (gp && gp.connected && gp.mapping === 'standard' && gp.buttons.length >= 10) {
+        this.activeGamepadIndex = i;
+        return gp;
+      }
+    }
+
+    // 4. Fallback to any connected gamepad with buttons
+    for (let i = 0; i < pads.length; i++) {
+      const gp = pads[i];
+      if (gp && gp.connected && gp.buttons.length >= 4) {
         this.activeGamepadIndex = i;
         return gp;
       }
@@ -459,13 +512,21 @@ export class GamepadManager {
     const dzRight = settings?.controllerDeadzoneRight ?? 0.1;
 
     const leftStick = applyRadialStick(gp.axes[0] ?? 0, gp.axes[1] ?? 0, dzLeft, 'linear');
-    const rightStick = applyRadialStick(gp.axes[2] ?? 0, gp.axes[3] ?? 0, dzRight, curve);
+    // Standard right stick is axes[2], axes[3]; some non-standard controllers put right stick on [2, 5] or [3, 4]
+    const rx = gp.axes[2] ?? 0;
+    const ry = gp.axes[3] ?? 0;
+    const rightStick = applyRadialStick(rx, ry, dzRight, curve);
 
     const map = getButtonMap(layout);
     const currButtons: boolean[] = new Array(20).fill(false);
     for (let i = 0; i < Math.min(20, gp.buttons.length); i++) {
       const isTrigger = i === 6 || i === 7;
-      currButtons[i] = this.readButton(gp, i, isTrigger ? 0.2 : 0.5);
+      currButtons[i] = this.readButton(gp, i, isTrigger ? 0.12 : 0.45);
+    }
+    // Non-standard Bluetooth/Linux controllers sometimes expose LT/RT on axes 4/5 (-1..+1)
+    if (gp.mapping !== 'standard' && gp.axes.length >= 6) {
+      if (!currButtons[6] && (gp.axes[4] ?? -1) > -0.65) currButtons[6] = true;
+      if (!currButtons[7] && (gp.axes[5] ?? -1) > -0.65) currButtons[7] = true;
     }
 
     const isHeld = (idx: number) => Boolean(currButtons[idx]);

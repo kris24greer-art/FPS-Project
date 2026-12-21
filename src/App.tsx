@@ -8,10 +8,12 @@ import { SettingsModal } from './components/SettingsModal';
 import { DEFAULT_LOADOUTS } from './data/weapons';
 import { soundEngine } from './game/audio';
 import { CareerMatchEvent, MatchCareerDelta, VanguardFPSEngine } from './game/engine';
+import { gamepadManager } from './game/gamepad';
 import { multiplayerNet } from './game/network';
 import { applyXpGain, canEnterPrestige, enterPrestige } from './game/progression';
 import {
   AppScreen,
+  BotDifficulty,
   CareerProfile,
   GameModeId,
   GameSettings,
@@ -78,11 +80,14 @@ export default function App() {
     xp: profile.xp,
   });
 
+  const botDifficulty: BotDifficulty = settings.botDifficulty ?? 'regular';
+
   const latestStateRef = useRef({
     screen,
     selectedMapId,
     selectedModeId,
     botCount,
+    botDifficulty,
     localTeam,
     callsign,
     loadouts,
@@ -93,6 +98,7 @@ export default function App() {
     selectedMapId,
     selectedModeId,
     botCount,
+    botDifficulty,
     localTeam,
     callsign,
     loadouts,
@@ -137,12 +143,13 @@ export default function App() {
   }, [screen]);
 
   const deployMatch = useCallback(
-    (override?: { mapId?: string; modeId?: GameModeId; botCount?: number }) => {
+    (override?: { mapId?: string; modeId?: GameModeId; botCount?: number; botDifficulty?: BotDifficulty }) => {
       const st = latestStateRef.current;
       const curProfile = profileRef.current;
       const mapId = override?.mapId ?? st.selectedMapId;
       const modeId = override?.modeId ?? st.selectedModeId;
       const bots = override?.botCount ?? st.botCount;
+      const difficulty = override?.botDifficulty ?? st.botDifficulty;
       const activeLoadout = st.loadouts[st.activeLoadoutIndex] ?? st.loadouts[0];
 
       // Record match start rank/XP for post-match XP summary fill bar
@@ -166,6 +173,7 @@ export default function App() {
         mapId,
         modeId,
         botCount: bots,
+        botDifficulty: difficulty,
         localTeam: st.localTeam,
         localName: st.callsign || 'OPERATOR',
         loadout: activeLoadout,
@@ -282,13 +290,25 @@ export default function App() {
         setSelectedMapId(sync.mapId);
         setSelectedModeId(sync.modeId);
         setBotCount(sync.botCount);
+        if (sync.botDifficulty) {
+          setSettings((prev) => {
+            const next = { ...prev, botDifficulty: sync.botDifficulty! };
+            engineRef.current?.applySettings(next);
+            return next;
+          });
+        }
         setLobbyPlayers(sync.players);
         const me = sync.players.find((p) => p.id === multiplayerNet.getLocalId());
         if (me) setLocalTeam(me.team);
         engineRef.current?.loadMap(sync.mapId);
       },
       onStartMatch: (cfg) => {
-        deployMatch({ mapId: cfg.mapId, modeId: cfg.modeId, botCount: cfg.botCount });
+        deployMatch({
+          mapId: cfg.mapId,
+          modeId: cfg.modeId,
+          botCount: cfg.botCount,
+          botDifficulty: cfg.botDifficulty,
+        });
       },
       onRemoteState: (snap) => engineRef.current?.handleRemoteSnapshot(snap),
       onHitEvent: (ev) => engineRef.current?.handleRemoteHitEvent(ev),
@@ -429,6 +449,7 @@ export default function App() {
       selectedMapId,
       selectedModeId,
       botCount,
+      botDifficulty,
     );
     setRoomCode(code);
     setScreen('lobby');
@@ -460,6 +481,14 @@ export default function App() {
     if (isHost) multiplayerNet.updateHostLobbyConfig({ botCount: count });
   };
 
+  const handleBotDifficultyChange = (difficulty: BotDifficulty) => {
+    const nextSettings: GameSettings = { ...settings, botDifficulty: difficulty };
+    setSettings(nextSettings);
+    saveSettings(nextSettings);
+    engineRef.current?.applySettings(nextSettings);
+    if (isHost) multiplayerNet.updateHostLobbyConfig({ botDifficulty: difficulty });
+  };
+
   const handleSwitchTeam = (team: TeamId) => {
     setLocalTeam(team);
     multiplayerNet.requestTeamSwitch(team);
@@ -480,11 +509,28 @@ export default function App() {
     setScreen('title');
   };
 
-  const handleResume = () => {
+  const handleResume = useCallback(() => {
     engineRef.current?.setPaused(false);
     setScreen('playing');
     engineRef.current?.requestPointerLock();
-  };
+  }, []);
+
+  // Allow controller Start/Menu or A/Cross to resume cleanly while paused
+  useEffect(() => {
+    if (screen !== 'paused' || settingsOpen) return;
+    let rafId = 0;
+    const armedAt = performance.now() + 260;
+    const pollPause = () => {
+      const gp = gamepadManager.poll(settings);
+      if (gp.connected && performance.now() >= armedAt && (gp.pausePressed || gp.jumpPressed)) {
+        handleResume();
+        return;
+      }
+      rafId = requestAnimationFrame(pollPause);
+    };
+    rafId = requestAnimationFrame(pollPause);
+    return () => cancelAnimationFrame(rafId);
+  }, [screen, settingsOpen, settings, handleResume]);
 
   const handleExitToMenu = () => {
     engineRef.current?.setTourMode();
@@ -593,6 +639,7 @@ export default function App() {
           selectedMapId={selectedMapId}
           selectedModeId={selectedModeId}
           botCount={botCount}
+          botDifficulty={botDifficulty}
           profile={profile}
           showPrestigeBadge={showPrestigeBadge}
           unlockAllPrivate={unlockAllPrivate}
@@ -600,6 +647,7 @@ export default function App() {
           onSelectMap={handleSelectMap}
           onSelectMode={handleSelectMode}
           onBotCountChange={handleBotCountChange}
+          onBotDifficultyChange={handleBotDifficultyChange}
           onSwitchTeam={handleSwitchTeam}
           onStartMatch={handleStartFromLobby}
           onOpenArmory={() => {

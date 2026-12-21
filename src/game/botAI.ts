@@ -1,7 +1,65 @@
 import { MapLayoutData } from '../data/maps';
 import { WEAPON_BY_ID } from '../data/weapons';
-import { GameModeId, TeamId, Vec3, WeaponDef } from '../types/game';
+import { BotDifficulty, GameModeId, TeamId, Vec3, WeaponDef } from '../types/game';
 import { hasLineOfSight, MatchModeState, resolveCylinderCollisions } from './rules';
+
+export interface BotDifficultyProfile {
+  id: BotDifficulty;
+  label: string;
+  desc: string;
+  spreadMult: number;
+  warmupMult: number;
+  cadenceMult: number;
+  damageMult: number;
+  speedMult: number;
+}
+
+export const BOT_DIFFICULTY_PROFILES: Record<BotDifficulty, BotDifficultyProfile> = {
+  recruit: {
+    id: 'recruit',
+    label: 'Recruit',
+    desc: 'Relaxed bots with wider spread and slower reactions.',
+    spreadMult: 1.95,
+    warmupMult: 1.75,
+    cadenceMult: 1.45,
+    damageMult: 0.36,
+    speedMult: 0.86,
+  },
+  regular: {
+    id: 'regular',
+    label: 'Regular',
+    desc: 'Balanced classic arcade gunfights.',
+    spreadMult: 1.0,
+    warmupMult: 1.0,
+    cadenceMult: 1.0,
+    damageMult: 0.58,
+    speedMult: 1.0,
+  },
+  hardened: {
+    id: 'hardened',
+    label: 'Hardened',
+    desc: 'Sharp tactical bots that flank and punish open lanes.',
+    spreadMult: 0.65,
+    warmupMult: 0.62,
+    cadenceMult: 0.82,
+    damageMult: 0.78,
+    speedMult: 1.08,
+  },
+  veteran: {
+    id: 'veteran',
+    label: 'Veteran',
+    desc: 'Elite competitive bots with rapid target lock and lethal bursts.',
+    spreadMult: 0.4,
+    warmupMult: 0.38,
+    cadenceMult: 0.68,
+    damageMult: 0.98,
+    speedMult: 1.15,
+  },
+};
+
+export function getBotDifficultyProfile(difficulty?: BotDifficulty): BotDifficultyProfile {
+  return BOT_DIFFICULTY_PROFILES[difficulty ?? 'regular'] ?? BOT_DIFFICULTY_PROFILES.regular;
+}
 
 export type BotArchetype = 'rusher' | 'anchor' | 'overwatch';
 
@@ -148,7 +206,9 @@ export function stepBotAI(
   targets: CombatTarget[],
   nowSec: number,
   gracePeriodActive: boolean,
+  difficulty: BotDifficulty = 'regular',
 ): BotShotEvent | null {
+  const diff = getBotDifficultyProfile(difficulty);
   if (!bot.alive) {
     if (bot.koTimer > 0) {
       bot.koTimer = Math.max(0, bot.koTimer - dt);
@@ -298,20 +358,21 @@ export function stepBotAI(
     }
 
     bot.ammoInMag -= 1;
-    // Slightly paced arcade bot RPM so gunfights feel tense & fair
+    // Slightly paced arcade bot RPM scaled by BotDifficulty
     const baseInterval = 60 / weapon.rpm;
-    bot.fireCooldown = Math.max(baseInterval * 1.45, 0.16);
+    bot.fireCooldown = Math.max(baseInterval * 1.45 * diff.cadenceMult, 0.11);
     bot.lastFireTime = nowSec;
 
-    // Calculate aim direction with archetype-based angular spread
+    // Calculate aim direction with archetype & difficulty angular spread
     const targetPos: Vec3 = { x: bestTarget.x, y: bestTarget.y + 1.25, z: bestTarget.z };
     const dx = targetPos.x - botEye.x;
     const dy = targetPos.y - botEye.y;
     const dz = targetPos.z - botEye.z;
     const dist = Math.max(0.01, Math.hypot(dx, dy, dz));
 
-    const spreadRad =
+    const baseSpreadRad =
       bot.archetype === 'overwatch' ? 0.032 : bot.archetype === 'anchor' ? 0.048 : 0.064;
+    const spreadRad = baseSpreadRad * diff.spreadMult;
     const sx = (Math.random() - 0.5) * spreadRad;
     const sy = (Math.random() - 0.5) * spreadRad;
     const sz = (Math.random() - 0.5) * spreadRad;

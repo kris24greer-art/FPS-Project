@@ -14,9 +14,16 @@ import {
 import { MAP_BY_ID, MAP_REGISTRY } from '../data/maps';
 import { GAME_MODES } from '../data/weapons';
 import { soundEngine } from '../game/audio';
-import { CareerProfile, GameModeId, LobbyPlayer, MapSize, TeamId } from '../types/game';
+import { BotDifficulty, CareerProfile, GameModeId, LobbyPlayer, MapSize, TeamId } from '../types/game';
 import { PrestigeBadge } from './PrestigeEmblem';
 import { MapThumbnailSvg, VanguardEmblem } from './TitleEmblem';
+
+const BOT_DIFFICULTY_OPTIONS: { id: BotDifficulty; label: string; desc: string }[] = [
+  { id: 'recruit', label: 'Recruit', desc: 'Forgiving aim & slower reaction' },
+  { id: 'regular', label: 'Regular', desc: 'Balanced classic tactical pace' },
+  { id: 'hardened', label: 'Hardened', desc: 'Tighter bursts & sharper flanks' },
+  { id: 'veteran', label: 'Veteran', desc: 'Lethal aim & aggressive pressure' },
+];
 
 interface LobbyViewProps {
   roomCode: string;
@@ -29,6 +36,7 @@ interface LobbyViewProps {
   selectedMapId: string;
   selectedModeId: GameModeId;
   botCount: number;
+  botDifficulty: BotDifficulty;
   profile: CareerProfile;
   showPrestigeBadge: boolean;
   unlockAllPrivate: boolean;
@@ -36,6 +44,7 @@ interface LobbyViewProps {
   onSelectMap: (mapId: string) => void;
   onSelectMode: (modeId: GameModeId) => void;
   onBotCountChange: (count: number) => void;
+  onBotDifficultyChange: (difficulty: BotDifficulty) => void;
   onSwitchTeam: (team: TeamId) => void;
   onStartMatch: () => void;
   onOpenArmory: () => void;
@@ -55,6 +64,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
   selectedMapId,
   selectedModeId,
   botCount,
+  botDifficulty,
   profile,
   showPrestigeBadge,
   unlockAllPrivate,
@@ -62,6 +72,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
   onSelectMap,
   onSelectMode,
   onBotCountChange,
+  onBotDifficultyChange,
   onSwitchTeam,
   onStartMatch,
   onOpenArmory,
@@ -348,6 +359,38 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
               onChange={(e) => onBotCountChange(Number(e.target.value))}
               className="w-full"
             />
+            <div className="pt-2 mt-1 border-t border-white/10 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-semibold text-slate-300 uppercase tracking-wider">Bot Difficulty</span>
+                <span className="text-amber-300 font-mono-num uppercase">{botDifficulty}</span>
+              </div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {BOT_DIFFICULTY_OPTIONS.map((opt) => {
+                  const active = botDifficulty === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={!isHost}
+                      title={opt.desc}
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        onBotDifficultyChange(opt.id);
+                      }}
+                      className={`py-1.5 px-1 rounded border text-[11px] font-bold uppercase tracking-wider transition-colors ${
+                        isHost ? 'cursor-pointer' : 'cursor-default opacity-80'
+                      } ${
+                        active
+                          ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                          : 'bg-[#121722] border-white/10 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
 
           {/* Primary Deploy CTA */}
