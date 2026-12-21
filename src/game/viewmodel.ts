@@ -9,6 +9,10 @@ export interface BuiltWeaponModel {
   muzzlePoint: THREE.Vector3;
   muzzleFlashMesh: THREE.Object3D;
   ejectionPoint: THREE.Vector3;
+  /** Exact ADS Y alignment computed from mounted 3D GLB top rail (box.max.y). */
+  adsOffsetY?: number;
+  /** Exact ADS Z offset computed from mounted 3D GLB rear stock (box.max.z) to prevent camera near-plane clipping. */
+  adsOffsetZ?: number;
   dispose: () => void;
 }
 
@@ -1172,6 +1176,20 @@ export function buildWeaponViewmodel(
 
   const ejectionPoint = new THREE.Vector3(g.bodyWidth * 0.62, g.bodyHeight * 0.24, -0.02);
 
+  const modelHandle: BuiltWeaponModel = {
+    root,
+    muzzlePoint,
+    muzzleFlashMesh: muzzleFlashGroup,
+    ejectionPoint,
+    dispose: () => {
+      disposed = true;
+      glbDispose?.();
+      glbDispose = null;
+      geometries.forEach((geo) => geo.dispose());
+      materials.forEach((mat) => mat.dispose());
+    },
+  };
+
   // If a sculpted 3D weapon GLB exists in manifest (`public/assets/models/weapons/<id>.glb`),
   // mount it cleanly while preserving the muzzle flash and first-person gloved arms!
   let disposed = false;
@@ -1191,21 +1209,19 @@ export function buildWeaponViewmodel(
         child.visible = false;
       }
       root.add(fitted.group);
+
+      // Measure exact mounted GLB bounds so ADS aligns cleanly right over the top rail
+      // and keeps the rear buttstock safely ahead of the camera near-clip plane!
+      fitted.group.updateMatrixWorld(true);
+      const glbBox = new THREE.Box3().setFromObject(fitted.group);
+      if (Number.isFinite(glbBox.max.y) && Number.isFinite(glbBox.max.z)) {
+        modelHandle.adsOffsetY = -(glbBox.max.y + 0.018);
+        modelHandle.adsOffsetZ = -Math.max(0.38, glbBox.max.z + 0.16);
+      }
+
       options.onGlbMounted?.();
     });
   }
 
-  return {
-    root,
-    muzzlePoint,
-    muzzleFlashMesh: muzzleFlashGroup,
-    ejectionPoint,
-    dispose: () => {
-      disposed = true;
-      glbDispose?.();
-      glbDispose = null;
-      geometries.forEach((geo) => geo.dispose());
-      materials.forEach((mat) => mat.dispose());
-    },
-  };
+  return modelHandle;
 }

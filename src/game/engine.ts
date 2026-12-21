@@ -3055,11 +3055,21 @@ export class VanguardFPSEngine {
     const hipY = -0.19;
     const hipZ = -0.40;
     const adsX = 0.0;
-    const adsY =
+    const fallbackAdsY =
       activeOptic === 'iron'
         ? -(weapon.geometry.bodyHeight * 0.5 + 0.028)
         : -(weapon.geometry.bodyHeight * 0.5 + 0.044);
-    const adsZ = activeOptic === 'iron' ? -0.30 : -0.27;
+    const opticLift = activeOptic === 'iron' ? 0 : -0.012;
+    const adsY =
+      this.viewModel?.adsOffsetY !== undefined
+        ? this.viewModel.adsOffsetY + opticLift
+        : fallbackAdsY;
+    const adsZ =
+      this.viewModel?.adsOffsetZ !== undefined
+        ? this.viewModel.adsOffsetZ
+        : activeOptic === 'iron'
+        ? -0.34
+        : -0.32;
 
     const bobScale =
       (1 - this.adsFactor * 0.85) * (isMoving && this.grounded && this.slideTimer <= 0 ? 1 : 0.12) * shakeScale;

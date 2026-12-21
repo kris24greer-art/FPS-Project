@@ -258,30 +258,48 @@ export function stepBotAI(
   const baseSpeed =
     bot.archetype === 'rusher' ? 5.9 : bot.archetype === 'anchor' ? 4.8 : 4.3;
 
+  let speedScale = 1.0;
+
   if (bestTarget) {
     // Face target smoothly
     const dx = bestTarget.x - bot.x;
     const dz = bestTarget.z - bot.z;
-    const desiredYaw = Math.atan2(-dx, -dz);
-    bot.yaw = lerpAngle(bot.yaw, desiredYaw, Math.min(1, dt * 8));
+    const targetYaw = Math.atan2(-dx, -dz);
 
-    // Strafe & range-keeping by archetype
+    // Tactical range-keeping without sideways ice-skating
     bot.strafeTimer -= dt;
     if (bot.strafeTimer <= 0) {
-      bot.strafeTimer = 0.9 + Math.random() * 1.4;
+      bot.strafeTimer = 1.4 + Math.random() * 1.8;
       bot.strafeDir *= -1;
     }
 
     const desiredRange =
-      bot.archetype === 'rusher' ? 6.5 : bot.archetype === 'anchor' ? 14 : 22;
-    const forwardSign = bestDist > desiredRange + 2.5 ? 1 : bestDist < desiredRange - 3 ? -0.7 : 0;
+      bot.archetype === 'rusher' ? 7.5 : bot.archetype === 'anchor' ? 14 : 22;
     const nx = dx / Math.max(0.01, bestDist);
     const nz = dz / Math.max(0.01, bestDist);
     const rx = -nz * bot.strafeDir;
     const rz = nx * bot.strafeDir;
 
-    moveX = nx * forwardSign + rx * 0.72;
-    moveZ = nz * forwardSign + rz * 0.72;
+    if (bestDist > desiredRange + 3.0) {
+      // Advance cleanly forward with only slight diagonal angle, facing direction of travel
+      moveX = nx * 0.94 + rx * 0.22;
+      moveZ = nz * 0.94 + rz * 0.22;
+      speedScale = 0.88;
+      const moveYaw = Math.atan2(-moveX, -moveZ);
+      bot.yaw = lerpAngle(bot.yaw, moveYaw, Math.min(1, dt * 8));
+    } else if (bestDist < desiredRange - 3.5) {
+      // Tactical backpedal while keeping rifle on target
+      moveX = -nx * 0.85;
+      moveZ = -nz * 0.85;
+      speedScale = 0.38;
+      bot.yaw = lerpAngle(bot.yaw, targetYaw, Math.min(1, dt * 9));
+    } else {
+      // Plant feet in firing stance (no sideways sliding!)
+      moveX = 0;
+      moveZ = 0;
+      speedScale = 0;
+      bot.yaw = lerpAngle(bot.yaw, targetYaw, Math.min(1, dt * 9));
+    }
 
     // Aim telegraph warmup before firing
     bot.aimWarmup = Math.max(0, bot.aimWarmup - dt);
@@ -301,16 +319,16 @@ export function stepBotAI(
         moveX = dx / d;
         moveZ = dz / d;
         const desiredYaw = Math.atan2(-moveX, -moveZ);
-        bot.yaw = lerpAngle(bot.yaw, desiredYaw, Math.min(1, dt * 6));
+        bot.yaw = lerpAngle(bot.yaw, desiredYaw, Math.min(1, dt * 8));
       }
     }
   }
 
   // Normalize movement vector & apply collision resolution
   const moveLen = Math.hypot(moveX, moveZ);
-  if (moveLen > 0.01) {
-    bot.vx = (moveX / moveLen) * baseSpeed;
-    bot.vz = (moveZ / moveLen) * baseSpeed;
+  if (moveLen > 0.01 && speedScale > 0) {
+    bot.vx = (moveX / moveLen) * baseSpeed * speedScale;
+    bot.vz = (moveZ / moveLen) * baseSpeed * speedScale;
   } else {
     bot.vx = 0;
     bot.vz = 0;
