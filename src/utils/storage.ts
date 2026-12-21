@@ -130,7 +130,21 @@ export const DEFAULT_CAREER_PROFILE: CareerProfile = {
   stats: { ...DEFAULT_CAREER_STATS, weaponKills: {} },
 };
 
-const VALID_OPTICS = new Set<OpticId>(['iron', 'red_dot', 'holo', 'acog', 'sniper_8x', 'thermal']);
+const VALID_OPTICS = new Set<OpticId>([
+  'iron',
+  'red_dot',
+  'red_dot_2',
+  'red_dot_3',
+  'red_dot_4',
+  'red_dot_5',
+  'red_dot_6',
+  'holo_1',
+  'holo',
+  'holo_3',
+  'acog',
+  'sniper_8x',
+  'thermal',
+]);
 const VALID_BARRELS = new Set<BarrelId>(['standard', 'long_heavy', 'short_cqb', 'fluted_match']);
 const VALID_MUZZLES = new Set<MuzzleId>(['standard', 'suppressor', 'compensator', 'flash_hider', 'heavy_brake']);
 const VALID_GRIPS = new Set<GripId>(['none', 'angled', 'vertical', 'stubby', 'bipod']);

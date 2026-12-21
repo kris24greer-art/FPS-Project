@@ -10,7 +10,20 @@ export type WeaponClass =
 
 export type FireMode = 'auto' | 'burst' | 'semi' | 'bolt' | 'pump';
 
-export type OpticId = 'iron' | 'red_dot' | 'holo' | 'acog' | 'sniper_8x' | 'thermal';
+export type OpticId =
+  | 'iron'
+  | 'red_dot'
+  | 'red_dot_2'
+  | 'red_dot_3'
+  | 'red_dot_4'
+  | 'red_dot_5'
+  | 'red_dot_6'
+  | 'holo_1'
+  | 'holo'
+  | 'holo_3'
+  | 'acog'
+  | 'sniper_8x'
+  | 'thermal';
 export type BarrelId = 'standard' | 'long_heavy' | 'short_cqb' | 'fluted_match';
 export type MuzzleId = 'standard' | 'suppressor' | 'compensator' | 'flash_hider' | 'heavy_brake';
 export type GripId = 'none' | 'angled' | 'vertical' | 'stubby' | 'bipod';

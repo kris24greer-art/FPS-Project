@@ -208,6 +208,7 @@ export interface MatchStartOptions {
 export class VanguardFPSEngine {
   private container: HTMLElement;
   private isSoftwareGl: boolean;
+  private isMobileDevice: boolean;
   private renderer: THREE.WebGLRenderer;
   private postfx: TacticalPostProcessor;
   private hdriLoadToken = 0;
@@ -419,6 +420,10 @@ export class VanguardFPSEngine {
     this.onMatchSummary = callbacks.onMatchSummary;
 
     this.isSoftwareGl = detectSoftwareWebGL();
+    this.isMobileDevice =
+      typeof window !== 'undefined' &&
+      (Boolean(window.matchMedia?.('(pointer: coarse)').matches) ||
+        /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || ''));
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl && this.settings.antialias,
@@ -430,7 +435,7 @@ export class VanguardFPSEngine {
     this.applyPixelRatio();
     const initialShadowRes = this.getShadowResolution();
     this.renderer.shadowMap.enabled = initialShadowRes > 0;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = this.isMobileDevice ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
@@ -445,13 +450,14 @@ export class VanguardFPSEngine {
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
 
+    // On mobile phones, bypass multi-pass Bloom/SMAA EffectComposer so the GPU renders directly at locked 60 FPS with hardware MSAA
     this.postfx = new TacticalPostProcessor(
       this.renderer,
       this.scene,
       this.camera,
       width,
       height,
-      this.isSoftwareGl,
+      this.isSoftwareGl || this.isMobileDevice,
       this.settings.antialias,
     );
     this.postfx.setQuality(this.settings.dynamicLighting, this.settings.antialias);
@@ -686,6 +692,10 @@ export class VanguardFPSEngine {
   private applyPixelRatio(): void {
     if (this.isSoftwareGl) {
       this.renderer.setPixelRatio(1);
+    } else if (this.isMobileDevice) {
+      const scale = Math.max(0.5, Math.min(1.5, this.settings.resolutionScale || 1.0));
+      const scaled = Math.min((window.devicePixelRatio || 1) * scale, 1.35);
+      this.renderer.setPixelRatio(scaled);
     } else {
       const scale = Math.max(0.5, Math.min(2.0, this.settings.resolutionScale || 1.0));
       const scaled = Math.min((window.devicePixelRatio || 1) * scale, 2.5);
@@ -697,6 +707,9 @@ export class VanguardFPSEngine {
     if (this.isSoftwareGl) return 0;
     const quality = this.settings.shadowQuality;
     if (quality === 'off' || (!quality && !this.settings.shadows)) return 0;
+    if (this.isMobileDevice) {
+      return quality === 'medium' ? 512 : 1024;
+    }
     if (quality === 'medium') return 1024;
     if (quality === 'ultra') return 4096;
     return 2048;
@@ -3060,10 +3073,9 @@ export class VanguardFPSEngine {
       activeOptic === 'iron'
         ? -(weapon.geometry.bodyHeight * 0.5 + 0.028)
         : -(weapon.geometry.bodyHeight * 0.5 + 0.044);
-    const opticLift = activeOptic === 'iron' ? 0 : -0.012;
     const adsY =
       this.viewModel?.adsOffsetY !== undefined
-        ? this.viewModel.adsOffsetY + opticLift
+        ? this.viewModel.adsOffsetY
         : fallbackAdsY;
     const adsZ =
       this.viewModel?.adsOffsetZ !== undefined

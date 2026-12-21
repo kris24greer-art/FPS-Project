@@ -161,34 +161,69 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           )}
 
           {/* Clear Functional Optic Overlays (Iron Sights use the real 3D sights on the gun) */}
-          {hud.adsFactor > 0.72 && hud.activeOptic === 'red_dot' && (
-            <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none">
-              <div className="w-1.5 h-1.5 rounded-full bg-red-500 shadow-[0_0_8px_#ef4444]" />
-            </div>
-          )}
+          {hud.adsFactor > 0.72 &&
+            (hud.activeOptic === 'red_dot' ||
+              hud.activeOptic === 'red_dot_2' ||
+              hud.activeOptic === 'red_dot_3' ||
+              hud.activeOptic === 'red_dot_4' ||
+              hud.activeOptic === 'red_dot_5' ||
+              hud.activeOptic === 'red_dot_6') && (
+              <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none">
+                <div className="w-1.5 h-1.5 rounded-full bg-red-500 shadow-[0_0_8px_#ef4444]" />
+              </div>
+            )}
 
-          {hud.adsFactor > 0.72 && hud.activeOptic === 'holo' && (
-            <svg
-              viewBox="0 0 64 64"
-              className="w-14 h-14 fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
-            >
-              <circle
-                cx="32"
-                cy="32"
-                r="16"
-                fill="none"
-                stroke="#ef4444"
-                strokeWidth="1.4"
-                strokeDasharray="6 3"
-                opacity="0.9"
-              />
-              <line x1="32" y1="10" x2="32" y2="16" stroke="#ef4444" strokeWidth="1.4" />
-              <line x1="32" y1="48" x2="32" y2="54" stroke="#ef4444" strokeWidth="1.4" />
-              <line x1="10" y1="32" x2="16" y2="32" stroke="#ef4444" strokeWidth="1.4" />
-              <line x1="48" y1="32" x2="54" y2="32" stroke="#ef4444" strokeWidth="1.4" />
-              <circle cx="32" cy="32" r="1.6" fill="#ef4444" />
-            </svg>
-          )}
+          {hud.adsFactor > 0.72 &&
+            (hud.activeOptic === 'holo' || hud.activeOptic === 'holo_1' || hud.activeOptic === 'holo_3') && (
+              <svg
+                viewBox="0 0 64 64"
+                className="w-14 h-14 fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+              >
+                <circle
+                  cx="32"
+                  cy="32"
+                  r={hud.activeOptic === 'holo_1' ? '13' : '16'}
+                  fill="none"
+                  stroke={hud.activeOptic === 'holo_1' ? '#34d399' : '#ef4444'}
+                  strokeWidth="1.4"
+                  strokeDasharray={hud.activeOptic === 'holo_1' ? undefined : '6 3'}
+                  opacity="0.92"
+                />
+                <line
+                  x1="32"
+                  y1="11"
+                  x2="32"
+                  y2="17"
+                  stroke={hud.activeOptic === 'holo_1' ? '#34d399' : '#ef4444'}
+                  strokeWidth="1.4"
+                />
+                <line
+                  x1="32"
+                  y1="47"
+                  x2="32"
+                  y2="53"
+                  stroke={hud.activeOptic === 'holo_1' ? '#34d399' : '#ef4444'}
+                  strokeWidth="1.4"
+                />
+                <line
+                  x1="11"
+                  y1="32"
+                  x2="17"
+                  y2="32"
+                  stroke={hud.activeOptic === 'holo_1' ? '#34d399' : '#ef4444'}
+                  strokeWidth="1.4"
+                />
+                <line
+                  x1="47"
+                  y1="32"
+                  x2="53"
+                  y2="32"
+                  stroke={hud.activeOptic === 'holo_1' ? '#34d399' : '#ef4444'}
+                  strokeWidth="1.4"
+                />
+                <circle cx="32" cy="32" r="1.6" fill={hud.activeOptic === 'holo_1' ? '#34d399' : '#ef4444'} />
+              </svg>
+            )}
 
           {hud.adsFactor > 0.72 && hud.activeOptic === 'acog' && (
             <div className="fixed inset-0 pointer-events-none flex items-center justify-center">
@@ -242,21 +277,48 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   {/* Precision Hairlines */}
                   <line x1="20" y1="200" x2="115" y2="200" stroke="#05070a" strokeWidth="3.2" />
                   <line x1="285" y1="200" x2="380" y2="200" stroke="#05070a" strokeWidth="3.2" />
-                  <line x1="115" y1="200" x2="285" y2="200" stroke="rgba(10,14,20,0.88)" strokeWidth="1" />
+                  <line x1="115" y1="200" x2="285" y2="200" stroke="rgba(10,14,20,0.9)" strokeWidth="1" />
                   <line x1="200" y1="20" x2="200" y2="115" stroke="#05070a" strokeWidth="3.2" />
                   <line x1="200" y1="285" x2="200" y2="380" stroke="#05070a" strokeWidth="3.2" />
-                  <line x1="200" y1="115" x2="200" y2="285" stroke="rgba(10,14,20,0.88)" strokeWidth="1" />
-                  {/* MIL-DOT Hash Marks */}
-                  {[135, 155, 175, 225, 245, 265].map((pos) => (
-                    <g key={pos}>
-                      <line x1={pos} y1="196" x2={pos} y2="204" stroke="rgba(10,14,20,0.9)" strokeWidth="1.2" />
-                      <line x1="196" y1={pos} x2="204" y2={pos} stroke="rgba(10,14,20,0.9)" strokeWidth="1.2" />
-                    </g>
-                  ))}
-                  <circle cx="200" cy="200" r="2.2" fill="#ef4444" />
-                  <text x="292" y="218" fill="rgba(226,232,240,0.45)" fontSize="9" fontFamily="monospace">
-                    8.0x MIL
-                  </text>
+                  <line x1="200" y1="115" x2="200" y2="285" stroke="rgba(10,14,20,0.9)" strokeWidth="1" />
+                  {/* Barrett .50 BMG BDC Stadia Ladder vs. AWM Precision Mil-Dot */}
+                  {hud.weaponName.toLowerCase().includes('barrett') || hud.weaponName.toLowerCase().includes('50') ? (
+                    <>
+                      {[218, 236, 256, 278, 302].map((y, idx) => {
+                        const halfW = 14 + idx * 7;
+                        return (
+                          <line
+                            key={y}
+                            x1={200 - halfW}
+                            y1={y}
+                            x2={200 + halfW}
+                            y2={y}
+                            stroke="rgba(10,14,20,0.92)"
+                            strokeWidth="1.2"
+                          />
+                        );
+                      })}
+                      {[140, 160, 180, 220, 240, 260].map((x) => (
+                        <line key={x} x1={x} y1="196" x2={x} y2="204" stroke="rgba(10,14,20,0.9)" strokeWidth="1.2" />
+                      ))}
+                      <text x="288" y="218" fill="rgba(226,232,240,0.5)" fontSize="9" fontFamily="monospace">
+                        .50 BDC
+                      </text>
+                    </>
+                  ) : (
+                    <>
+                      {[135, 155, 175, 225, 245, 265].map((pos) => (
+                        <g key={pos}>
+                          <line x1={pos} y1="196" x2={pos} y2="204" stroke="rgba(10,14,20,0.9)" strokeWidth="1.2" />
+                          <line x1="196" y1={pos} x2="204" y2={pos} stroke="rgba(10,14,20,0.9)" strokeWidth="1.2" />
+                        </g>
+                      ))}
+                      <text x="292" y="218" fill="rgba(226,232,240,0.5)" fontSize="9" fontFamily="monospace">
+                        8.0x MIL
+                      </text>
+                    </>
+                  )}
+                  <circle cx="200" cy="200" r="2.0" fill="#ef4444" />
                 </svg>
               </div>
             </div>
