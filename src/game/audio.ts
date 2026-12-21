@@ -83,6 +83,45 @@ export class TacticalAudioEngine {
   private menuMusicRig: MenuMusicRig | null = null;
   private menuPulseStep = 0;
 
+  private outputDeviceId = '';
+
+  public async listAudioOutputDevices(): Promise<{ deviceId: string; label: string }[]> {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) {
+      return [];
+    }
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      return devices
+        .filter((d) => d.kind === 'audiooutput')
+        .map((d, idx) => ({
+          deviceId: d.deviceId,
+          label:
+            d.label ||
+            (d.deviceId === 'default'
+              ? 'System Default Output'
+              : d.deviceId === 'communications'
+              ? 'Communications Headset'
+              : `Audio Output Device ${idx + 1}`),
+        }));
+    } catch {
+      return [];
+    }
+  }
+
+  public async setOutputDevice(deviceId: string): Promise<boolean> {
+    this.outputDeviceId = deviceId || '';
+    const ctx = this.ensureGraph(true);
+    if (!ctx) return false;
+    const sinkCtx = ctx as AudioContext & { setSinkId?: (id: string) => Promise<void> };
+    if (typeof sinkCtx.setSinkId !== 'function') return false;
+    try {
+      await sinkCtx.setSinkId(this.outputDeviceId);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   public updateSettings(s: GameSettings): void {
     this.config = {
       masterVolume: clamp01(s.masterVolume, this.config.masterVolume),
@@ -94,6 +133,9 @@ export class TacticalAudioEngine {
       audioMixPreset: s.audioMixPreset ?? this.config.audioMixPreset,
       muteAll: typeof s.muteAll === 'boolean' ? s.muteAll : this.config.muteAll,
     };
+    if (typeof s.audioOutputDeviceId === 'string' && s.audioOutputDeviceId !== this.outputDeviceId) {
+      void this.setOutputDevice(s.audioOutputDeviceId);
+    }
     this.applyMixAndVolumes();
     if (this.menuMusicDesired && this.ctx && !this.menuMusicRig && !this.isMuted() && this.config.musicVolume > 0.001) {
       this.startMenuMusicLoop();

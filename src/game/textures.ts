@@ -1067,21 +1067,18 @@ const EXTERNAL_PBR_BINDINGS: ExternalPbrBinding[] = [
   },
   {
     assetKey: 'asphalt_cracked',
-    targets: [{ matKey: 'asphalt', repeatX: 12, repeatY: 12 }],
-  },
-  {
-    assetKey: 'desert_stucco',
     targets: [
-      { matKey: 'stucco', repeatX: 1, repeatY: 1 },
-      { matKey: 'sandstone', repeatX: 1, repeatY: 1, tintHex: 0xeddcc0 },
-      { matKey: 'sandstone_ground', repeatX: 12, repeatY: 12, tintHex: 0xeddcc0 },
+      { matKey: 'asphalt', repeatX: 12, repeatY: 12 },
+      { matKey: 'sandstone_ground', repeatX: 14, repeatY: 14, tintHex: 0xd4b48c },
     ],
   },
   {
     assetKey: 'concrete_wall',
     targets: [
-      { matKey: 'concrete', repeatX: 1, repeatY: 1 },
+      { matKey: 'concrete', repeatX: 2, repeatY: 1 },
       { matKey: 'concrete_ground', repeatX: 10, repeatY: 10 },
+      { matKey: 'stucco', repeatX: 2, repeatY: 1, tintHex: 0xe2d3ba },
+      { matKey: 'sandstone', repeatX: 2, repeatY: 1, tintHex: 0xd8bfa0 },
     ],
   },
   {

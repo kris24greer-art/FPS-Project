@@ -302,6 +302,7 @@ export interface AudioSettings {
   musicVolume: number; // 0 - 1
   audioMixPreset: AudioMixPreset;
   muteAll: boolean;
+  audioOutputDeviceId?: string;
 }
 
 export interface MouseSettings {

@@ -56,6 +56,7 @@ export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
   musicVolume: 0.35,
   audioMixPreset: 'headphones',
   muteAll: false,
+  audioOutputDeviceId: '',
 };
 
 export const DEFAULT_MOUSE_SETTINGS: MouseSettings = {
@@ -297,6 +298,8 @@ export function loadSettings(): GameSettings {
         ? (parsed.audioMixPreset as AudioMixPreset)
         : DEFAULT_AUDIO_SETTINGS.audioMixPreset,
       muteAll: typeof parsed.muteAll === 'boolean' ? parsed.muteAll : DEFAULT_AUDIO_SETTINGS.muteAll,
+      audioOutputDeviceId:
+        typeof parsed.audioOutputDeviceId === 'string' ? parsed.audioOutputDeviceId : '',
       // Mouse / Aim
       mouseSensitivity: legacyMouse,
       mouseSensX,

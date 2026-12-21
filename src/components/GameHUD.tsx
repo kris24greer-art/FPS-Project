@@ -160,20 +160,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </div>
           )}
 
-          {/* Clear Functional Optic Overlays (works on ALL weapons) */}
-          {hud.adsFactor > 0.72 && hud.activeOptic === 'iron' && (
-            <svg
-              viewBox="0 0 64 64"
-              className="w-12 h-12 fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none opacity-85"
-            >
-              {/* Subtle Rear Sight Notch + Glowing Tritium Front Post */}
-              <path d="M 16 36 L 24 36 L 24 32" fill="none" stroke="rgba(15,23,42,0.75)" strokeWidth="2.2" />
-              <path d="M 48 36 L 40 36 L 40 32" fill="none" stroke="rgba(15,23,42,0.75)" strokeWidth="2.2" />
-              <line x1="32" y1="33" x2="32" y2="41" stroke="rgba(15,23,42,0.85)" strokeWidth="2.2" />
-              <circle cx="32" cy="32" r="1.7" fill="#34d399" />
-            </svg>
-          )}
-
+          {/* Clear Functional Optic Overlays (Iron Sights use the real 3D sights on the gun) */}
           {hud.adsFactor > 0.72 && hud.activeOptic === 'red_dot' && (
             <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none">
               <div className="w-1.5 h-1.5 rounded-full bg-red-500 shadow-[0_0_8px_#ef4444]" />

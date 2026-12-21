@@ -1223,6 +1223,7 @@ export class VanguardFPSEngine {
       this.modeId !== 'ffa',
       enemyPositions,
       strictTeamHome,
+      this.layout.colliders,
     );
     this.playerPos = { x: sp.x, y: 0, z: sp.z };
     this.playerVel = { x: 0, y: 0, z: 0 };
@@ -3163,7 +3164,14 @@ export class VanguardFPSEngine {
             const enemyPos = targets
               .filter((t) => t.alive && (this.modeId === 'ffa' || t.team !== bot.team))
               .map((t) => ({ x: t.x, y: t.y, z: t.z }));
-            const sp = selectBestSpawn(this.layout.spawns, bot.team, this.modeId !== 'ffa', enemyPos);
+            const sp = selectBestSpawn(
+              this.layout.spawns,
+              bot.team,
+              this.modeId !== 'ffa',
+              enemyPos,
+              false,
+              this.layout.colliders,
+            );
             bot.x = sp.x + (Math.random() - 0.5) * 2;
             bot.y = 0;
             bot.z = sp.z + (Math.random() - 0.5) * 2;

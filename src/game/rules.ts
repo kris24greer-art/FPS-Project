@@ -340,6 +340,7 @@ export function selectBestSpawn(
   isTeamBased: boolean,
   enemyPositions: Vec3[],
   strictTeamHome = false,
+  colliders?: MapBoxCollider[],
 ): MapSpawnPoint {
   const dedicatedHome = isTeamBased ? spawns.filter((s) => s.team === team) : [];
   let pool: MapSpawnPoint[];
@@ -361,14 +362,28 @@ export function selectBestSpawn(
 
   for (const sp of pool) {
     let minEnemyDist = Infinity;
+    let visibleByEnemies = 0;
+    const spEye: Vec3 = { x: sp.x, y: 1.5, z: sp.z };
+
     for (const ep of enemyPositions) {
       const d = Math.hypot(sp.x - ep.x, sp.z - ep.z);
       if (d < minEnemyDist) minEnemyDist = d;
+      if (colliders && d < 55) {
+        const epEye: Vec3 = { x: ep.x, y: ep.y + 1.5, z: ep.z };
+        if (hasLineOfSight(spEye, epEye, colliders)) {
+          visibleByEnemies += 1;
+        }
+      }
     }
-    // Strong competitive opposite-side preference unless enemy is actively invading home spawn (<14m)
-    const homeSafe = minEnemyDist >= 14;
-    const bonus = isTeamBased && sp.team === team ? (homeSafe ? 10.0 : 2.0) : 0;
-    const score = minEnemyDist + bonus;
+
+    // Strong competitive opposite-side preference unless enemy is actively invading home spawn (<16m)
+    const homeSafe = minEnemyDist >= 16 && visibleByEnemies === 0;
+    const teamBonus = isTeamBased && sp.team === team ? (homeSafe ? 10.0 : 1.5) : 0;
+    // Heavy penalties for spawning too close (<12m) or in direct enemy line-of-sight
+    const closePenalty = minEnemyDist < 12 ? (12 - minEnemyDist) * 2.5 : 0;
+    const losPenalty = visibleByEnemies * 45.0;
+    const score = minEnemyDist + teamBonus - closePenalty - losPenalty;
+
     if (score > bestScore) {
       bestScore = score;
       best = sp;

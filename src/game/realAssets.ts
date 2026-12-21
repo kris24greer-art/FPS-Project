@@ -561,15 +561,14 @@ export function applyCamoFinishToMaterial(
 
   // Standard tactical camo or sleek dark anodized factory gunmetal
   if (isGlbMesh) {
-    mat.envMapIntensity = 1.95;
-    mat.roughness = 0.34;
-    mat.metalness = 0.68;
+    mat.vertexColors = false;
+    mat.envMapIntensity = 2.05;
+    mat.roughness = 0.28;
+    mat.metalness = 0.72;
     if (camoHex && camoId && camoId !== 'factory') {
-      mat.vertexColors = false;
       mat.color.set(camoHex);
     } else {
-      // Darken washed-out silver TripoSR vertex colors into rich dark anodized gunmetal
-      mat.color.setHex(0x3a424e);
+      mat.color.setHex(0x3a4350);
     }
     mat.needsUpdate = true;
   } else if (camoHex && camoId && camoId !== 'factory') {
@@ -581,11 +580,62 @@ export function applyCamoFinishToMaterial(
 function ensureTriplanarUvsAndSmoothNormals(srcGeom: THREE.BufferGeometry): THREE.BufferGeometry {
   let geom = srcGeom.clone();
   try {
-    // Weld duplicate TripoSR triangle vertices so computeVertexNormals produces smooth curved metal
+    // Strip per-corner color/normal attributes so mergeVertices welds 100% of shared triangle edges!
     const nonIndexed = geom.index ? geom.toNonIndexed() : geom;
-    // Strip attributes that block mergeVertices if mismatched, keep position & color
-    geom = BufferGeometryUtils.mergeVertices(nonIndexed, 1e-4);
+    if (nonIndexed.getAttribute('color')) nonIndexed.deleteAttribute('color');
+    if (nonIndexed.getAttribute('normal')) nonIndexed.deleteAttribute('normal');
+    geom = BufferGeometryUtils.mergeVertices(nonIndexed, 2e-3);
     if (nonIndexed !== srcGeom) nonIndexed.dispose();
+
+    // 2 passes of light Laplacian smoothing removes jagged marching-cubes stairsteps for sleek curved metal
+    const posAttr = geom.getAttribute('position');
+    const idxAttr = geom.index;
+    if (posAttr && idxAttr && posAttr.count > 0 && posAttr.count < 120000) {
+      const vCount = posAttr.count;
+      const adj: number[][] = Array.from({ length: vCount }, () => []);
+      const idxArr = idxAttr.array;
+      for (let i = 0; i < idxArr.length; i += 3) {
+        const a = idxArr[i];
+        const b = idxArr[i + 1];
+        const c = idxArr[i + 2];
+        adj[a].push(b, c);
+        adj[b].push(a, c);
+        adj[c].push(a, b);
+      }
+      const nextPos = new Float32Array(vCount * 3);
+      for (let pass = 0; pass < 2; pass++) {
+        for (let i = 0; i < vCount; i++) {
+          const nbrs = adj[i];
+          const px = posAttr.getX(i);
+          const py = posAttr.getY(i);
+          const pz = posAttr.getZ(i);
+          if (nbrs.length === 0) {
+            nextPos[i * 3] = px;
+            nextPos[i * 3 + 1] = py;
+            nextPos[i * 3 + 2] = pz;
+            continue;
+          }
+          let sx = 0;
+          let sy = 0;
+          let sz = 0;
+          for (let j = 0; j < nbrs.length; j++) {
+            const n = nbrs[j];
+            sx += posAttr.getX(n);
+            sy += posAttr.getY(n);
+            sz += posAttr.getZ(n);
+          }
+          const inv = 1 / nbrs.length;
+          const lam = 0.36;
+          nextPos[i * 3] = px + (sx * inv - px) * lam;
+          nextPos[i * 3 + 1] = py + (sy * inv - py) * lam;
+          nextPos[i * 3 + 2] = pz + (sz * inv - pz) * lam;
+        }
+        for (let i = 0; i < vCount; i++) {
+          posAttr.setXYZ(i, nextPos[i * 3], nextPos[i * 3 + 1], nextPos[i * 3 + 2]);
+        }
+      }
+      posAttr.needsUpdate = true;
+    }
   } catch {
     // Keep original clone if welding fails
   }

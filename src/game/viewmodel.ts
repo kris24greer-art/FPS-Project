@@ -1208,17 +1208,42 @@ export function buildWeaponViewmodel(
         if (options.showArms && child.children.length >= 4 && child.type === 'Group') continue;
         child.visible = false;
       }
-      root.add(fitted.group);
-
-      // Measure exact mounted GLB bounds so ADS aligns cleanly right over the top rail
-      // and keeps the rear buttstock safely ahead of the camera near-clip plane!
+      // Measure exact LOCAL bounds BEFORE parenting to root (avoids world-space playerPos.y offset!)
       fitted.group.updateMatrixWorld(true);
       const glbBox = new THREE.Box3().setFromObject(fitted.group);
       if (Number.isFinite(glbBox.max.y) && Number.isFinite(glbBox.max.z)) {
-        modelHandle.adsOffsetY = -(glbBox.max.y + 0.018);
-        modelHandle.adsOffsetZ = -Math.max(0.38, glbBox.max.z + 0.16);
+        const railY = glbBox.max.y;
+        const frontZ = glbBox.min.z + 0.05;
+        const rearZ = Math.min(glbBox.max.z - 0.14, 0.06);
+
+        // Mount real 3D tactical iron sights (rear notch + glowing green tritium front post) onto the GLB top rail
+        if (attachments.optic === 'iron') {
+          const sightGroup = new THREE.Group();
+          const postL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.005, 0.018, 0.014)), gunmetalMat);
+          postL.position.set(-0.011, railY + 0.009, rearZ);
+          const postR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.005, 0.018, 0.014)), gunmetalMat);
+          postR.position.set(0.011, railY + 0.009, rearZ);
+          const rearBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.028, 0.005, 0.016)), gunmetalMat);
+          rearBase.position.set(0, railY + 0.002, rearZ);
+          const frontPost = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.0036, 0.02, 0.008)), gunmetalMat);
+          frontPost.position.set(0, railY + 0.01, frontZ);
+          const frontDot = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.0024, 8, 8)), tritiumGreenMat);
+          frontDot.position.set(0, railY + 0.019, frontZ + 0.003);
+          const rearDotL = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.0018, 6, 6)), tritiumGreenMat);
+          rearDotL.position.set(-0.011, railY + 0.014, rearZ + 0.007);
+          const rearDotR = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.0018, 6, 6)), tritiumGreenMat);
+          rearDotR.position.set(0.011, railY + 0.014, rearZ + 0.007);
+          sightGroup.add(postL, postR, rearBase, frontPost, frontDot, rearDotL, rearDotR);
+          fitted.group.add(sightGroup);
+          // Align camera eye directly down the center of the 3D iron sights!
+          modelHandle.adsOffsetY = -(railY + 0.019);
+        } else {
+          modelHandle.adsOffsetY = -(railY + 0.024);
+        }
+        modelHandle.adsOffsetZ = -Math.max(0.34, glbBox.max.z + 0.11);
       }
 
+      root.add(fitted.group);
       options.onGlbMounted?.();
     });
   }
