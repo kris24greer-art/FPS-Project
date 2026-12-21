@@ -39,5 +39,22 @@
   ],
   "version": 1,
   "phase1_only": true,
-  "generated_at": "2026-12-21T09:54:54.078490+00:00"
+  "generated_at": "2026-12-21T09:54:54.078490+00:00",
+  "hdris": [
+    "docklands_01",
+    "goegap_road",
+    "industrial_workshop_foundry",
+    "kloofendal_48d_partly_cloudy_puresky",
+    "shanghai_bund",
+    "snowy_park_01"
+  ],
+  "models": [
+    "ammo_box",
+    "barrel_03",
+    "concrete_road_barrier",
+    "old_tyre",
+    "portable_generator",
+    "soldier",
+    "wooden_military_crate"
+  ]
 }

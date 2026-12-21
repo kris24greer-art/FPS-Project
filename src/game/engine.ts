@@ -26,7 +26,9 @@ import { BotEntity, CombatTarget, createBotEntity, stepBotAI } from './botAI';
 import { AimAssistTarget, GamepadActionState, gamepadManager } from './gamepad';
 import { buildMap3D, buildOperatorAvatar, BuiltMapScene } from './mapBuilder';
 import { multiplayerNet, RemotePlayerSnapshot } from './network';
+import { TacticalPostProcessor } from './postfx';
 import { XP_REWARDS } from './progression';
+import { loadBiomeHdri, preloadSoldierTemplate } from './realAssets';
 import {
   ActorOccupancy,
   computeShotDamage,
@@ -205,6 +207,8 @@ export class VanguardFPSEngine {
   private container: HTMLElement;
   private isSoftwareGl: boolean;
   private renderer: THREE.WebGLRenderer;
+  private postfx: TacticalPostProcessor;
+  private hdriLoadToken = 0;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private envTexture: THREE.Texture | null = null;
@@ -434,6 +438,22 @@ export class VanguardFPSEngine {
     this.camera = new THREE.PerspectiveCamera(this.settings.fov, width / height, 0.05, 380);
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
+
+    this.postfx = new TacticalPostProcessor(
+      this.renderer,
+      this.scene,
+      this.camera,
+      width,
+      height,
+      this.isSoftwareGl,
+      this.settings.antialias,
+    );
+    this.postfx.setQuality(this.settings.dynamicLighting, this.settings.antialias);
+
+    // Preload rigged Soldier.glb in background so bots & peers upgrade immediately
+    if (typeof window !== 'undefined') {
+      void preloadSoldierTemplate();
+    }
 
     // Attach weapon viewmodel rig to camera
     this.camera.add(this.weaponHolder);
@@ -731,6 +751,8 @@ export class VanguardFPSEngine {
     const width = this.container.clientWidth || window.innerWidth;
     const height = this.container.clientHeight || window.innerHeight;
     this.renderer.setSize(width, height, false);
+    this.postfx.setSize(width, height, this.renderer.getPixelRatio());
+    this.postfx.setQuality(this.settings.dynamicLighting, this.settings.antialias);
     this.applyShadowSettings();
     this.applyAtmosphereSettings();
     if (this.adsFactor < 0.05) {
@@ -750,6 +772,8 @@ export class VanguardFPSEngine {
     const preset = this.layout.preset;
 
     this.scene.background = new THREE.Color(preset.skyColor);
+    this.scene.backgroundIntensity = 1.0;
+    this.scene.backgroundBlurriness = 0.0;
     this.scene.fog = this.settings.fogParticles
       ? new THREE.FogExp2(preset.fogColor, preset.fogDensity)
       : null;
@@ -783,6 +807,24 @@ export class VanguardFPSEngine {
       this.settings.fogParticles,
     );
     this.scene.add(this.builtMap.group);
+
+    // Load real 1K photographic CC0 Poly Haven HDRI skybox + PMREM reflections for this biome
+    const token = ++this.hdriLoadToken;
+    const activeBuiltMap = this.builtMap;
+    if (typeof window !== 'undefined') {
+      void loadBiomeHdri(preset.id, preset.biome, this.renderer).then((hdri) => {
+        if (this.disposed || token !== this.hdriLoadToken || !hdri) return;
+        this.scene.environment = hdri.envMap;
+        if (preset.biome !== 'warehouse') {
+          this.scene.background = hdri.background;
+          this.scene.backgroundIntensity = hdri.backgroundIntensity;
+          this.scene.backgroundBlurriness = hdri.backgroundBlurriness;
+          if (activeBuiltMap.skyDomeMesh) {
+            activeBuiltMap.skyDomeMesh.visible = false;
+          }
+        }
+      });
+    }
   }
 
   public startMatch(opts: MatchStartOptions): void {
@@ -1193,6 +1235,7 @@ export class VanguardFPSEngine {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
+    this.postfx.setSize(width, height, this.renderer.getPixelRatio());
   }
 
   private triggerCrouchOrSlide(isCurrentlySprinting: boolean): void {
@@ -2387,7 +2430,12 @@ export class VanguardFPSEngine {
       this.updateGameplay(dt, now);
     }
 
-    this.renderer.render(this.scene, this.camera);
+    this.postfx.render({
+      timeSec: now * 0.001,
+      adsFactor: this.enginePhase === 'playing' ? this.adsFactor : 0,
+      cameraTrauma: this.enginePhase === 'playing' ? this.cameraTrauma : 0,
+      isSprinting: this.enginePhase === 'playing' && this.sprintBlend > 0.45,
+    });
 
     // Software WebGL loop pacing via afterDraw(tick), GPU via rAF (with optional FPS cap)
     if (this.isSoftwareGl) {
@@ -3035,6 +3083,8 @@ export class VanguardFPSEngine {
         continue;
       }
 
+      const prevBotX = bot.x;
+      const prevBotZ = bot.z;
       const shot = stepBotAI(
         bot,
         simDt,
@@ -3051,9 +3101,8 @@ export class VanguardFPSEngine {
         avatar.bodyGroup.rotation.x = 0;
         avatar.root.position.set(bot.x, bot.y, bot.z);
         avatar.root.rotation.y = bot.yaw;
-        const swing = Math.sin(bot.walkPhase) * 0.42;
-        avatar.leftLeg.rotation.x = swing;
-        avatar.rightLeg.rotation.x = -swing;
+        const botSpeed = Math.hypot(bot.x - prevBotX, bot.z - prevBotZ) / Math.max(0.001, simDt);
+        avatar.updateAnimation(simDt, botSpeed);
         avatar.muzzleFlash.visible = nowSec - bot.lastFireTime < 0.06;
         // Brief emissive hit flash on head/body
         (avatar.headMesh.material as THREE.MeshStandardMaterial).emissive.setHex(
@@ -3796,6 +3845,7 @@ export class VanguardFPSEngine {
     this.puffPool.forEach((p) => {
       (p.sprite.material as THREE.Material).dispose();
     });
+    this.postfx.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);

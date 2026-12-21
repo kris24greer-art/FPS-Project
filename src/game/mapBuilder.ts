@@ -1,6 +1,13 @@
 import * as THREE from 'three';
 import { MapLayoutData } from '../data/maps';
 import { MapBoxCollider, TeamId } from '../types/game';
+import {
+  createFittedPropInstance,
+  createRiggedSoldierInstance,
+  loadPropTemplate,
+  preloadSoldierTemplate,
+  RiggedSoldierController,
+} from './realAssets';
 import { createProceduralMaterials, MaterialBundle } from './textures';
 
 export interface ZoneVisual {
@@ -12,6 +19,7 @@ export interface ZoneVisual {
 
 export interface BuiltMapScene {
   group: THREE.Group;
+  skyDomeMesh?: THREE.Mesh;
   zoneVisuals: ZoneVisual[];
   dustPoints?: THREE.Points;
   fixtureLights: THREE.PointLight[];
@@ -282,9 +290,10 @@ export function buildMap3D(
     }),
   );
 
-  // 0. Atmospheric Gradient Sky Dome (outdoor maps)
+  // 0. Atmospheric Gradient Sky Dome (outdoor maps — automatically hidden once real photographic HDRI loads)
+  let skyDomeMesh: THREE.Mesh | undefined;
   if (preset.biome !== 'warehouse') {
-    const skyDome = buildGradientSkyDome(
+    skyDomeMesh = buildGradientSkyDome(
       preset.skyColor,
       preset.fogColor,
       preset.sunColor,
@@ -292,8 +301,45 @@ export function buildMap3D(
       trackGeo,
       trackMat,
     );
-    group.add(skyDome);
+    group.add(skyDomeMesh);
   }
+
+  // Soft Ground Contact Ambient Occlusion (AO) texture grounded under every cover piece & structure
+  const aoCanvas = document.createElement('canvas');
+  aoCanvas.width = 128;
+  aoCanvas.height = 128;
+  const aoCtx = aoCanvas.getContext('2d');
+  if (aoCtx) {
+    aoCtx.clearRect(0, 0, 128, 128);
+    // Soft feathered dark contact shadow rectangle
+    for (let ring = 24; ring >= 0; ring -= 3) {
+      const alpha = 0.042 * (1 - ring / 26);
+      aoCtx.fillStyle = `rgba(4,6,10,${alpha.toFixed(3)})`;
+      aoCtx.fillRect(ring, ring, 128 - ring * 2, 128 - ring * 2);
+    }
+  }
+  const aoTex = trackTex(new THREE.CanvasTexture(aoCanvas));
+  aoTex.needsUpdate = true;
+  const contactAoMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: aoTex,
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+  );
+  const contactAoGeo = trackGeo(new THREE.PlaneGeometry(1, 1));
+  contactAoGeo.rotateX(-Math.PI / 2);
+
+  const addContactAoSkirt = (x: number, z: number, w: number, d: number, pad = 0.72) => {
+    const skirt = new THREE.Mesh(contactAoGeo, contactAoMat);
+    skirt.position.set(x, 0.011, z);
+    skirt.scale.set(w + pad, 1, d + pad);
+    group.add(skirt);
+  };
 
   // 1. Extended outer apron ground so outdoor maps blend smoothly into horizon haze
   const outerGroundMat = trackMat(
@@ -381,10 +427,17 @@ export function buildMap3D(
 
   // Collect container rib transforms so ALL shipping container 3D steel ribs render in ONE InstancedMesh!
   const containerRibTransforms: { x: number; y: number; z: number; sx: number; sy: number; sz: number; color: number }[] = [];
+  const barrierSlots: { box: MapBoxCollider; fallback: THREE.Object3D }[] = [];
+  const crateSlots: { box: MapBoxCollider; fallback: THREE.Object3D }[] = [];
 
   // 3. Build Detailed Composite Structures from Colliders (Zero Bare Primitives)
   for (const box of colliders) {
-    // Low/narrow concrete barriers -> true Trapezoidal Jersey Barriers!
+    // Ground contact AO skirt under every ground-anchored structure/cover piece
+    if (box.y < 0.15 && box.h >= 0.7 && box.w < spanX * 0.85 && box.d < spanZ * 0.85) {
+      addContactAoSkirt(box.x, box.z, box.w, box.d, box.h > 2.2 ? 1.15 : 0.65);
+    }
+
+    // Low/narrow concrete barriers -> true Trapezoidal Jersey Barriers (upgraded to scanned GLB!)
     const isJerseyBarrier =
       box.material === 'concrete' &&
       box.y < 0.2 &&
@@ -396,6 +449,7 @@ export function buildMap3D(
     if (isJerseyBarrier) {
       const jb = buildJerseyBarrier(box, matBundle.materials.concrete, reflectorMat, trackGeo, enableShadows);
       group.add(jb);
+      barrierSlots.push({ box, fallback: jb });
       continue;
     }
 
@@ -415,10 +469,11 @@ export function buildMap3D(
       continue;
     }
 
-    // Wooden Crates -> palletized crate with raised border frame, base pallet skids & corner iron straps
+    // Wooden Crates -> palletized crate (upgraded to scanned military crate GLB!)
     if (box.material === 'crate') {
+      const crateFallback = new THREE.Group();
       buildDetailedCrate(
-        group,
+        crateFallback,
         box,
         matBundle.materials.crate,
         matBundle.materials.wood,
@@ -426,6 +481,8 @@ export function buildMap3D(
         trackGeo,
         enableShadows,
       );
+      group.add(crateFallback);
+      crateSlots.push({ box, fallback: crateFallback });
       continue;
     }
 
@@ -646,6 +703,94 @@ export function buildMap3D(
   );
   group.add(atmosphereResult.dustPoints);
 
+  // 10. Async CC0 Photogrammetry 3D Prop Swaps & Battlefield Dressing (zero layout shift, safe on fast map switch)
+  let disposed = false;
+  const realPropsGroup = new THREE.Group();
+  group.add(realPropsGroup);
+
+  if (typeof window !== 'undefined') {
+    // Replace procedural Jersey barriers with real scanned concrete_road_barrier.glb
+    if (barrierSlots.length > 0) {
+      void loadPropTemplate('concrete_road_barrier').then((tpl) => {
+        if (disposed || !tpl) return;
+        for (const slot of barrierSlots) {
+          const { box, fallback } = slot;
+          const alongX = box.w >= box.d;
+          const len = alongX ? box.w : box.d;
+          const thick = alongX ? box.d : box.w;
+          const inst = createFittedPropInstance(tpl, len, box.h, thick, enableShadows, false);
+          inst.position.set(box.x, box.y, box.z);
+          if (!alongX) inst.rotation.y = Math.PI / 2;
+          realPropsGroup.add(inst);
+          fallback.visible = false;
+        }
+      });
+    }
+
+    // Replace procedural wooden crates with real scanned wooden_military_crate.glb
+    if (crateSlots.length > 0) {
+      void loadPropTemplate('wooden_military_crate').then((tpl) => {
+        if (disposed || !tpl) return;
+        for (const slot of crateSlots) {
+          const { box, fallback } = slot;
+          const inst = createFittedPropInstance(tpl, box.w, box.h, box.d, enableShadows, false);
+          inst.position.set(box.x, box.y, box.z);
+          realPropsGroup.add(inst);
+          fallback.visible = false;
+        }
+      });
+    }
+
+    // Scatter authentic scanned tactical props (oil drums, ammo boxes, generators, tires) cleanly around cover corners
+    const propAnchors: { x: number; z: number; yaw: number; idx: number }[] = [];
+    for (let i = 0; i < colliders.length && propAnchors.length < 12; i++) {
+      const c = colliders[i];
+      if (c.y > 0.1 || c.h < 2.2) continue;
+      if (Math.abs(c.x) > preset.bounds.maxX - 1.8 || Math.abs(c.z) > preset.bounds.maxZ - 1.8) continue;
+      const sx = c.x >= 0 ? -1 : 1;
+      const sz = c.z >= 0 ? -1 : 1;
+      const px = c.x + sx * (c.w * 0.5 + 0.65);
+      const pz = c.z - sz * (c.d * 0.5 - 0.8);
+      if (Math.abs(px) > preset.bounds.maxX - 2.2 || Math.abs(pz) > preset.bounds.maxZ - 2.2) continue;
+      propAnchors.push({ x: px, z: pz, yaw: (i * 1.13) % (Math.PI * 2), idx: propAnchors.length });
+    }
+
+    if (propAnchors.length > 0) {
+      void Promise.all([
+        loadPropTemplate('barrel_03'),
+        loadPropTemplate('ammo_box'),
+        loadPropTemplate('portable_generator'),
+        loadPropTemplate('old_tyre'),
+      ]).then(([barrelTpl, ammoTpl, genTpl, tyreTpl]) => {
+        if (disposed) return;
+        for (const a of propAnchors) {
+          const pick = a.idx % 4;
+          if (pick === 0 && barrelTpl) {
+            const b1 = createFittedPropInstance(barrelTpl, 0.65, 0.96, 0.65, enableShadows, true);
+            b1.position.set(a.x, 0, a.z);
+            b1.rotation.y = a.yaw;
+            realPropsGroup.add(b1);
+          } else if (pick === 1 && ammoTpl) {
+            const am = createFittedPropInstance(ammoTpl, 0.72, 0.42, 0.44, enableShadows, true);
+            am.position.set(a.x, 0, a.z);
+            am.rotation.y = a.yaw;
+            realPropsGroup.add(am);
+          } else if (pick === 2 && genTpl) {
+            const gen = createFittedPropInstance(genTpl, 0.95, 0.76, 0.68, enableShadows, true);
+            gen.position.set(a.x, 0, a.z);
+            gen.rotation.y = a.yaw;
+            realPropsGroup.add(gen);
+          } else if (tyreTpl) {
+            const ty = createFittedPropInstance(tyreTpl, 0.78, 0.34, 0.78, enableShadows, true);
+            ty.position.set(a.x, 0, a.z);
+            ty.rotation.y = a.yaw;
+            realPropsGroup.add(ty);
+          }
+        }
+      });
+    }
+  }
+
   let atmosphereClock = 0;
   const updateAtmosphere = (dt: number, showFogParticles: boolean, useDynamicLighting: boolean) => {
     atmosphereClock += dt;
@@ -655,11 +800,13 @@ export function buildMap3D(
 
   return {
     group,
+    skyDomeMesh,
     zoneVisuals,
     dustPoints: atmosphereResult.dustPoints,
     fixtureLights: fixtureResult.fixtureLights,
     updateAtmosphere,
     dispose: () => {
+      disposed = true;
       geometries.forEach((g) => g.dispose());
       extraMaterials.forEach((m) => m.dispose());
       extraTextures.forEach((t) => t.dispose());
@@ -1922,17 +2069,23 @@ function buildAtmosphericParticles(
  * with contoured helmet, NVG mount, visor, plate carrier, pouches, kneepads, and multi-part rifle.
  * Pivoted strictly at bottom-center (y = 0) with grounded contact shadow disc.
  */
-export function buildOperatorAvatar(team: TeamId): {
+export function buildOperatorAvatar(
+  team: TeamId,
+  enableShadows = true,
+): {
   root: THREE.Group;
   bodyGroup: THREE.Group;
   headMesh: THREE.Mesh;
   leftLeg: THREE.Mesh;
   rightLeg: THREE.Mesh;
   muzzleFlash: THREE.Mesh;
+  updateAnimation: (dt: number, moveSpeed: number) => void;
   dispose: () => void;
 } {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
+  const fallbackGroup = new THREE.Group();
+  bodyGroup.add(fallbackGroup);
   root.add(bodyGroup);
 
   const geos: THREE.BufferGeometry[] = [];
@@ -2004,78 +2157,108 @@ export function buildOperatorAvatar(team: TeamId): {
   shadowDisc.position.y = 0.015;
   root.add(shadowDisc);
 
-  // Tapered Legs + Boots
+  // Procedural fallback meshes (visible instantly, hidden as soon as rigged Soldier.glb mounts)
   const legGeo = tg(new THREE.CapsuleGeometry(0.095, 0.58, 4, 8));
   const leftLeg = new THREE.Mesh(legGeo, uniformMat);
   leftLeg.position.set(-0.14, 0.39, 0);
-  bodyGroup.add(leftLeg);
+  fallbackGroup.add(leftLeg);
 
   const rightLeg = new THREE.Mesh(legGeo, uniformMat);
   rightLeg.position.set(0.14, 0.39, 0);
-  bodyGroup.add(rightLeg);
+  fallbackGroup.add(rightLeg);
 
-  // Torso + Contoured Plate Carrier + Ammo Pouches
   const torso = new THREE.Mesh(tg(new THREE.BoxGeometry(0.44, 0.62, 0.26)), uniformMat);
   torso.position.set(0, 1.06, 0);
-  bodyGroup.add(torso);
+  fallbackGroup.add(torso);
 
   const vest = new THREE.Mesh(tg(new THREE.BoxGeometry(0.49, 0.44, 0.32)), vestMat);
   vest.position.set(0, 1.08, 0);
-  bodyGroup.add(vest);
+  fallbackGroup.add(vest);
 
-  // Chest magazine pouches
   const pouch = new THREE.Mesh(tg(new THREE.BoxGeometry(0.32, 0.15, 0.07)), helmetMat);
   pouch.position.set(0, 0.98, -0.18);
-  bodyGroup.add(pouch);
+  fallbackGroup.add(pouch);
 
-  // Shoulder IFF Armor Pads
   const shoulderBar = new THREE.Mesh(tg(new THREE.BoxGeometry(0.58, 0.09, 0.18)), accentMat);
   shoulderBar.position.set(0, 1.32, 0);
-  bodyGroup.add(shoulderBar);
+  fallbackGroup.add(shoulderBar);
 
-  // Contoured Ballistic Helmet + Reflective Visor + NVG Mount
   const headMesh = new THREE.Mesh(tg(new THREE.SphereGeometry(0.165, 14, 12)), helmetMat);
   headMesh.scale.set(0.95, 1.02, 1.06);
   headMesh.position.set(0, 1.56, 0);
-  bodyGroup.add(headMesh);
+  fallbackGroup.add(headMesh);
 
   const visor = new THREE.Mesh(tg(new THREE.BoxGeometry(0.22, 0.09, 0.08)), visorMat);
   visor.position.set(0, 1.55, -0.14);
-  bodyGroup.add(visor);
+  fallbackGroup.add(visor);
 
   const nvgMount = new THREE.Mesh(tg(new THREE.BoxGeometry(0.08, 0.06, 0.06)), gunMat);
   nvgMount.position.set(0, 1.64, -0.15);
-  bodyGroup.add(nvgMount);
+  fallbackGroup.add(nvgMount);
 
-  // Articulated Arms + Composite Rifle held forward (-Z)
   const armGeo = tg(new THREE.CapsuleGeometry(0.065, 0.34, 4, 8));
   armGeo.rotateX(Math.PI / 2);
   const rightArm = new THREE.Mesh(armGeo, uniformMat);
   rightArm.position.set(0.28, 1.18, -0.2);
-  bodyGroup.add(rightArm);
+  fallbackGroup.add(rightArm);
 
   const leftArm = new THREE.Mesh(armGeo, uniformMat);
   leftArm.position.set(-0.22, 1.16, -0.24);
   leftArm.rotation.y = -0.35;
-  bodyGroup.add(leftArm);
+  fallbackGroup.add(leftArm);
 
+  // Tactical rifle kept visible in operator's hands even with rigged Soldier.glb
   const rifleBody = new THREE.Mesh(tg(new THREE.BoxGeometry(0.065, 0.11, 0.56)), gunMat);
-  rifleBody.position.set(0.18, 1.2, -0.44);
+  rifleBody.position.set(0.18, 1.18, -0.44);
+  rifleBody.castShadow = enableShadows;
   bodyGroup.add(rifleBody);
 
   const rifleBarrelGeo = tg(new THREE.CylinderGeometry(0.016, 0.018, 0.36, 8));
   rifleBarrelGeo.rotateX(Math.PI / 2);
   const rifleBarrel = new THREE.Mesh(rifleBarrelGeo, gunMat);
-  rifleBarrel.position.set(0.18, 1.22, -0.78);
+  rifleBarrel.position.set(0.18, 1.2, -0.78);
+  rifleBarrel.castShadow = enableShadows;
   bodyGroup.add(rifleBarrel);
 
   const muzzleFlash = new THREE.Mesh(
     tg(new THREE.OctahedronGeometry(0.12, 0)),
     tm(new THREE.MeshBasicMaterial({ color: 0xffc857, transparent: true, opacity: 0.92 })),
   );
-  muzzleFlash.position.set(0.18, 1.22, -0.98);
+  muzzleFlash.position.set(0.18, 1.2, -0.98);
   muzzleFlash.visible = false;
   bodyGroup.add(muzzleFlash);
+
+  // Asynchronously mount real rigged & animated Soldier.glb
+  let disposed = false;
+  let soldierCtrl: RiggedSoldierController | null = null;
+  if (typeof window !== 'undefined') {
+    void preloadSoldierTemplate().then((gltf) => {
+      if (disposed || !gltf) return;
+      soldierCtrl = createRiggedSoldierInstance(gltf, team, enableShadows);
+      bodyGroup.add(soldierCtrl.group);
+      fallbackGroup.visible = false;
+    });
+  }
+
+  let fallbackWalkPhase = 0;
+  const updateAnimation = (dt: number, moveSpeed: number) => {
+    if (soldierCtrl) {
+      if (moveSpeed > 3.6) soldierCtrl.setState('run');
+      else if (moveSpeed > 0.45) soldierCtrl.setState('walk');
+      else soldierCtrl.setState('idle');
+      soldierCtrl.update(dt);
+    } else {
+      if (moveSpeed > 0.35) {
+        fallbackWalkPhase += dt * Math.min(12, moveSpeed * 2.1);
+        const swing = Math.sin(fallbackWalkPhase) * 0.48;
+        leftLeg.rotation.x = swing;
+        rightLeg.rotation.x = -swing;
+      } else {
+        leftLeg.rotation.x *= 0.85;
+        rightLeg.rotation.x *= 0.85;
+      }
+    }
+  };
 
   return {
     root,
@@ -2084,7 +2267,11 @@ export function buildOperatorAvatar(team: TeamId): {
     leftLeg,
     rightLeg,
     muzzleFlash,
+    updateAnimation,
     dispose: () => {
+      disposed = true;
+      soldierCtrl?.dispose();
+      soldierCtrl = null;
       geos.forEach((g) => g.dispose());
       mats.forEach((m) => m.dispose());
     },

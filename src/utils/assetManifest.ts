@@ -2,22 +2,30 @@ export interface AssetManifest {
   textures: string[];
   maps: string[];
   audio: string[];
+  hdris: string[];
+  models: string[];
 }
 
 const EMPTY_MANIFEST: AssetManifest = {
   textures: [],
   maps: [],
   audio: [],
+  hdris: [],
+  models: [],
 };
 
 const textureSet = new Set<string>();
 const mapSet = new Set<string>();
 const audioSet = new Set<string>();
+const hdriSet = new Set<string>();
+const modelSet = new Set<string>();
 
 let cachedManifest: AssetManifest = {
   textures: [],
   maps: [],
   audio: [],
+  hdris: [],
+  models: [],
 };
 let manifestLoaded = false;
 let loadPromise: Promise<AssetManifest> | null = null;
@@ -29,7 +37,7 @@ function normalizeEntry(raw: string): string[] {
   const results = [trimmed];
   const base = trimmed.split('/').pop() ?? trimmed;
   if (base !== trimmed) results.push(base);
-  const stem = base.replace(/\.(webp|png|jpg|jpeg|mp3|ogg|wav)$/i, '');
+  const stem = base.replace(/\.(webp|png|jpg|jpeg|mp3|ogg|wav|hdr|glb|gltf)$/i, '');
   if (stem && stem !== base) results.push(stem);
   // Also strip common PBR suffix if a filename like "container_rust_albedo.webp" was listed
   const texStem = stem.replace(/_(albedo|normal|roughness)$/i, '');
@@ -58,7 +66,9 @@ function applyManifestData(data: unknown): AssetManifest {
   const textures = populateSet(textureSet, obj.textures);
   const maps = populateSet(mapSet, obj.maps);
   const audio = populateSet(audioSet, obj.audio);
-  cachedManifest = { textures, maps, audio };
+  const hdris = populateSet(hdriSet, obj.hdris);
+  const models = populateSet(modelSet, obj.models);
+  cachedManifest = { textures, maps, audio, hdris, models };
   manifestLoaded = true;
   listeners.forEach((cb) => {
     try {
@@ -114,6 +124,8 @@ export function getAssetManifest(): AssetManifest {
     textures: [...cachedManifest.textures],
     maps: [...cachedManifest.maps],
     audio: [...cachedManifest.audio],
+    hdris: [...cachedManifest.hdris],
+    models: [...cachedManifest.models],
   };
 }
 
@@ -146,6 +158,16 @@ export function hasAudioAsset(key: string): boolean {
   return audioSet.has(key);
 }
 
+/** Synchronous check: returns true only when CC0 photographic HDRI `<slug>.hdr` is listed in manifest.json. */
+export function hasHdriAsset(slug: string): boolean {
+  return hdriSet.has(slug);
+}
+
+/** Synchronous check: returns true only when 3D GLB model `<slug>.glb` is listed in manifest.json. */
+export function hasModelAsset(slug: string): boolean {
+  return modelSet.has(slug);
+}
+
 export function getTextureAssetUrls(name: string): { albedo: string; normal: string; roughness: string } {
   return {
     albedo: `/assets/textures/${name}_albedo.webp`,
@@ -163,6 +185,14 @@ export function getAudioAssetUrls(key: string): { mp3: string; ogg: string } {
     mp3: `/assets/audio/announcer/${key}.mp3`,
     ogg: `/assets/audio/announcer/${key}.ogg`,
   };
+}
+
+export function getHdriAssetUrl(slug: string): string {
+  return `/assets/hdri/${slug}.hdr`;
+}
+
+export function getModelAssetUrl(slug: string): string {
+  return `/assets/models/${slug}.glb`;
 }
 
 // Eagerly begin loading manifest in browser environments so sync checks become ready quickly.
