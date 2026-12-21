@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getTextureAssetUrls, hasTextureAsset, onAssetManifestLoaded } from '../utils/assetManifest';
 
 export interface MaterialBundle {
   materials: Record<string, THREE.MeshStandardMaterial>;
@@ -9,6 +10,7 @@ export interface MaterialBundle {
 export interface PbrTextureSet {
   map: THREE.CanvasTexture;
   bump: THREE.CanvasTexture;
+  normal: THREE.CanvasTexture;
   roughness: THREE.CanvasTexture;
 }
 
@@ -32,6 +34,71 @@ function createCanvas(size = 512): [HTMLCanvasElement, CanvasRenderingContext2D]
   return [canvas, ctx];
 }
 
+/**
+ * Fast tileable 3x3 Sobel height-to-tangent-space normal map generator.
+ * Converts grayscale height/bump canvases into true OpenGL tangent-space RGB normal maps
+ * so every procedural PBR surface responds crisply to directional and dynamic point lights.
+ */
+export function bumpCanvasToNormalCanvas(
+  bumpCanvas: HTMLCanvasElement,
+  strength = 2.4,
+): HTMLCanvasElement {
+  const w = bumpCanvas.width;
+  const h = bumpCanvas.height;
+  const bCtx = bumpCanvas.getContext('2d')!;
+  const src = bCtx.getImageData(0, 0, w, h).data;
+
+  const out = document.createElement('canvas');
+  out.width = w;
+  out.height = h;
+  const oCtx = out.getContext('2d')!;
+  const dstImg = oCtx.createImageData(w, h);
+  const dst = dstImg.data;
+
+  const inv255 = 1 / 255;
+  for (let y = 0; y < h; y++) {
+    const ym1 = (y - 1 + h) % h;
+    const yp1 = (y + 1) % h;
+    const rowYm1 = ym1 * w;
+    const rowY = y * w;
+    const rowYp1 = yp1 * w;
+
+    for (let x = 0; x < w; x++) {
+      const xm1 = (x - 1 + w) % w;
+      const xp1 = (x + 1) % w;
+
+      const tl = src[(rowYm1 + xm1) * 4] * inv255;
+      const t = src[(rowYm1 + x) * 4] * inv255;
+      const tr = src[(rowYm1 + xp1) * 4] * inv255;
+      const l = src[(rowY + xm1) * 4] * inv255;
+      const r = src[(rowY + xp1) * 4] * inv255;
+      const bl = src[(rowYp1 + xm1) * 4] * inv255;
+      const b = src[(rowYp1 + x) * 4] * inv255;
+      const br = src[(rowYp1 + xp1) * 4] * inv255;
+
+      const gx = tr + 2 * r + br - (tl + 2 * l + bl);
+      const gy = bl + 2 * b + br - (tl + 2 * t + tr);
+
+      let nx = -gx * strength;
+      let ny = gy * strength;
+      let nz = 1.0;
+      const invLen = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz);
+      nx *= invLen;
+      ny *= invLen;
+      nz *= invLen;
+
+      const idx = (rowY + x) * 4;
+      dst[idx] = Math.round((nx * 0.5 + 0.5) * 255);
+      dst[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      dst[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      dst[idx + 3] = 255;
+    }
+  }
+
+  oCtx.putImageData(dstImg, 0, 0);
+  return out;
+}
+
 function makeTexture(
   canvas: HTMLCanvasElement,
   anisotropy: number,
@@ -44,11 +111,27 @@ function makeTexture(
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
   tex.anisotropy = anisotropy;
-  if (isColor) {
-    tex.colorSpace = THREE.SRGBColorSpace;
-  }
+  tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.needsUpdate = true;
   return tex;
+}
+
+function makePbrSet(
+  colorCanvas: HTMLCanvasElement,
+  bumpCanvas: HTMLCanvasElement,
+  roughCanvas: HTMLCanvasElement,
+  aniso: number,
+  repeatX = 1,
+  repeatY = 1,
+  normalStrength = 2.4,
+): PbrTextureSet {
+  const normalCanvas = bumpCanvasToNormalCanvas(bumpCanvas, normalStrength);
+  return {
+    map: makeTexture(colorCanvas, aniso, true, repeatX, repeatY),
+    bump: makeTexture(bumpCanvas, aniso, false, repeatX, repeatY),
+    normal: makeTexture(normalCanvas, aniso, false, repeatX, repeatY),
+    roughness: makeTexture(roughCanvas, aniso, false, repeatX, repeatY),
+  };
 }
 
 function addSpeckleNoise(
@@ -208,11 +291,7 @@ function generateConcrete(aniso: number, repeat = 1): PbrTextureSet {
   addSpeckleNoise(bctx, size, 6500, rand, 0.22, 2.5);
   addSpeckleNoise(rctx, size, 3500, rand, 0.18, 3.0);
 
-  return {
-    map: makeTexture(c, aniso, true, repeat, repeat),
-    bump: makeTexture(b, aniso, false, repeat, repeat),
-    roughness: makeTexture(r, aniso, false, repeat, repeat),
-  };
+  return makePbrSet(c, b, r, aniso, repeat, repeat, 2.5);
 }
 
 function generateAsphalt(aniso: number, repeat = 12): PbrTextureSet {
@@ -274,11 +353,7 @@ function generateAsphalt(aniso: number, repeat = 12): PbrTextureSet {
     drawBranchingCrack(rctx, sx, sy, 14, mulberry32(900 + i * 19), '#505050', 3.0);
   }
 
-  return {
-    map: makeTexture(c, aniso, true, repeat, repeat),
-    bump: makeTexture(b, aniso, false, repeat, repeat),
-    roughness: makeTexture(r, aniso, false, repeat, repeat),
-  };
+  return makePbrSet(c, b, r, aniso, repeat, repeat, 2.6);
 }
 
 function generateCorrugatedSteel(
@@ -423,11 +498,7 @@ function generateCorrugatedSteel(
   addSpeckleNoise(ctx, size, 3200, rand, 0.08, 2.5);
   addSpeckleNoise(bctx, size, 3200, rand, 0.14, 2.5);
 
-  return {
-    map: makeTexture(c, aniso, true, 1, 1),
-    bump: makeTexture(b, aniso, false, 1, 1),
-    roughness: makeTexture(r, aniso, false, 1, 1),
-  };
+  return makePbrSet(c, b, r, aniso, 1, 1, 3.2);
 }
 
 function generateWood(aniso: number, isCrate = false): PbrTextureSet {
@@ -542,11 +613,7 @@ function generateWood(aniso: number, isCrate = false): PbrTextureSet {
   addGrimeBlotches(ctx, size, 18, rand, '32,20,10', 0.24, 24, 72);
   addSpeckleNoise(ctx, size, 3400, rand, 0.08, 2.2);
 
-  return {
-    map: makeTexture(c, aniso, true, 1, 1),
-    bump: makeTexture(b, aniso, false, 1, 1),
-    roughness: makeTexture(r, aniso, false, 1, 1),
-  };
+  return makePbrSet(c, b, r, aniso, 1, 1, isCrate ? 2.6 : 2.2);
 }
 
 function generateSandstone(aniso: number, repeat = 1): PbrTextureSet {
@@ -592,11 +659,7 @@ function generateSandstone(aniso: number, repeat = 1): PbrTextureSet {
   addSpeckleNoise(ctx, size, 7000, rand, 0.13, 2.5);
   addSpeckleNoise(bctx, size, 7000, rand, 0.24, 2.5);
 
-  return {
-    map: makeTexture(c, aniso, true, repeat, repeat),
-    bump: makeTexture(b, aniso, false, repeat, repeat),
-    roughness: makeTexture(r, aniso, false, repeat, repeat),
-  };
+  return makePbrSet(c, b, r, aniso, repeat, repeat, 2.8);
 }
 
 function generateStucco(aniso: number): PbrTextureSet {
@@ -634,11 +697,7 @@ function generateStucco(aniso: number): PbrTextureSet {
   addSpeckleNoise(ctx, size, 7500, rand, 0.09, 2.4);
   addSpeckleNoise(bctx, size, 8500, rand, 0.26, 2.4);
 
-  return {
-    map: makeTexture(c, aniso, true, 1, 1),
-    bump: makeTexture(b, aniso, false, 1, 1),
-    roughness: makeTexture(r, aniso, false, 1, 1),
-  };
+  return makePbrSet(c, b, r, aniso, 1, 1, 2.0);
 }
 
 function generateSnow(aniso: number): PbrTextureSet {
@@ -660,11 +719,7 @@ function generateSnow(aniso: number): PbrTextureSet {
   addSpeckleNoise(ctx, size, 5500, rand, 0.08, 2.2);
   addSpeckleNoise(bctx, size, 6500, rand, 0.2, 2.8);
 
-  return {
-    map: makeTexture(c, aniso, true, 10, 10),
-    bump: makeTexture(b, aniso, false, 10, 10),
-    roughness: makeTexture(r, aniso, false, 10, 10),
-  };
+  return makePbrSet(c, b, r, aniso, 10, 10, 1.8);
 }
 
 function generateIndustrialMetal(aniso: number): PbrTextureSet {
@@ -731,11 +786,7 @@ function generateIndustrialMetal(aniso: number): PbrTextureSet {
   addGrimeBlotches(rctx, size, 22, rand, '220,220,220', 0.42, 16, 65);
   addSpeckleNoise(ctx, size, 3600, rand, 0.08, 2.2);
 
-  return {
-    map: makeTexture(c, aniso, true, 1, 1),
-    bump: makeTexture(b, aniso, false, 1, 1),
-    roughness: makeTexture(r, aniso, false, 1, 1),
-  };
+  return makePbrSet(c, b, r, aniso, 1, 1, 2.4);
 }
 
 function generateSandbagBurlap(aniso: number): PbrTextureSet {
@@ -764,11 +815,7 @@ function generateSandbagBurlap(aniso: number): PbrTextureSet {
   addGrimeBlotches(ctx, size, 14, rand, '66,54,36', 0.25, 16, 48);
   addSpeckleNoise(ctx, size, 1800, rand, 0.1, 2);
 
-  return {
-    map: makeTexture(c, aniso, true, 2, 2),
-    bump: makeTexture(b, aniso, false, 2, 2),
-    roughness: makeTexture(r, aniso, false, 2, 2),
-  };
+  return makePbrSet(c, b, r, aniso, 2, 2, 2.8);
 }
 
 function generateChainLinkFence(aniso: number): THREE.CanvasTexture {
@@ -808,8 +855,10 @@ function generateChainLinkFence(aniso: number): THREE.CanvasTexture {
  */
 let cachedWeaponTex: {
   brushedBump: THREE.CanvasTexture;
+  brushedNormal: THREE.CanvasTexture;
   brushedRough: THREE.CanvasTexture;
   polymerBump: THREE.CanvasTexture;
+  polymerNormal: THREE.CanvasTexture;
   muzzleStar: THREE.CanvasTexture;
   smokePuff: THREE.CanvasTexture;
   bulletDecal: THREE.CanvasTexture;
@@ -820,7 +869,7 @@ export function getSharedCombatTextures() {
 
   const rand = mulberry32(9911);
 
-  // 1. Brushed anodized gunmetal bump & roughness
+  // 1. Brushed anodized gunmetal bump, Sobel normal & roughness
   const [mb, mbCtx] = createCanvas(256);
   const [mr, mrCtx] = createCanvas(256);
   mbCtx.fillStyle = '#808080';
@@ -828,64 +877,92 @@ export function getSharedCombatTextures() {
   mrCtx.fillStyle = '#585858';
   mrCtx.fillRect(0, 0, 256, 256);
   for (let y = 0; y < 256; y++) {
-    const shade = 112 + Math.floor(rand() * 34);
+    const shade = 110 + Math.floor(rand() * 38);
     mbCtx.fillStyle = `rgb(${shade},${shade},${shade})`;
     mbCtx.fillRect(0, y, 256, 1);
-    const rShade = 64 + Math.floor(rand() * 44);
+    const rShade = 58 + Math.floor(rand() * 48);
     mrCtx.fillStyle = `rgb(${rShade},${rShade},${rShade})`;
     mrCtx.fillRect(0, y, 256, 1);
   }
   // Fine edge wear scratches
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 48; i++) {
     const x = rand() * 256;
     const y = rand() * 256;
-    mrCtx.strokeStyle = '#262626';
+    const len = 8 + rand() * 26;
+    const dy = (rand() - 0.5) * 3;
+    mrCtx.strokeStyle = '#222222';
     mrCtx.lineWidth = 1;
     mrCtx.beginPath();
     mrCtx.moveTo(x, y);
-    mrCtx.lineTo(x + 8 + rand() * 22, y + (rand() - 0.5) * 3);
+    mrCtx.lineTo(x + len, y + dy);
     mrCtx.stroke();
+
+    mbCtx.strokeStyle = '#5c5c5c';
+    mbCtx.lineWidth = 1;
+    mbCtx.beginPath();
+    mbCtx.moveTo(x, y);
+    mbCtx.lineTo(x + len, y + dy);
+    mbCtx.stroke();
   }
   const brushedBump = makeTexture(mb, 4, false, 2, 2);
+  const brushedNormal = makeTexture(bumpCanvasToNormalCanvas(mb, 1.9), 4, false, 2, 2);
   const brushedRough = makeTexture(mr, 4, false, 2, 2);
 
-  // 2. Stippled tactical polymer bump
+  // 2. Stippled tactical polymer bump & Sobel normal
   const [pb, pbCtx] = createCanvas(256);
   pbCtx.fillStyle = '#7e7e7e';
   pbCtx.fillRect(0, 0, 256, 256);
-  addSpeckleNoise(pbCtx, 256, 9000, rand, 0.35, 2.0);
+  addSpeckleNoise(pbCtx, 256, 9500, rand, 0.42, 2.0);
   const polymerBump = makeTexture(pb, 4, false, 3, 3);
+  const polymerNormal = makeTexture(bumpCanvasToNormalCanvas(pb, 2.3), 4, false, 3, 3);
 
-  // 3. Multi-ray tactical muzzle flash star sprite
+  // 3. Sharp multi-ray tactical muzzle flash star sprite
   const [mf, mfCtx] = createCanvas(256);
   mfCtx.clearRect(0, 0, 256, 256);
   const cx = 128;
   const cy = 128;
-  // Warm radial core glow
-  const coreGrad = mfCtx.createRadialGradient(cx, cy, 4, cx, cy, 110);
-  coreGrad.addColorStop(0, 'rgba(255,255,245,1)');
-  coreGrad.addColorStop(0.22, 'rgba(255,222,125,0.92)');
-  coreGrad.addColorStop(0.55, 'rgba(255,145,36,0.45)');
+  // Crisp hot white-gold radial core glow
+  const coreGrad = mfCtx.createRadialGradient(cx, cy, 2, cx, cy, 108);
+  coreGrad.addColorStop(0, 'rgba(255,255,255,1)');
+  coreGrad.addColorStop(0.18, 'rgba(255,238,165,0.96)');
+  coreGrad.addColorStop(0.48, 'rgba(255,152,38,0.48)');
   coreGrad.addColorStop(1, 'rgba(255,90,0,0)');
   mfCtx.fillStyle = coreGrad;
   mfCtx.fillRect(0, 0, 256, 256);
 
-  // Sharp 6-point tactical compensator flash spikes
+  // Sharp 6-point primary + 6 secondary tactical compensator flash spikes
   const spikes = 6;
   for (let i = 0; i < spikes; i++) {
     const angle = (i / spikes) * Math.PI * 2 + 0.15;
     mfCtx.save();
     mfCtx.translate(cx, cy);
     mfCtx.rotate(angle);
-    const spGrad = mfCtx.createLinearGradient(0, 0, 122, 0);
-    spGrad.addColorStop(0, 'rgba(255,255,235,0.98)');
-    spGrad.addColorStop(0.4, 'rgba(255,196,78,0.75)');
+    const spGrad = mfCtx.createLinearGradient(0, 0, 125, 0);
+    spGrad.addColorStop(0, 'rgba(255,255,248,1)');
+    spGrad.addColorStop(0.36, 'rgba(255,204,88,0.82)');
     spGrad.addColorStop(1, 'rgba(255,110,15,0)');
     mfCtx.fillStyle = spGrad;
     mfCtx.beginPath();
-    mfCtx.moveTo(0, -14);
-    mfCtx.lineTo(122, 0);
-    mfCtx.lineTo(0, 14);
+    mfCtx.moveTo(0, -11);
+    mfCtx.lineTo(125, 0);
+    mfCtx.lineTo(0, 11);
+    mfCtx.closePath();
+    mfCtx.fill();
+    mfCtx.restore();
+
+    // Secondary thinner off-axis spike
+    mfCtx.save();
+    mfCtx.translate(cx, cy);
+    mfCtx.rotate(angle + Math.PI / spikes);
+    const subGrad = mfCtx.createLinearGradient(0, 0, 78, 0);
+    subGrad.addColorStop(0, 'rgba(255,250,220,0.92)');
+    subGrad.addColorStop(0.5, 'rgba(255,172,56,0.52)');
+    subGrad.addColorStop(1, 'rgba(255,90,0,0)');
+    mfCtx.fillStyle = subGrad;
+    mfCtx.beginPath();
+    mfCtx.moveTo(0, -6);
+    mfCtx.lineTo(78, 0);
+    mfCtx.lineTo(0, 6);
     mfCtx.closePath();
     mfCtx.fill();
     mfCtx.restore();
@@ -957,8 +1034,10 @@ export function getSharedCombatTextures() {
 
   cachedWeaponTex = {
     brushedBump,
+    brushedNormal,
     brushedRough,
     polymerBump,
+    polymerNormal,
     muzzleStar,
     smokePuff,
     bulletDecal,
@@ -966,11 +1045,63 @@ export function getSharedCombatTextures() {
   return cachedWeaponTex;
 }
 
+interface ExternalPbrBinding {
+  assetKey: string;
+  targets: {
+    matKey: string;
+    repeatX: number;
+    repeatY: number;
+    tintHex?: number;
+  }[];
+}
+
+const EXTERNAL_PBR_BINDINGS: ExternalPbrBinding[] = [
+  {
+    assetKey: 'container_rust',
+    targets: [
+      { matKey: 'container_red', repeatX: 1, repeatY: 1, tintHex: 0xd97468 },
+      { matKey: 'container_blue', repeatX: 1, repeatY: 1, tintHex: 0x6ea2d1 },
+      { matKey: 'container_olive', repeatX: 1, repeatY: 1, tintHex: 0x92a882 },
+      { matKey: 'container_yellow', repeatX: 1, repeatY: 1, tintHex: 0xe3ba6c },
+    ],
+  },
+  {
+    assetKey: 'asphalt_cracked',
+    targets: [{ matKey: 'asphalt', repeatX: 12, repeatY: 12 }],
+  },
+  {
+    assetKey: 'desert_stucco',
+    targets: [
+      { matKey: 'stucco', repeatX: 1, repeatY: 1 },
+      { matKey: 'sandstone', repeatX: 1, repeatY: 1, tintHex: 0xeddcc0 },
+      { matKey: 'sandstone_ground', repeatX: 12, repeatY: 12, tintHex: 0xeddcc0 },
+    ],
+  },
+  {
+    assetKey: 'concrete_wall',
+    targets: [
+      { matKey: 'concrete', repeatX: 1, repeatY: 1 },
+      { matKey: 'concrete_ground', repeatX: 10, repeatY: 10 },
+    ],
+  },
+  {
+    assetKey: 'wood_crate',
+    targets: [
+      { matKey: 'wood', repeatX: 1, repeatY: 1 },
+      { matKey: 'crate', repeatX: 1, repeatY: 1 },
+    ],
+  },
+  {
+    assetKey: 'steel_grating',
+    targets: [{ matKey: 'metal', repeatX: 2, repeatY: 2 }],
+  },
+];
+
 export function createProceduralMaterials(maxAnisotropy: number): MaterialBundle {
   const aniso = Math.min(8, Math.max(1, maxAnisotropy));
   const textures: THREE.Texture[] = [];
   const register = (set: PbrTextureSet) => {
-    textures.push(set.map, set.bump, set.roughness);
+    textures.push(set.map, set.bump, set.normal, set.roughness);
     return set;
   };
 
@@ -992,13 +1123,14 @@ export function createProceduralMaterials(maxAnisotropy: number): MaterialBundle
   const chainLink = generateChainLinkFence(aniso);
   textures.push(chainLink);
 
-  // Keep material.color = 0xffffff whenever albedo map is bound so texture isn't darkened
+  // Keep material.color = 0xffffff whenever albedo map is bound so texture isn't darkened.
+  // Every PBR surface uses true tangent-space normalMap + roughnessMap + albedo map.
   const materials: Record<string, THREE.MeshStandardMaterial> = {
     concrete: new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: concrete.map,
-      bumpMap: concrete.bump,
-      bumpScale: 0.055,
+      normalMap: concrete.normal,
+      normalScale: new THREE.Vector2(0.85, 0.85),
       roughnessMap: concrete.roughness,
       roughness: 0.92,
       metalness: 0.05,
@@ -1006,8 +1138,8 @@ export function createProceduralMaterials(maxAnisotropy: number): MaterialBundle
     concrete_ground: new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: concreteGround.map,
-      bumpMap: concreteGround.bump,
-      bumpScale: 0.05,
+      normalMap: concreteGround.normal,
+      normalScale: new THREE.Vector2(0.75, 0.75),
       roughnessMap: concreteGround.roughness,
       roughness: 0.92,
       metalness: 0.05,
@@ -1015,8 +1147,8 @@ export function createProceduralMaterials(maxAnisotropy: number): MaterialBundle
     asphalt: new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: asphalt.map,
-      bumpMap: asphalt.bump,
-      bumpScale: 0.06,
+      normalMap: asphalt.normal,
+      normalScale: new THREE.Vector2(0.9, 0.9),
       roughnessMap: asphalt.roughness,
       roughness: 0.95,
       metalness: 0.06,
@@ -1024,8 +1156,8 @@ export function createProceduralMaterials(maxAnisotropy: number): MaterialBundle
     container_red: new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: contRed.map,
-      bumpMap: contRed.bump,
-      bumpScale: 0.11,
+      normalMap: contRed.normal,
+      normalScale: new THREE.Vector2(1.15, 1.15),
       roughnessMap: contRed.roughness,
       roughness: 0.72,
       metalness: 0.56,
@@ -1034,8 +1166,8 @@ export function createProceduralMaterials(maxAnisotropy: number): MaterialBundle
     container_blue: new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: contBlue.map,
-      bumpMap: contBlue.bump,
-      bumpScale: 0.11,
+      normalMap: contBlue.normal,
+      normalScale: new THREE.Vector2(1.15, 1.15),
       roughnessMap: contBlue.roughness,
       roughness: 0.7,
       metalness: 0.58,
@@ -1044,8 +1176,8 @@ export function createProceduralMaterials(maxAnisotropy: number): MaterialBundle
     container_olive: new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: contOlive.map,
-      bumpMap: contOlive.bump,
-      bumpScale: 0.11,
+      normalMap: contOlive.normal,
+      normalScale: new THREE.Vector2(1.15, 1.15),
       roughnessMap: contOlive.roughness,
       roughness: 0.76,
       metalness: 0.48,
@@ -1054,8 +1186,8 @@ export function createProceduralMaterials(maxAnisotropy: number): MaterialBundle
     container_yellow: new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: contYellow.map,
-      bumpMap: contYellow.bump,
-      bumpScale: 0.11,
+      normalMap: contYellow.normal,
+      normalScale: new THREE.Vector2(1.15, 1.15),
       roughnessMap: contYellow.roughness,
       roughness: 0.72,
       metalness: 0.52,
@@ -1064,8 +1196,8 @@ export function createProceduralMaterials(maxAnisotropy: number): MaterialBundle
     wood: new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: wood.map,
-      bumpMap: wood.bump,
-      bumpScale: 0.06,
+      normalMap: wood.normal,
+      normalScale: new THREE.Vector2(0.85, 0.85),
       roughnessMap: wood.roughness,
       roughness: 0.88,
       metalness: 0.04,
@@ -1073,8 +1205,8 @@ export function createProceduralMaterials(maxAnisotropy: number): MaterialBundle
     crate: new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: crate.map,
-      bumpMap: crate.bump,
-      bumpScale: 0.07,
+      normalMap: crate.normal,
+      normalScale: new THREE.Vector2(0.95, 0.95),
       roughnessMap: crate.roughness,
       roughness: 0.86,
       metalness: 0.06,
@@ -1082,8 +1214,8 @@ export function createProceduralMaterials(maxAnisotropy: number): MaterialBundle
     sandstone: new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: sandstone.map,
-      bumpMap: sandstone.bump,
-      bumpScale: 0.075,
+      normalMap: sandstone.normal,
+      normalScale: new THREE.Vector2(1.05, 1.05),
       roughnessMap: sandstone.roughness,
       roughness: 0.92,
       metalness: 0.03,
@@ -1091,8 +1223,8 @@ export function createProceduralMaterials(maxAnisotropy: number): MaterialBundle
     sandstone_ground: new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: sandGround.map,
-      bumpMap: sandGround.bump,
-      bumpScale: 0.065,
+      normalMap: sandGround.normal,
+      normalScale: new THREE.Vector2(0.9, 0.9),
       roughnessMap: sandGround.roughness,
       roughness: 0.94,
       metalness: 0.02,
@@ -1100,8 +1232,8 @@ export function createProceduralMaterials(maxAnisotropy: number): MaterialBundle
     stucco: new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: stucco.map,
-      bumpMap: stucco.bump,
-      bumpScale: 0.045,
+      normalMap: stucco.normal,
+      normalScale: new THREE.Vector2(0.7, 0.7),
       roughnessMap: stucco.roughness,
       roughness: 0.9,
       metalness: 0.03,
@@ -1109,8 +1241,8 @@ export function createProceduralMaterials(maxAnisotropy: number): MaterialBundle
     metal: new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: metal.map,
-      bumpMap: metal.bump,
-      bumpScale: 0.06,
+      normalMap: metal.normal,
+      normalScale: new THREE.Vector2(0.95, 0.95),
       roughnessMap: metal.roughness,
       roughness: 0.65,
       metalness: 0.76,
@@ -1118,23 +1250,23 @@ export function createProceduralMaterials(maxAnisotropy: number): MaterialBundle
     }),
     roof: new THREE.MeshStandardMaterial({
       color: 0x353b44,
-      bumpMap: concrete.bump,
-      bumpScale: 0.045,
+      normalMap: concrete.normal,
+      normalScale: new THREE.Vector2(0.65, 0.65),
       roughness: 0.82,
       metalness: 0.22,
     }),
     foliage: new THREE.MeshStandardMaterial({
       color: 0x365534,
-      bumpMap: sandbag.bump,
-      bumpScale: 0.04,
+      normalMap: sandbag.normal,
+      normalScale: new THREE.Vector2(0.65, 0.65),
       roughness: 0.88,
       metalness: 0.02,
     }),
     snow: new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: snow.map,
-      bumpMap: snow.bump,
-      bumpScale: 0.05,
+      normalMap: snow.normal,
+      normalScale: new THREE.Vector2(0.75, 0.75),
       roughnessMap: snow.roughness,
       roughness: 0.8,
       metalness: 0.04,
@@ -1142,8 +1274,8 @@ export function createProceduralMaterials(maxAnisotropy: number): MaterialBundle
     sandbag: new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: sandbag.map,
-      bumpMap: sandbag.bump,
-      bumpScale: 0.08,
+      normalMap: sandbag.normal,
+      normalScale: new THREE.Vector2(1.0, 1.0),
       roughnessMap: sandbag.roughness,
       roughness: 0.94,
       metalness: 0.02,
@@ -1167,10 +1299,92 @@ export function createProceduralMaterials(maxAnisotropy: number): MaterialBundle
     }),
   };
 
+  // Optional Colab WebP PBR texture upgrade (ONLY invokes TextureLoader if manifest confirms asset exists -> ZERO 404s!)
+  let isDisposed = false;
+  let loader: THREE.TextureLoader | null = null;
+  const loadedAssetKeys = new Set<string>();
+
+  const configureExternalTex = (
+    base: THREE.Texture,
+    isColor: boolean,
+    repeatX: number,
+    repeatY: number,
+    clone: boolean,
+  ): THREE.Texture => {
+    const tex = clone ? base.clone() : base;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeatX, repeatY);
+    tex.anisotropy = aniso;
+    tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    tex.needsUpdate = true;
+    textures.push(tex);
+    return tex;
+  };
+
+  const applyAvailableExternalPbr = () => {
+    if (isDisposed) return;
+    for (const binding of EXTERNAL_PBR_BINDINGS) {
+      if (loadedAssetKeys.has(binding.assetKey)) continue;
+      if (!hasTextureAsset(binding.assetKey)) continue;
+
+      loadedAssetKeys.add(binding.assetKey);
+      if (!loader) loader = new THREE.TextureLoader();
+      const urls = getTextureAssetUrls(binding.assetKey);
+
+      const loadChannel = (
+        url: string,
+        slot: 'map' | 'normalMap' | 'roughnessMap',
+        isColor: boolean,
+      ) => {
+        loader!.load(
+          url,
+          (loadedTex) => {
+            if (isDisposed) {
+              loadedTex.dispose();
+              return;
+            }
+            binding.targets.forEach((target, idx) => {
+              const mat = materials[target.matKey];
+              if (!mat) return;
+              const appliedTex = configureExternalTex(
+                loadedTex,
+                isColor,
+                target.repeatX,
+                target.repeatY,
+                idx > 0,
+              );
+              mat[slot] = appliedTex;
+              if (slot === 'map' && target.tintHex !== undefined) {
+                mat.color.setHex(target.tintHex);
+              }
+              mat.needsUpdate = true;
+            });
+          },
+          undefined,
+          () => {
+            // Keep procedural PBR fallback untouched on unexpected load failure
+          },
+        );
+      };
+
+      loadChannel(urls.albedo, 'map', true);
+      loadChannel(urls.normal, 'normalMap', false);
+      loadChannel(urls.roughness, 'roughnessMap', false);
+    }
+  };
+
+  applyAvailableExternalPbr();
+  const unsubscribeManifest = onAssetManifestLoaded(() => {
+    applyAvailableExternalPbr();
+  });
+
   return {
     materials,
     textures,
     dispose: () => {
+      isDisposed = true;
+      unsubscribeManifest();
       Object.values(materials).forEach((m) => m.dispose());
       textures.forEach((t) => t.dispose());
     },

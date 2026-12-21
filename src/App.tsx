@@ -1,31 +1,40 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArmoryView } from './components/ArmoryView';
+import { BarracksView } from './components/BarracksView';
 import { GameHUD } from './components/GameHUD';
 import { LobbyView } from './components/LobbyView';
 import { MainMenu } from './components/MainMenu';
 import { SettingsModal } from './components/SettingsModal';
 import { DEFAULT_LOADOUTS } from './data/weapons';
 import { soundEngine } from './game/audio';
-import { VanguardFPSEngine } from './game/engine';
+import { CareerMatchEvent, MatchCareerDelta, VanguardFPSEngine } from './game/engine';
 import { multiplayerNet } from './game/network';
+import { applyXpGain, canEnterPrestige, enterPrestige } from './game/progression';
 import {
   AppScreen,
+  CareerProfile,
   GameModeId,
   GameSettings,
   HudSnapshot,
   LoadoutSlot,
   LobbyPlayer,
+  MatchXpBreakdown,
   TeamId,
 } from './types/game';
+import { loadAssetManifest } from './utils/assetManifest';
 import {
   loadActiveLoadoutIndex,
   loadCallsign,
+  loadCareerProfile,
   loadLoadouts,
   loadSettings,
+  loadUnlockAllPrivate,
   saveActiveLoadoutIndex,
   saveCallsign,
+  saveCareerProfile,
   saveLoadouts,
   saveSettings,
+  saveUnlockAllPrivate,
 } from './utils/storage';
 
 export default function App() {
@@ -37,6 +46,8 @@ export default function App() {
   const [loadouts, setLoadouts] = useState<LoadoutSlot[]>(() => loadLoadouts());
   const [activeLoadoutIndex, setActiveLoadoutIndex] = useState<number>(() => loadActiveLoadoutIndex());
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
+  const [profile, setProfile] = useState<CareerProfile>(() => loadCareerProfile());
+  const [unlockAllPrivate, setUnlockAllPrivate] = useState<boolean>(() => loadUnlockAllPrivate());
 
   // Navigation & Lobby state
   const [screen, setScreen] = useState<AppScreen>('title');
@@ -46,7 +57,7 @@ export default function App() {
   const [selectedModeId, setSelectedModeId] = useState<GameModeId>('tdm');
   const [botCount, setBotCount] = useState<number>(6);
   const [localTeam, setLocalTeam] = useState<TeamId>('alpha');
-  const [isMuted, setIsMuted] = useState<boolean>(false);
+  const [isMuted, setIsMuted] = useState<boolean>(() => settings.muteAll);
 
   // Multiplayer room state
   const [roomCode, setRoomCode] = useState<string>('');
@@ -59,6 +70,14 @@ export default function App() {
   const [hud, setHud] = useState<HudSnapshot | null>(null);
 
   // Refs for stable callbacks inside engine & listeners
+  const profileRef = useRef<CareerProfile>(profile);
+  profileRef.current = profile;
+
+  const matchStartProgressRef = useRef<{ level: number; xp: number }>({
+    level: profile.level,
+    xp: profile.xp,
+  });
+
   const latestStateRef = useRef({
     screen,
     selectedMapId,
@@ -80,6 +99,30 @@ export default function App() {
     activeLoadoutIndex,
   };
 
+  // Load Colab asset manifest on mount (zero 404s when empty; activates assets automatically when present)
+  useEffect(() => {
+    void loadAssetManifest();
+  }, []);
+
+  // Unlock Web Audio cleanly on first user gesture so menu music & SFX work without browser blocks
+  useEffect(() => {
+    const unlockOnce = () => {
+      soundEngine.unlock();
+      soundEngine.setMenuMusicActive(latestStateRef.current.screen !== 'playing');
+    };
+    window.addEventListener('pointerdown', unlockOnce, { once: true, passive: true });
+    window.addEventListener('keydown', unlockOnce, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlockOnce);
+      window.removeEventListener('keydown', unlockOnce);
+    };
+  }, []);
+
+  // Toggle atmospheric menu music cleanly off during active match and back on in menus/pause/gameover
+  useEffect(() => {
+    soundEngine.setMenuMusicActive(screen !== 'playing');
+  }, [screen]);
+
   // Sync document.body.dataset.state for accessibility & automation
   useEffect(() => {
     const bodyState =
@@ -96,15 +139,25 @@ export default function App() {
   const deployMatch = useCallback(
     (override?: { mapId?: string; modeId?: GameModeId; botCount?: number }) => {
       const st = latestStateRef.current;
+      const curProfile = profileRef.current;
       const mapId = override?.mapId ?? st.selectedMapId;
       const modeId = override?.modeId ?? st.selectedModeId;
       const bots = override?.botCount ?? st.botCount;
       const activeLoadout = st.loadouts[st.activeLoadoutIndex] ?? st.loadouts[0];
 
+      // Record match start rank/XP for post-match XP summary fill bar
+      matchStartProgressRef.current = {
+        level: curProfile.level,
+        xp: curProfile.xp,
+      };
+
       // Blur focused DOM button so Space/Enter don't re-trigger UI
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
+
+      soundEngine.unlock();
+      soundEngine.setMenuMusicActive(false);
 
       document.body.dataset.state = 'playing';
       setScreen('playing');
@@ -116,6 +169,8 @@ export default function App() {
         localTeam: st.localTeam,
         localName: st.callsign || 'OPERATOR',
         loadout: activeLoadout,
+        localLevel: curProfile.level,
+        localPrestige: curProfile.prestige,
       });
     },
     [],
@@ -129,6 +184,75 @@ export default function App() {
     soundEngine.updateSettings(settings);
     const activeLoadout = loadouts[activeLoadoutIndex] ?? loadouts[0];
 
+    const handleCareerEvent = (ev: CareerMatchEvent) => {
+      if (ev.xp <= 0) return;
+      const current = profileRef.current;
+      const result = applyXpGain(current, ev.xp);
+      profileRef.current = result.profile;
+      saveCareerProfile(result.profile);
+      setProfile(result.profile);
+
+      if (result.levelsGained.length > 0) {
+        soundEngine.playLevelUpStinger();
+        soundEngine.playAnnouncerCallout('level_up');
+        engineRef.current?.notifyLevelUp(result.profile.level, result.profile.prestige);
+      }
+    };
+
+    const handleMatchSummary = (summary: MatchCareerDelta) => {
+      const current = profileRef.current;
+      const xpResult = applyXpGain(current, summary.matchBonusXp);
+      const nextWeaponKills: Record<string, number> = { ...xpResult.profile.stats.weaponKills };
+      for (const [weaponId, count] of Object.entries(summary.weaponKills)) {
+        if (count > 0) {
+          nextWeaponKills[weaponId] = (nextWeaponKills[weaponId] ?? 0) + count;
+        }
+      }
+
+      const mergedProfile: CareerProfile = {
+        ...xpResult.profile,
+        stats: {
+          kills: xpResult.profile.stats.kills + summary.kills,
+          deaths: xpResult.profile.stats.deaths + summary.deaths,
+          assists: xpResult.profile.stats.assists + summary.assists,
+          headshots: xpResult.profile.stats.headshots + summary.headshots,
+          wins: xpResult.profile.stats.wins + (summary.won ? 1 : 0),
+          losses: xpResult.profile.stats.losses + (!summary.won && !summary.draw ? 1 : 0),
+          matchesPlayed: xpResult.profile.stats.matchesPlayed + 1,
+          shotsFired: xpResult.profile.stats.shotsFired + summary.shotsFired,
+          shotsHit: xpResult.profile.stats.shotsHit + summary.shotsHit,
+          timePlayedSec: xpResult.profile.stats.timePlayedSec + summary.timePlayedSec,
+          weaponKills: nextWeaponKills,
+          plants: xpResult.profile.stats.plants + summary.plants,
+          defuses: xpResult.profile.stats.defuses + summary.defuses,
+          captures: xpResult.profile.stats.captures + summary.captures,
+          multiKills: xpResult.profile.stats.multiKills + summary.multiKills,
+        },
+      };
+
+      profileRef.current = mergedProfile;
+      saveCareerProfile(mergedProfile);
+      setProfile(mergedProfile);
+      engineRef.current?.setLocalCareerMeta(mergedProfile.level, mergedProfile.prestige);
+
+      if (xpResult.levelsGained.length > 0) {
+        soundEngine.playLevelUpStinger();
+        soundEngine.playAnnouncerCallout('level_up');
+      }
+
+      const start = matchStartProgressRef.current;
+      const breakdown: MatchXpBreakdown = {
+        totalXpEarned: summary.totalXpEarnedInMatch,
+        startLevel: start.level,
+        startXp: start.xp,
+        endLevel: mergedProfile.level,
+        endXp: mergedProfile.xp,
+        leveledUp: mergedProfile.level > start.level,
+        items: summary.xpItems,
+      };
+      engineRef.current?.setMatchXpSummary(breakdown);
+    };
+
     const engine = new VanguardFPSEngine(mount, 'ironbox', activeLoadout, settings, {
       onHudUpdate: (snapshot) => setHud(snapshot),
       onPauseRequested: () => {
@@ -137,11 +261,14 @@ export default function App() {
           setScreen('paused');
         }
       },
+      onCareerEvent: handleCareerEvent,
+      onMatchSummary: handleMatchSummary,
       onMatchOver: (finalSnap) => {
         setHud(finalSnap);
         setScreen('gameover');
       },
     });
+    engine.setLocalCareerMeta(profileRef.current.level, profileRef.current.prestige);
     engineRef.current = engine;
 
     // Bind WebRTC PeerJS network callbacks
@@ -188,7 +315,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Enter / Space on Title triggers Quick Play (unless typing in an input)
+  // Enter / Space on Title triggers Quick Play (unless typing in an input or Settings is open)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (latestStateRef.current.screen !== 'title' || settingsOpen) return;
@@ -212,7 +339,54 @@ export default function App() {
   const handleSettingsChange = (next: GameSettings) => {
     setSettings(next);
     saveSettings(next);
+    setIsMuted(next.muteAll);
+    soundEngine.setMuted(next.muteAll);
+    soundEngine.updateSettings(next);
     engineRef.current?.applySettings(next);
+
+    if (next.showPrestigeBadge !== profileRef.current.showPrestigeBadge) {
+      const updatedProfile: CareerProfile = {
+        ...profileRef.current,
+        showPrestigeBadge: next.showPrestigeBadge,
+      };
+      profileRef.current = updatedProfile;
+      setProfile(updatedProfile);
+      saveCareerProfile(updatedProfile);
+    }
+  };
+
+  const handleToggleShowPrestige = (show: boolean) => {
+    const updatedProfile: CareerProfile = {
+      ...profileRef.current,
+      showPrestigeBadge: show,
+    };
+    profileRef.current = updatedProfile;
+    setProfile(updatedProfile);
+    saveCareerProfile(updatedProfile);
+
+    if (settings.showPrestigeBadge !== show) {
+      const nextSettings: GameSettings = { ...settings, showPrestigeBadge: show };
+      setSettings(nextSettings);
+      saveSettings(nextSettings);
+      engineRef.current?.applySettings(nextSettings);
+    }
+  };
+
+  const handleEnterPrestige = () => {
+    if (!canEnterPrestige(profileRef.current)) return;
+    const nextProfile = enterPrestige(profileRef.current);
+    profileRef.current = nextProfile;
+    setProfile(nextProfile);
+    saveCareerProfile(nextProfile);
+    engineRef.current?.setLocalCareerMeta(nextProfile.level, nextProfile.prestige);
+    soundEngine.unlock();
+    soundEngine.playPrestigeFanfare();
+    soundEngine.playAnnouncerCallout('prestige');
+  };
+
+  const handleToggleUnlockAllPrivate = (next: boolean) => {
+    setUnlockAllPrivate(next);
+    saveUnlockAllPrivate(next);
   };
 
   const handleUpdateLoadout = (idx: number, updated: LoadoutSlot) => {
@@ -319,13 +493,27 @@ export default function App() {
     setScreen('title');
   };
 
+  const handleOpenBarracksFromMatch = () => {
+    soundEngine.playUiClick();
+    engineRef.current?.setTourMode();
+    multiplayerNet.disconnect();
+    setHud(null);
+    setPreviousScreen('title');
+    setScreen('barracks');
+  };
+
   const handleToggleMute = () => {
     const next = !isMuted;
     setIsMuted(next);
     soundEngine.setMuted(next);
+    const nextSettings: GameSettings = { ...settings, muteAll: next };
+    setSettings(nextSettings);
+    saveSettings(nextSettings);
+    soundEngine.updateSettings(nextSettings);
   };
 
   const activeLoadout = loadouts[activeLoadoutIndex] ?? loadouts[0];
+  const showPrestigeBadge = settings.showPrestigeBadge && profile.showPrestigeBadge;
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#0b0d10]">
@@ -344,6 +532,9 @@ export default function App() {
           selectedMapId={selectedMapId}
           selectedModeId={selectedModeId}
           activeLoadout={activeLoadout}
+          profile={profile}
+          controllerLayout={settings.controllerLayout}
+          unlockAllPrivate={unlockAllPrivate}
           onQuickPlay={() => {
             soundEngine.playUiClick();
             deployMatch();
@@ -354,6 +545,11 @@ export default function App() {
             soundEngine.playUiClick();
             setPreviousScreen('title');
             setScreen('armory');
+          }}
+          onOpenBarracks={() => {
+            soundEngine.playUiClick();
+            setPreviousScreen('title');
+            setScreen('barracks');
           }}
           onOpenSettings={() => {
             soundEngine.playUiClick();
@@ -387,6 +583,8 @@ export default function App() {
                     assists: 0,
                     score: 0,
                     alive: true,
+                    prestige: profile.prestige,
+                    level: profile.level,
                   },
                 ]
           }
@@ -395,12 +593,17 @@ export default function App() {
           selectedMapId={selectedMapId}
           selectedModeId={selectedModeId}
           botCount={botCount}
+          profile={profile}
+          showPrestigeBadge={showPrestigeBadge}
+          unlockAllPrivate={unlockAllPrivate}
+          onToggleUnlockAllPrivate={handleToggleUnlockAllPrivate}
           onSelectMap={handleSelectMap}
           onSelectMode={handleSelectMode}
           onBotCountChange={handleBotCountChange}
           onSwitchTeam={handleSwitchTeam}
           onStartMatch={handleStartFromLobby}
           onOpenArmory={() => {
+            soundEngine.playUiClick();
             setPreviousScreen('lobby');
             setScreen('armory');
           }}
@@ -408,14 +611,30 @@ export default function App() {
         />
       )}
 
-      {/* CREATE-A-CLASS ARMORY */}
+      {/* CREATE-A-CLASS ARMORY & GUNSMITH */}
       {screen === 'armory' && (
         <ArmoryView
           loadouts={loadouts}
           activeIndex={activeLoadoutIndex}
+          profile={profile}
+          unlockAllPrivate={unlockAllPrivate}
           onSelectIndex={handleSelectLoadoutIndex}
           onUpdateLoadout={handleUpdateLoadout}
           onAddLoadoutSlot={handleAddLoadoutSlot}
+          onBack={() => {
+            soundEngine.playUiClick();
+            setScreen(previousScreen);
+          }}
+        />
+      )}
+
+      {/* BARRACKS & PRESTIGE */}
+      {screen === 'barracks' && (
+        <BarracksView
+          callsign={callsign || 'OPERATOR'}
+          profile={profile}
+          onEnterPrestige={handleEnterPrestige}
+          onToggleShowPrestige={handleToggleShowPrestige}
           onBack={() => {
             soundEngine.playUiClick();
             setScreen(previousScreen);
@@ -429,6 +648,9 @@ export default function App() {
           hud={hud}
           isPaused={screen === 'paused'}
           isMuted={isMuted}
+          settings={settings}
+          profile={profile}
+          callsign={callsign || 'OPERATOR'}
           loadouts={loadouts}
           activeLoadoutIndex={activeLoadoutIndex}
           onToggleMute={handleToggleMute}
@@ -438,14 +660,18 @@ export default function App() {
           }}
           onResume={handleResume}
           onRestart={() => deployMatch()}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => {
+            soundEngine.playUiClick();
+            setSettingsOpen(true);
+          }}
+          onOpenBarracks={handleOpenBarracksFromMatch}
           onSwitchLoadout={handleSelectLoadoutIndex}
           onExitToMenu={handleExitToMenu}
           onRequestLock={() => engineRef.current?.requestPointerLock()}
         />
       )}
 
-      {/* SETTINGS MODAL */}
+      {/* NATIVE TOP-LAYER SETTINGS DIALOG (accessible from Main Menu OR in-match Pause) */}
       {settingsOpen && (
         <SettingsModal
           settings={settings}

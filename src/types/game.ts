@@ -11,9 +11,11 @@ export type WeaponClass =
 export type FireMode = 'auto' | 'burst' | 'semi' | 'bolt' | 'pump';
 
 export type OpticId = 'iron' | 'red_dot' | 'holo' | 'acog' | 'sniper_8x' | 'thermal';
+export type BarrelId = 'standard' | 'long_heavy' | 'short_cqb' | 'fluted_match';
 export type MuzzleId = 'standard' | 'suppressor' | 'compensator' | 'flash_hider' | 'heavy_brake';
 export type GripId = 'none' | 'angled' | 'vertical' | 'stubby' | 'bipod';
 export type MagId = 'standard' | 'extended' | 'fast_mag' | 'drum';
+export type RearGripId = 'standard' | 'stippled' | 'rubberized' | 'skeleton';
 export type CamoId =
   | 'factory'
   | 'matte_obsidian'
@@ -26,10 +28,26 @@ export type CamoId =
 
 export interface WeaponAttachments {
   optic: OpticId;
+  barrel: BarrelId;
   muzzle: MuzzleId;
   grip: GripId;
   mag: MagId;
+  rearGrip: RearGripId;
   camo: CamoId;
+}
+
+export interface RecoilPoint {
+  x: number;
+  y: number;
+  shot: number;
+}
+
+export interface TtkPoint {
+  dist: number;
+  bodyMs: number;
+  headMs: number;
+  bodyDmg: number;
+  headDmg: number;
 }
 
 export interface WeaponGeometryProfile {
@@ -61,6 +79,7 @@ export interface WeaponDef {
   reserveMags: number;
   reloadTime: number; // seconds
   adsTime: number; // seconds
+  sprintToFireMs: number; // milliseconds
   adsZoomFov: number; // FOV when ADS (lower = more zoom)
   recoilVertical: number; // degrees kick up per shot
   recoilHorizontal: number; // degrees random sway
@@ -70,12 +89,21 @@ export interface WeaponDef {
   muzzleVelocity: number; // m/s (for tracers/projectiles)
   pellets: number; // >1 for shotguns
   blastRadius?: number; // >0 for launchers
+  unlockLevel: number; // Career level required to unlock (1..55)
+  featured?: boolean; // Phase-1 hero showcase weapon
+  dpsClose: number;
+  dpsLong: number;
+  recoilPattern: RecoilPoint[];
+  ttkByDistance: TtkPoint[];
   description: string;
   geometry: WeaponGeometryProfile;
 }
 
 export interface EffectiveWeaponStats {
   damage: number;
+  damageClose: number;
+  damageMid: number;
+  damageLong: number;
   rpm: number;
   range: number; // 0-100 display bar
   accuracy: number; // 0-100 display bar
@@ -83,15 +111,29 @@ export interface EffectiveWeaponStats {
   mobility: number; // 0-100 display bar
   handling: number; // 0-100 display bar
   magSize: number;
+  reserveAmmo: number;
   reloadTime: number;
   adsTime: number;
+  sprintToFireMs: number;
+  movementSpeedMs: number;
+  muzzleVelocity: number;
+  effectiveRangeM: number;
+  rangeFalloffStart: number;
+  rangeFalloffEnd: number;
+  minDamageRatio: number;
+  headshotMult: number;
+  pellets: number;
   adsZoomFov: number;
   recoilVertical: number;
   recoilHorizontal: number;
+  recoilVerticalMult: number;
+  recoilHorizontalMult: number;
   hipSpread: number;
   adsSpread: number;
   suppressed: boolean;
-  ttkMs: number; // milliseconds to deal 100 HP at optimal range
+  ttkMs: number; // milliseconds to deal 100 HP at optimal range (body)
+  ttkHeadMs: number; // milliseconds to deal 100 HP at optimal range (head)
+  dpsClose: number;
 }
 
 export type Perk1Id = 'double_time' | 'flak_jacket' | 'scavenger' | 'lightweight';
@@ -192,6 +234,7 @@ export interface MapPreset {
   size: MapSize;
   biome: MapBiome;
   handcrafted: boolean;
+  featured?: boolean;
   description: string;
   recommendedPlayers: string;
   skyColor: string;
@@ -223,30 +266,131 @@ export interface LobbyPlayer {
   assists: number;
   score: number;
   alive: boolean;
+  prestige?: number;
+  level?: number;
 }
 
-export interface GameSettings {
-  // Graphics
-  resolutionScale: number; // 0.5 - 1.5
-  shadows: boolean;
+export type ShadowQuality = 'off' | 'medium' | 'high' | 'ultra';
+export type AudioMixPreset = 'headphones' | 'studio' | 'boost_high' | 'midnight';
+export type ResponseCurve = 'linear' | 'standard' | 'dynamic';
+export type ControllerLayout = 'default' | 'tactical' | 'bumper_jumper';
+export type InputToggleMode = 'hold' | 'toggle';
+export type InputDeviceKind = 'kbm' | 'xbox' | 'playstation' | 'generic';
+
+export interface GraphicsSettings {
+  resolutionScale: number; // 0.5 - 2.0
+  shadows: boolean; // derived/synced with shadowQuality !== 'off'
+  shadowQuality: ShadowQuality;
+  dynamicLighting: boolean;
+  fogParticles: boolean;
   fov: number; // 70 - 110
   antialias: boolean;
-  fpsCap: number; // 0 = uncapped, 30, 60, 120, 144
-  // Audio
+  fpsCap: number; // 0 = uncapped, 30, 60, 120, 144, 240
+}
+
+export interface AudioSettings {
   masterVolume: number; // 0 - 1
   sfxVolume: number; // 0 - 1
-  announcerVolume: number; // 0 - 1
   footstepsVolume: number; // 0 - 1
-  // Controls
-  mouseSensitivity: number; // 0.2 - 3.0
-  adsSensitivity: number; // 0.2 - 1.5
+  announcerVolume: number; // 0 - 1
+  uiVolume: number; // 0 - 1
+  musicVolume: number; // 0 - 1
+  audioMixPreset: AudioMixPreset;
+  muteAll: boolean;
+}
+
+export interface MouseSettings {
+  mouseSensitivity: number; // 0.2 - 3.0 (legacy master scale)
+  mouseSensX: number; // 0.2 - 4.0
+  mouseSensY: number; // 0.2 - 4.0
+  adsSensitivity: number; // 0.2 - 1.5 (legacy master ADS mult)
+  adsSensLowZoom: number; // 0.2 - 2.0
+  adsSensHighZoom: number; // 0.2 - 2.0
   invertY: boolean;
+  adsMode: InputToggleMode;
+  sprintMode: InputToggleMode;
+  crouchMode: InputToggleMode;
+}
+
+export interface ControllerSettings {
+  controllerSensX: number; // 0.2 - 4.0
+  controllerSensY: number; // 0.2 - 4.0
+  controllerAdsMult: number; // 0.2 - 1.5
+  controllerCurve: ResponseCurve;
+  controllerDeadzoneLeft: number; // 0.02 - 0.35
+  controllerDeadzoneRight: number; // 0.02 - 0.35
+  controllerAimAssist: boolean;
+  controllerAimAssistStrength: number; // 0 - 1
+  controllerVibration: boolean;
+  controllerLayout: ControllerLayout;
+  controllerInvertY: boolean;
+}
+
+export interface GameplaySettings {
+  showHitMarkers: boolean;
+  showKillFeed: boolean;
+  dynamicCrosshair: boolean;
+  screenShakeScale: number; // 0 - 1
+  showPrestigeBadge: boolean;
+}
+
+export interface GameSettings
+  extends GraphicsSettings,
+    AudioSettings,
+    MouseSettings,
+    ControllerSettings,
+    GameplaySettings {}
+
+export interface CareerStats {
+  kills: number;
+  deaths: number;
+  assists: number;
+  headshots: number;
+  wins: number;
+  losses: number;
+  matchesPlayed: number;
+  shotsFired: number;
+  shotsHit: number;
+  timePlayedSec: number;
+  weaponKills: Record<string, number>;
+  plants: number;
+  defuses: number;
+  captures: number;
+  multiKills: number;
+}
+
+export interface CareerProfile {
+  level: number;
+  xp: number;
+  totalXp: number;
+  prestige: number;
+  showPrestigeBadge: boolean;
+  stats: CareerStats;
+}
+
+export interface XpFeedItem {
+  id: string;
+  label: string;
+  amount: number;
+  accent: 'amber' | 'sky' | 'emerald' | 'rose';
+  timestamp: number;
+}
+
+export interface MatchXpBreakdown {
+  totalXpEarned: number;
+  startLevel: number;
+  startXp: number;
+  endLevel: number;
+  endXp: number;
+  leveledUp: boolean;
+  items: { label: string; count: number; xp: number }[];
 }
 
 export interface KillFeedItem {
   id: string;
   killerName: string;
   killerTeam: TeamId;
+  killerPrestige?: number;
   victimName: string;
   victimTeam: TeamId;
   weaponName: string;
@@ -291,6 +435,7 @@ export interface HudSnapshot {
   maxHealth: number;
   alive: boolean;
   respawnTimer: number;
+  weaponId: string;
   weaponName: string;
   weaponClass: WeaponClass;
   slotIndex: 0 | 1;
@@ -301,6 +446,7 @@ export interface HudSnapshot {
   reloadProgress: number;
   isAds: boolean;
   adsFactor: number;
+  adsZoomFov: number;
   crosshairSpread: number; // pixels
   lethalCount: number;
   lethalName: string;
@@ -320,14 +466,23 @@ export interface HudSnapshot {
   localTeam: TeamId;
   localKills: number;
   localDeaths: number;
+  localAssists: number;
+  localHeadshots: number;
   localStreak: number;
-  // Feedback
+  // Feedback & progression
   hitMarker: 'none' | 'hit' | 'headshot' | 'kill';
   hitMarkerTimestamp: number;
   damageIndicatorAngle: number | null; // radians relative to look dir
   damageIndicatorAlpha: number;
   announcement: string | null;
   interactPrompt: string | null;
+  xpFeed: XpFeedItem[];
+  levelUpToast: { level: number; prestige: number; timestamp: number } | null;
+  // Input & device state
+  inputDevice: InputDeviceKind;
+  controllerConnected: boolean;
+  controllerLayout: ControllerLayout;
+  scoreboardToggleFromGamepad: boolean;
   pointerLocked: boolean;
   fps: number;
   ping: number;
@@ -341,6 +496,7 @@ export interface HudSnapshot {
   // End state
   matchOver: boolean;
   winner: TeamId | 'draw' | string | null;
+  matchXpSummary: MatchXpBreakdown | null;
 }
 
-export type AppScreen = 'title' | 'lobby' | 'armory' | 'playing' | 'paused' | 'gameover';
+export type AppScreen = 'title' | 'lobby' | 'armory' | 'barracks' | 'playing' | 'paused' | 'gameover';

@@ -1,55 +1,146 @@
-import { GameSettings, WeaponClass } from '../types/game';
+import { AudioMixPreset, GameSettings, WeaponClass } from '../types/game';
+import { getAudioAssetUrls, hasAudioAsset } from '../utils/assetManifest';
+
+export type AnnouncerCalloutKey =
+  | 'tdm'
+  | 'snd'
+  | 'domination'
+  | 'hardpoint'
+  | 'ffa'
+  | 'bomb_planted'
+  | 'bomb_defused'
+  | 'match_won'
+  | 'match_lost'
+  | 'headshot'
+  | 'double_kill'
+  | 'multi_kill'
+  | 'level_up'
+  | 'prestige';
+
+interface AudioEngineConfig {
+  masterVolume: number;
+  sfxVolume: number;
+  footstepsVolume: number;
+  announcerVolume: number;
+  uiVolume: number;
+  musicVolume: number;
+  audioMixPreset: AudioMixPreset;
+  muteAll: boolean;
+}
+
+interface MenuMusicRig {
+  gain: GainNode;
+  filter: BiquadFilterNode;
+  oscillators: OscillatorNode[];
+  pulseInterval: ReturnType<typeof setInterval> | null;
+}
+
+function clamp01(value: unknown, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.max(0, Math.min(1, value));
+}
 
 /**
- * 100% Procedural Web Audio API Tactical Sound Engine.
- * Zero external MP3s: synthesizes unique gunshot punch per weapon class, distant echoes,
- * surface-aware footsteps, reloads, hitmarkers, headshot dings, announcer stingers, and bomb beeps.
+ * Multi-bus Web Audio API Tactical Sound Engine with dynamic EQ/compressor mix presets,
+ * manifest-gated Colab announcer playback (zero 404s), procedural radio stingers,
+ * and subtle atmospheric menu synthesizer.
  */
-class TacticalAudioEngine {
+export class TacticalAudioEngine {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
-  private settings: GameSettings = {
-    resolutionScale: 1,
-    shadows: true,
-    fov: 90,
-    antialias: true,
-    fpsCap: 0,
+
+  // Web Audio bus graph:
+  // [sfxBus | footstepsBus | announcerBus | uiBus | musicBus]
+  //   -> masterBus -> mixEqLow -> mixEqHigh -> compressor -> ctx.destination
+  private masterBus: GainNode | null = null;
+  private mixEqLow: BiquadFilterNode | null = null;
+  private mixEqHigh: BiquadFilterNode | null = null;
+  private compressor: DynamicsCompressorNode | null = null;
+  private sfxBus: GainNode | null = null;
+  private footstepsBus: GainNode | null = null;
+  private announcerBus: GainNode | null = null;
+  private uiBus: GainNode | null = null;
+  private musicBus: GainNode | null = null;
+
+  private config: AudioEngineConfig = {
     masterVolume: 0.75,
     sfxVolume: 0.85,
+    footstepsVolume: 0.8,
     announcerVolume: 0.8,
-    footstepsVolume: 0.75,
-    mouseSensitivity: 1,
-    adsSensitivity: 0.65,
-    invertY: false,
+    uiVolume: 0.75,
+    musicVolume: 0.35,
+    audioMixPreset: 'headphones',
+    muteAll: false,
   };
   private muted = false;
 
+  // Announcer decoded AudioBuffer cache
+  private announcerCache = new Map<AnnouncerCalloutKey, AudioBuffer>();
+  private announcerLoading = new Map<AnnouncerCalloutKey, Promise<AudioBuffer | null>>();
+
+  // Atmospheric menu music state
+  private menuMusicDesired = false;
+  private menuMusicRig: MenuMusicRig | null = null;
+  private menuPulseStep = 0;
+
   public updateSettings(s: GameSettings): void {
-    this.settings = { ...s };
+    this.config = {
+      masterVolume: clamp01(s.masterVolume, this.config.masterVolume),
+      sfxVolume: clamp01(s.sfxVolume, this.config.sfxVolume),
+      footstepsVolume: clamp01(s.footstepsVolume, this.config.footstepsVolume),
+      announcerVolume: clamp01(s.announcerVolume, this.config.announcerVolume),
+      uiVolume: clamp01(s.uiVolume, this.config.uiVolume),
+      musicVolume: clamp01(s.musicVolume, this.config.musicVolume),
+      audioMixPreset: s.audioMixPreset ?? this.config.audioMixPreset,
+      muteAll: typeof s.muteAll === 'boolean' ? s.muteAll : this.config.muteAll,
+    };
+    this.applyMixAndVolumes();
+    if (this.menuMusicDesired && this.ctx && !this.menuMusicRig && !this.isMuted() && this.config.musicVolume > 0.001) {
+      this.startMenuMusicLoop();
+    }
   }
 
   public setMuted(m: boolean): void {
     this.muted = m;
+    this.applyMixAndVolumes();
   }
 
   public isMuted(): boolean {
-    return this.muted;
+    return this.muted || this.config.muteAll;
   }
 
-  private ensureContext(): AudioContext | null {
-    if (this.muted || this.settings.masterVolume <= 0.001) return null;
+  public unlock(): void {
+    const ctx = this.ensureGraph(true);
+    if (ctx && this.menuMusicDesired && !this.menuMusicRig && !this.isMuted() && this.config.musicVolume > 0.001) {
+      this.startMenuMusicLoop();
+    }
+  }
+
+  private ensureGraph(forceCreate = false): AudioContext | null {
+    if (!forceCreate && (this.isMuted() || this.config.masterVolume <= 0.001)) {
+      return null;
+    }
     if (!this.ctx && typeof window !== 'undefined') {
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
+      this.buildBusGraph(this.ctx);
     }
     if (!this.ctx) return null;
     if (this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
+      this.ctx
+        .resume()
+        .then(() => {
+          if (this.menuMusicDesired && !this.menuMusicRig && !this.isMuted() && this.config.musicVolume > 0.001) {
+            this.startMenuMusicLoop();
+          }
+        })
+        .catch(() => {});
     }
     if (!this.noiseBuffer) {
       const sr = this.ctx.sampleRate;
-      const len = sr * 1.2;
+      const len = Math.floor(sr * 1.4);
       const buf = this.ctx.createBuffer(1, len, sr);
       const data = buf.getChannelData(0);
       for (let i = 0; i < len; i++) {
@@ -57,37 +148,277 @@ class TacticalAudioEngine {
       }
       this.noiseBuffer = buf;
     }
+    if (this.menuMusicDesired && !this.menuMusicRig && !this.isMuted() && this.config.musicVolume > 0.001) {
+      this.startMenuMusicLoop();
+    }
     return this.ctx;
   }
 
-  public unlock(): void {
-    this.ensureContext();
+  private buildBusGraph(ctx: AudioContext): void {
+    this.masterBus = ctx.createGain();
+    this.mixEqLow = ctx.createBiquadFilter();
+    this.mixEqLow.type = 'lowshelf';
+
+    this.mixEqHigh = ctx.createBiquadFilter();
+    this.mixEqHigh.type = 'highshelf';
+
+    this.compressor = ctx.createDynamicsCompressor();
+
+    this.masterBus.connect(this.mixEqLow);
+    this.mixEqLow.connect(this.mixEqHigh);
+    this.mixEqHigh.connect(this.compressor);
+    this.compressor.connect(ctx.destination);
+
+    this.sfxBus = ctx.createGain();
+    this.footstepsBus = ctx.createGain();
+    this.announcerBus = ctx.createGain();
+    this.uiBus = ctx.createGain();
+    this.musicBus = ctx.createGain();
+
+    this.sfxBus.connect(this.masterBus);
+    this.footstepsBus.connect(this.masterBus);
+    this.announcerBus.connect(this.masterBus);
+    this.uiBus.connect(this.masterBus);
+    this.musicBus.connect(this.masterBus);
+
+    this.applyMixAndVolumes();
   }
 
-  private getGain(channel: 'sfx' | 'announcer' | 'footsteps'): number {
-    if (this.muted) return 0;
-    const ch =
-      channel === 'sfx'
-        ? this.settings.sfxVolume
-        : channel === 'announcer'
-        ? this.settings.announcerVolume
-        : this.settings.footstepsVolume;
-    return Math.max(0, Math.min(1, this.settings.masterVolume * ch));
+  private setParamSmooth(param: AudioParam, value: number, timeConstant = 0.015): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    try {
+      param.setTargetAtTime(value, now, timeConstant);
+    } catch {
+      param.value = value;
+    }
   }
 
+  private applyMixAndVolumes(): void {
+    if (!this.ctx || !this.masterBus || !this.mixEqLow || !this.mixEqHigh || !this.compressor) {
+      return;
+    }
+
+    const masterGain = this.isMuted() ? 0 : this.config.masterVolume;
+    this.setParamSmooth(this.masterBus.gain, masterGain);
+    if (this.sfxBus) this.setParamSmooth(this.sfxBus.gain, this.config.sfxVolume);
+    if (this.footstepsBus) this.setParamSmooth(this.footstepsBus.gain, this.config.footstepsVolume);
+    if (this.announcerBus) this.setParamSmooth(this.announcerBus.gain, this.config.announcerVolume);
+    if (this.uiBus) this.setParamSmooth(this.uiBus.gain, this.config.uiVolume);
+    if (this.musicBus) this.setParamSmooth(this.musicBus.gain, this.config.musicVolume);
+
+    // Apply AudioMixPreset EQ + DynamicsCompressor curve
+    switch (this.config.audioMixPreset) {
+      case 'studio':
+        this.setParamSmooth(this.mixEqLow.frequency, 100);
+        this.setParamSmooth(this.mixEqLow.gain, 0);
+        this.setParamSmooth(this.mixEqHigh.frequency, 3000);
+        this.setParamSmooth(this.mixEqHigh.gain, 0);
+        this.setParamSmooth(this.compressor.threshold, -6);
+        this.setParamSmooth(this.compressor.knee, 6);
+        this.setParamSmooth(this.compressor.ratio, 2);
+        this.setParamSmooth(this.compressor.attack, 0.003);
+        this.setParamSmooth(this.compressor.release, 0.12);
+        break;
+      case 'boost_high':
+        // +6dB high-shelf around 2.8kHz & -3dB sub-bass so footsteps & reloads cut through
+        this.setParamSmooth(this.mixEqLow.frequency, 120);
+        this.setParamSmooth(this.mixEqLow.gain, -3.0);
+        this.setParamSmooth(this.mixEqHigh.frequency, 2800);
+        this.setParamSmooth(this.mixEqHigh.gain, 6.0);
+        this.setParamSmooth(this.compressor.threshold, -16);
+        this.setParamSmooth(this.compressor.knee, 16);
+        this.setParamSmooth(this.compressor.ratio, 3.5);
+        this.setParamSmooth(this.compressor.attack, 0.004);
+        this.setParamSmooth(this.compressor.release, 0.15);
+        break;
+      case 'midnight':
+        // Strong dynamic range compression (ratio 8, threshold -24dB) for quiet late-night play
+        this.setParamSmooth(this.mixEqLow.frequency, 110);
+        this.setParamSmooth(this.mixEqLow.gain, -2.5);
+        this.setParamSmooth(this.mixEqHigh.frequency, 3200);
+        this.setParamSmooth(this.mixEqHigh.gain, 1.5);
+        this.setParamSmooth(this.compressor.threshold, -24);
+        this.setParamSmooth(this.compressor.knee, 12);
+        this.setParamSmooth(this.compressor.ratio, 8);
+        this.setParamSmooth(this.compressor.attack, 0.002);
+        this.setParamSmooth(this.compressor.release, 0.22);
+        break;
+      case 'headphones':
+      default:
+        // Balanced stereo punch with gentle tactical compression
+        this.setParamSmooth(this.mixEqLow.frequency, 110);
+        this.setParamSmooth(this.mixEqLow.gain, 2.0);
+        this.setParamSmooth(this.mixEqHigh.frequency, 3400);
+        this.setParamSmooth(this.mixEqHigh.gain, 1.5);
+        this.setParamSmooth(this.compressor.threshold, -14);
+        this.setParamSmooth(this.compressor.knee, 18);
+        this.setParamSmooth(this.compressor.ratio, 3);
+        this.setParamSmooth(this.compressor.attack, 0.005);
+        this.setParamSmooth(this.compressor.release, 0.16);
+        break;
+    }
+  }
+
+  private hasAudibleBus(bus: 'sfx' | 'footsteps' | 'announcer' | 'ui' | 'music'): boolean {
+    if (this.isMuted() || this.config.masterVolume <= 0.001) return false;
+    switch (bus) {
+      case 'sfx':
+        return this.config.sfxVolume > 0.001;
+      case 'footsteps':
+        return this.config.footstepsVolume > 0.001;
+      case 'announcer':
+        return this.config.announcerVolume > 0.001;
+      case 'ui':
+        return this.config.uiVolume > 0.001;
+      case 'music':
+        return this.config.musicVolume > 0.001;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Atmospheric Tactical Menu Music (musicBus)
+  // ---------------------------------------------------------------------------
+  public setMenuMusicActive(active: boolean): void {
+    this.menuMusicDesired = active;
+    if (!active) {
+      this.stopMenuMusicLoop();
+      return;
+    }
+    if (this.ctx && this.ctx.state === 'running' && !this.menuMusicRig && !this.isMuted() && this.config.musicVolume > 0.001) {
+      this.startMenuMusicLoop();
+    }
+  }
+
+  private startMenuMusicLoop(): void {
+    if (this.menuMusicRig || !this.ctx || !this.musicBus) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    const rigGain = ctx.createGain();
+    rigGain.gain.setValueAtTime(0.0001, now);
+    rigGain.gain.linearRampToValueAtTime(0.2, now + 1.4);
+    rigGain.connect(this.musicBus);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(340, now);
+    filter.Q.value = 1.3;
+    filter.connect(rigGain);
+
+    // Subtle dark D-minor tactical drone: D2 + A2 + soft D3 harmonic
+    const droneSpecs: { freq: number; type: OscillatorType; level: number; detune: number }[] = [
+      { freq: 73.42, type: 'triangle', level: 0.42, detune: -4 },
+      { freq: 110.0, type: 'sine', level: 0.28, detune: 3 },
+      { freq: 146.83, type: 'sine', level: 0.14, detune: -2 },
+    ];
+
+    const oscillators: OscillatorNode[] = [];
+    for (const spec of droneSpecs) {
+      const osc = ctx.createOscillator();
+      osc.type = spec.type;
+      osc.frequency.setValueAtTime(spec.freq, now);
+      osc.detune.setValueAtTime(spec.detune, now);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(spec.level, now);
+      osc.connect(g);
+      g.connect(filter);
+      osc.start(now);
+      oscillators.push(osc);
+    }
+
+    // Slow breathing LFO modulating lowpass cutoff
+    const lfo = ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(0.085, now);
+    const lfoGain = ctx.createGain();
+    lfoGain.gain.setValueAtTime(125, now);
+    lfo.connect(lfoGain);
+    lfoGain.connect(filter.frequency);
+    lfo.start(now);
+    oscillators.push(lfo);
+
+    // Occasional distant tactical synth pulse
+    const motifHz = [293.66, 349.23, 329.63, 261.63, 220.0, 293.66]; // D4 F4 E4 C4 A3 D4
+    const pulseInterval = setInterval(() => {
+      if (!this.menuMusicRig || !this.ctx || this.ctx.state !== 'running' || !this.hasAudibleBus('music')) {
+        return;
+      }
+      const t = this.ctx.currentTime;
+      const hz = motifHz[this.menuPulseStep % motifHz.length];
+      this.menuPulseStep += 1;
+
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(hz, t);
+
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'lowpass';
+      bp.frequency.setValueAtTime(780, t);
+
+      const env = this.ctx.createGain();
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.linearRampToValueAtTime(0.11, t + 0.18);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + 2.1);
+
+      osc.connect(bp);
+      bp.connect(env);
+      env.connect(rigGain);
+      osc.start(t);
+      osc.stop(t + 2.2);
+    }, 3400);
+
+    this.menuMusicRig = {
+      gain: rigGain,
+      filter,
+      oscillators,
+      pulseInterval,
+    };
+  }
+
+  private stopMenuMusicLoop(): void {
+    const rig = this.menuMusicRig;
+    if (!rig) return;
+    this.menuMusicRig = null;
+
+    if (rig.pulseInterval !== null) {
+      clearInterval(rig.pulseInterval);
+      rig.pulseInterval = null;
+    }
+
+    if (this.ctx) {
+      const now = this.ctx.currentTime;
+      try {
+        rig.gain.gain.cancelScheduledValues(now);
+        rig.gain.gain.setValueAtTime(Math.max(0.0001, rig.gain.gain.value), now);
+        rig.gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
+      } catch {
+        // ignore if already shutting down
+      }
+      const stopAt = now + 0.36;
+      for (const osc of rig.oscillators) {
+        try {
+          osc.stop(stopAt);
+        } catch {
+          // ignore already stopped
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Combat SFX Bus (sfxBus)
+  // ---------------------------------------------------------------------------
   public playGunshot(weaponClass: WeaponClass, suppressed = false, distance = 0): void {
-    const ctx = this.ensureContext();
-    if (!ctx || !this.noiseBuffer) return;
-
-    const baseVol = this.getGain('sfx');
-    if (baseVol <= 0.001) return;
+    if (!this.hasAudibleBus('sfx')) return;
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.noiseBuffer || !this.sfxBus) return;
 
     const distAtten = distance <= 1 ? 1 : Math.max(0.06, 1 / (1 + distance * 0.085));
-    const vol = baseVol * distAtten * (suppressed ? 0.55 : 1.0);
+    const vol = distAtten * (suppressed ? 0.55 : 1.0);
     const now = ctx.currentTime;
     const pitchJitter = 0.94 + Math.random() * 0.12;
 
-    // Class-specific acoustic profile
     const profiles: Record<WeaponClass, { freq: number; bodyHz: number; decay: number; crackHz: number; tail: number }> = {
       AR: { freq: 1150, bodyHz: 155, decay: 0.14, crackHz: 2600, tail: 0.28 },
       SMG: { freq: 1550, bodyHz: 210, decay: 0.09, crackHz: 3200, tail: 0.18 },
@@ -116,7 +447,7 @@ class TacticalAudioEngine {
 
     noise.connect(filter);
     filter.connect(noiseGain);
-    noiseGain.connect(ctx.destination);
+    noiseGain.connect(this.sfxBus);
     noise.start(now);
     noise.stop(now + p.decay + 0.05);
 
@@ -131,7 +462,7 @@ class TacticalAudioEngine {
     oscGain.gain.exponentialRampToValueAtTime(0.001, now + p.decay * 0.85);
 
     osc.connect(oscGain);
-    oscGain.connect(ctx.destination);
+    oscGain.connect(this.sfxBus);
     osc.start(now);
     osc.stop(now + p.decay);
 
@@ -151,60 +482,146 @@ class TacticalAudioEngine {
 
       tail.connect(tailFilter);
       tailFilter.connect(tailGain);
-      tailGain.connect(ctx.destination);
+      tailGain.connect(this.sfxBus);
       tail.start(now + 0.03);
       tail.stop(now + p.tail + 0.04);
     }
   }
 
-  public playHitMarker(type: 'hit' | 'headshot' | 'kill'): void {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    const vol = this.getGain('sfx');
-    if (vol <= 0.001) return;
+  public playReload(stage: 'out' | 'in' | 'bolt'): void {
+    if (!this.hasAudibleBus('sfx')) return;
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.sfxBus) return;
     const now = ctx.currentTime;
 
     const osc = ctx.createOscillator();
-    const g = ctx.createGain();
+    osc.type = 'triangle';
+    const startHz = stage === 'out' ? 520 : stage === 'in' ? 380 : 940;
+    const endHz = stage === 'out' ? 280 : stage === 'in' ? 680 : 480;
+    osc.frequency.setValueAtTime(startHz, now);
+    osc.frequency.exponentialRampToValueAtTime(endHz, now + 0.065);
 
-    if (type === 'headshot') {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(1950, now);
-      osc.frequency.exponentialRampToValueAtTime(2850, now + 0.06);
-      g.gain.setValueAtTime(vol * 0.42, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
-      osc.connect(g);
-      g.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.12);
-    } else if (type === 'kill') {
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(1180, now);
-      osc.frequency.setValueAtTime(1580, now + 0.045);
-      g.gain.setValueAtTime(vol * 0.36, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-      osc.connect(g);
-      g.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.17);
-    } else {
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(1400, now);
-      osc.frequency.exponentialRampToValueAtTime(620, now + 0.032);
-      g.gain.setValueAtTime(vol * 0.22, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
-      osc.connect(g);
-      g.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.045);
-    }
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.34, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+
+    osc.connect(g);
+    g.connect(this.sfxBus);
+    osc.start(now);
+    osc.stop(now + 0.08);
   }
 
+  public playShellBounce(): void {
+    if (!this.hasAudibleBus('sfx')) return;
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.sfxBus) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    const base = 3600 + Math.random() * 900;
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 0.72, now + 0.035);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.09, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+
+    osc.connect(g);
+    g.connect(this.sfxBus);
+    osc.start(now);
+    osc.stop(now + 0.045);
+  }
+
+  public playMeleeSwing(hit = false): void {
+    if (!this.hasAudibleBus('sfx')) return;
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.noiseBuffer || !this.sfxBus) return;
+    const now = ctx.currentTime;
+
+    // Air slash whoosh
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1600, now);
+    bp.frequency.exponentialRampToValueAtTime(340, now + 0.13);
+    bp.Q.value = 1.4;
+
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.001, now);
+    ng.gain.linearRampToValueAtTime(0.45, now + 0.025);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+
+    src.connect(bp);
+    bp.connect(ng);
+    ng.connect(this.sfxBus);
+    src.start(now);
+    src.stop(now + 0.15);
+
+    // Low kinetic lunge thump (stronger if melee connects)
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(hit ? 190 : 140, now + 0.015);
+    osc.frequency.exponentialRampToValueAtTime(42, now + (hit ? 0.13 : 0.09));
+
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(hit ? 0.65 : 0.24, now + 0.015);
+    og.gain.exponentialRampToValueAtTime(0.001, now + (hit ? 0.14 : 0.1));
+
+    osc.connect(og);
+    og.connect(this.sfxBus);
+    osc.start(now + 0.015);
+    osc.stop(now + (hit ? 0.15 : 0.11));
+  }
+
+  public playExplosion(distance = 0): void {
+    if (!this.hasAudibleBus('sfx')) return;
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.noiseBuffer || !this.sfxBus) return;
+    const atten = distance <= 2 ? 1 : Math.max(0.1, 1 / (1 + distance * 0.06));
+    const vol = atten * 0.9;
+    const now = ctx.currentTime;
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(520, now);
+    lp.frequency.exponentialRampToValueAtTime(55, now + 0.85);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(vol, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+
+    src.connect(lp);
+    lp.connect(g);
+    g.connect(this.sfxBus);
+    src.start(now);
+    src.stop(now + 0.95);
+
+    // Sub-bass shockwave boom
+    const sub = ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(92, now);
+    sub.frequency.exponentialRampToValueAtTime(28, now + 0.45);
+    const sg = ctx.createGain();
+    sg.gain.setValueAtTime(vol * 0.75, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+    sub.connect(sg);
+    sg.connect(this.sfxBus);
+    sub.start(now);
+    sub.stop(now + 0.52);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Footsteps & Movement Bus (footstepsBus)
+  // ---------------------------------------------------------------------------
   public playFootstep(surface: 'concrete' | 'metal' | 'dirt', sprinting = false): void {
-    const ctx = this.ensureContext();
-    if (!ctx || !this.noiseBuffer) return;
-    const vol = this.getGain('footsteps') * (sprinting ? 0.36 : 0.22);
-    if (vol <= 0.001) return;
+    if (!this.hasAudibleBus('footsteps')) return;
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.noiseBuffer || !this.footstepsBus) return;
+    const vol = sprinting ? 0.38 : 0.24;
     const now = ctx.currentTime;
 
     const src = ctx.createBufferSource();
@@ -222,85 +639,194 @@ class TacticalAudioEngine {
 
     src.connect(filter);
     filter.connect(g);
-    g.connect(ctx.destination);
+    g.connect(this.footstepsBus);
     src.start(now);
     src.stop(now + 0.08);
   }
 
-  public playReload(stage: 'out' | 'in' | 'bolt'): void {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    const vol = this.getGain('sfx') * 0.32;
-    if (vol <= 0.001) return;
-    const now = ctx.currentTime;
-
-    const osc = ctx.createOscillator();
-    osc.type = 'triangle';
-    const startHz = stage === 'out' ? 520 : stage === 'in' ? 380 : 940;
-    const endHz = stage === 'out' ? 280 : stage === 'in' ? 680 : 480;
-    osc.frequency.setValueAtTime(startHz, now);
-    osc.frequency.exponentialRampToValueAtTime(endHz, now + 0.065);
-
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(vol, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
-
-    osc.connect(g);
-    g.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.08);
-  }
-
-  public playExplosion(distance = 0): void {
-    const ctx = this.ensureContext();
-    if (!ctx || !this.noiseBuffer) return;
-    const atten = distance <= 2 ? 1 : Math.max(0.1, 1 / (1 + distance * 0.06));
-    const vol = this.getGain('sfx') * atten * 0.9;
-    if (vol <= 0.001) return;
+  public playSlide(): void {
+    if (!this.hasAudibleBus('footsteps')) return;
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.noiseBuffer || !this.footstepsBus) return;
     const now = ctx.currentTime;
 
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(520, now);
-    lp.frequency.exponentialRampToValueAtTime(55, now + 0.85);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(920, now);
+    filter.frequency.exponentialRampToValueAtTime(340, now + 0.32);
+    filter.Q.value = 0.9;
 
     const g = ctx.createGain();
-    g.gain.setValueAtTime(vol, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.32, now + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
 
-    src.connect(lp);
-    lp.connect(g);
-    g.connect(ctx.destination);
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(this.footstepsBus);
     src.start(now);
-    src.stop(now + 0.95);
+    src.stop(now + 0.36);
   }
 
+  // ---------------------------------------------------------------------------
+  // UI / Hitmarkers / Progression Fanfare Bus (uiBus)
+  // ---------------------------------------------------------------------------
+  public playHitMarker(type: 'hit' | 'headshot' | 'kill'): void {
+    if (!this.hasAudibleBus('ui')) return;
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.uiBus) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+
+    if (type === 'headshot') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1950, now);
+      osc.frequency.exponentialRampToValueAtTime(2850, now + 0.06);
+      g.gain.setValueAtTime(0.42, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+      osc.connect(g);
+      g.connect(this.uiBus);
+      osc.start(now);
+      osc.stop(now + 0.12);
+    } else if (type === 'kill') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1180, now);
+      osc.frequency.setValueAtTime(1580, now + 0.045);
+      g.gain.setValueAtTime(0.36, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      osc.connect(g);
+      g.connect(this.uiBus);
+      osc.start(now);
+      osc.stop(now + 0.17);
+    } else {
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(1400, now);
+      osc.frequency.exponentialRampToValueAtTime(620, now + 0.032);
+      g.gain.setValueAtTime(0.22, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+      osc.connect(g);
+      g.connect(this.uiBus);
+      osc.start(now);
+      osc.stop(now + 0.045);
+    }
+  }
+
+  public playUiClick(): void {
+    if (!this.hasAudibleBus('ui')) return;
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.uiBus) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(920, now);
+    osc.frequency.exponentialRampToValueAtTime(480, now + 0.03);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.18, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.035);
+
+    osc.connect(g);
+    g.connect(this.uiBus);
+    osc.start(now);
+    osc.stop(now + 0.04);
+  }
+
+  public playLevelUpStinger(): void {
+    if (!this.hasAudibleBus('ui')) return;
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.uiBus) return;
+    const now = ctx.currentTime;
+
+    // Crisp ascending tactical promotion arpeggio (D5 -> F#5 -> A5 -> D6)
+    const notes = [587.33, 739.99, 880.0, 1174.66];
+    notes.forEach((hz, idx) => {
+      const t0 = now + idx * 0.075;
+      const osc = ctx.createOscillator();
+      osc.type = idx === notes.length - 1 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(hz, t0);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(idx === notes.length - 1 ? 0.34 : 0.24, t0 + 0.018);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + (idx === notes.length - 1 ? 0.55 : 0.24));
+
+      osc.connect(g);
+      g.connect(this.uiBus!);
+      osc.start(t0);
+      osc.stop(t0 + 0.58);
+    });
+  }
+
+  public playPrestigeFanfare(): void {
+    if (!this.hasAudibleBus('ui')) return;
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.uiBus) return;
+    const now = ctx.currentTime;
+
+    // Grand multi-voice tactical brass-synth chord progression (D -> A -> D major octave)
+    const chords: { delay: number; dur: number; freqs: number[] }[] = [
+      { delay: 0.0, dur: 0.32, freqs: [293.66, 440.0, 587.33] },
+      { delay: 0.22, dur: 0.34, freqs: [329.63, 493.88, 659.25] },
+      { delay: 0.44, dur: 0.95, freqs: [293.66, 440.0, 587.33, 739.99, 1174.66] },
+    ];
+
+    for (const chord of chords) {
+      const t0 = now + chord.delay;
+      for (const hz of chord.freqs) {
+        const osc = ctx.createOscillator();
+        osc.type = hz < 400 ? 'sawtooth' : 'triangle';
+        osc.frequency.setValueAtTime(hz, t0);
+
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(2200, t0);
+        lp.frequency.exponentialRampToValueAtTime(950, t0 + chord.dur);
+
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.001, t0);
+        g.gain.linearRampToValueAtTime(0.14, t0 + 0.03);
+        g.gain.exponentialRampToValueAtTime(0.001, t0 + chord.dur);
+
+        osc.connect(lp);
+        lp.connect(g);
+        g.connect(this.uiBus);
+        osc.start(t0);
+        osc.stop(t0 + chord.dur + 0.04);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Announcer, Radio Callouts & Bomb Beeps Bus (announcerBus)
+  // ---------------------------------------------------------------------------
   public playBombBeep(urgent = false): void {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    const vol = this.getGain('announcer') * 0.28;
-    if (vol <= 0.001) return;
+    if (!this.hasAudibleBus('announcer')) return;
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.announcerBus) return;
     const now = ctx.currentTime;
 
     const osc = ctx.createOscillator();
     osc.type = 'sine';
     osc.frequency.setValueAtTime(urgent ? 2400 : 1800, now);
     const g = ctx.createGain();
-    g.gain.setValueAtTime(vol, now);
+    g.gain.setValueAtTime(0.28, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
     osc.connect(g);
-    g.connect(ctx.destination);
+    g.connect(this.announcerBus);
     osc.start(now);
     osc.stop(now + 0.1);
   }
 
   public playAnnouncerStinger(kind: 'start' | 'capture' | 'victory' | 'defeat'): void {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    const vol = this.getGain('announcer') * 0.34;
-    if (vol <= 0.001) return;
+    if (!this.hasAudibleBus('announcer')) return;
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.announcerBus) return;
     const now = ctx.currentTime;
 
     const notes =
@@ -319,32 +845,207 @@ class TacticalAudioEngine {
       osc.frequency.setValueAtTime(hz, t0);
       const g = ctx.createGain();
       g.gain.setValueAtTime(0.001, t0);
-      g.gain.linearRampToValueAtTime(vol, t0 + 0.02);
+      g.gain.linearRampToValueAtTime(0.32, t0 + 0.02);
       g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.28);
       osc.connect(g);
-      g.connect(ctx.destination);
+      g.connect(this.announcerBus!);
       osc.start(t0);
       osc.stop(t0 + 0.3);
     });
   }
 
-  public playUiClick(): void {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    const vol = this.getGain('announcer') * 0.18;
-    if (vol <= 0.001) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(920, now);
-    osc.frequency.exponentialRampToValueAtTime(480, now + 0.03);
+  public playAnnouncerCallout(key: AnnouncerCalloutKey): void {
+    if (!this.hasAudibleBus('announcer')) return;
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.announcerBus) return;
+
+    // Manifest-gated fetch: NEVER request /assets/audio/announcer/*.mp3 unless listed in manifest.json
+    if (hasAudioAsset(key)) {
+      const cached = this.announcerCache.get(key);
+      if (cached) {
+        this.playBufferOnBus(ctx, cached, this.announcerBus, 0.92);
+        return;
+      }
+      void this.loadAnnouncerBuffer(ctx, key).then((buffer) => {
+        if (!this.hasAudibleBus('announcer') || !this.ctx || !this.announcerBus) return;
+        if (buffer) {
+          this.playBufferOnBus(this.ctx, buffer, this.announcerBus, 0.92);
+        } else {
+          this.playProceduralCalloutStinger(key);
+        }
+      });
+      return;
+    }
+
+    this.playProceduralCalloutStinger(key);
+  }
+
+  private async loadAnnouncerBuffer(ctx: AudioContext, key: AnnouncerCalloutKey): Promise<AudioBuffer | null> {
+    const existing = this.announcerLoading.get(key);
+    if (existing) return existing;
+
+    const promise = (async () => {
+      const urls = getAudioAssetUrls(key);
+      for (const url of [urls.mp3, urls.ogg]) {
+        try {
+          const res = await fetch(url);
+          if (!res.ok) continue;
+          const arrayBuf = await res.arrayBuffer();
+          const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+          this.announcerCache.set(key, decoded);
+          return decoded;
+        } catch {
+          // Try next codec or fall back to procedural stinger
+        }
+      }
+      return null;
+    })().finally(() => {
+      this.announcerLoading.delete(key);
+    });
+
+    this.announcerLoading.set(key, promise);
+    return promise;
+  }
+
+  private playBufferOnBus(ctx: AudioContext, buffer: AudioBuffer, bus: GainNode, gainLevel: number): void {
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
     const g = ctx.createGain();
-    g.gain.setValueAtTime(vol, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.035);
-    osc.connect(g);
-    g.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.04);
+    g.gain.setValueAtTime(gainLevel, ctx.currentTime);
+    src.connect(g);
+    g.connect(bus);
+    src.start(ctx.currentTime);
+  }
+
+  private playRadioSquelch(ctx: AudioContext, bus: GainNode, atTime: number, level = 0.14): void {
+    if (!this.noiseBuffer) return;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(2200, atTime);
+    bp.Q.value = 3.2;
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, atTime);
+    g.gain.linearRampToValueAtTime(level, atTime + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.001, atTime + 0.048);
+
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(bus);
+    src.start(atTime);
+    src.stop(atTime + 0.055);
+  }
+
+  private playProceduralCalloutStinger(key: AnnouncerCalloutKey): void {
+    if (!this.hasAudibleBus('announcer')) return;
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.announcerBus) return;
+    const now = ctx.currentTime;
+    const bus = this.announcerBus;
+
+    this.playRadioSquelch(ctx, bus, now, 0.12);
+
+    const scheduleNotes = (
+      notes: number[],
+      spacing: number,
+      duration: number,
+      wave: OscillatorType = 'triangle',
+      gainVal = 0.26,
+      startOffset = 0.035,
+    ) => {
+      notes.forEach((hz, idx) => {
+        const t0 = now + startOffset + idx * spacing;
+        const osc = ctx.createOscillator();
+        osc.type = wave;
+        osc.frequency.setValueAtTime(hz, t0);
+
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.001, t0);
+        g.gain.linearRampToValueAtTime(gainVal, t0 + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.001, t0 + duration);
+
+        osc.connect(g);
+        g.connect(bus);
+        osc.start(t0);
+        osc.stop(t0 + duration + 0.03);
+      });
+    };
+
+    switch (key) {
+      case 'match_won':
+        scheduleNotes([440, 554.37, 659.25, 880], 0.1, 0.34, 'triangle', 0.3);
+        break;
+      case 'match_lost':
+        scheduleNotes([392, 349.23, 311.13, 261.63], 0.12, 0.34, 'triangle', 0.28);
+        break;
+      case 'bomb_planted':
+        scheduleNotes([1180, 1560, 1180, 1560], 0.085, 0.12, 'sawtooth', 0.22);
+        break;
+      case 'bomb_defused':
+        scheduleNotes([659.25, 587.33, 783.99, 1046.5], 0.08, 0.26, 'sine', 0.26);
+        break;
+      case 'headshot':
+        scheduleNotes([1480, 2217.46], 0.055, 0.16, 'sine', 0.22);
+        break;
+      case 'double_kill':
+        scheduleNotes([740, 987.77], 0.07, 0.2, 'triangle', 0.26);
+        break;
+      case 'multi_kill':
+        scheduleNotes([740, 987.77, 1318.51, 1480], 0.065, 0.24, 'triangle', 0.28);
+        break;
+      case 'level_up':
+        scheduleNotes([880, 1174.66], 0.09, 0.26, 'sine', 0.22);
+        break;
+      case 'prestige':
+        scheduleNotes([587.33, 880, 1174.66, 1479.98], 0.09, 0.38, 'triangle', 0.26);
+        break;
+      case 'snd':
+        scheduleNotes([293.66, 349.23, 440], 0.11, 0.26, 'triangle', 0.26);
+        break;
+      case 'domination':
+        scheduleNotes([329.63, 440, 659.25], 0.1, 0.26, 'triangle', 0.26);
+        break;
+      case 'hardpoint':
+        scheduleNotes([349.23, 440, 523.25], 0.1, 0.26, 'triangle', 0.26);
+        break;
+      case 'ffa':
+        scheduleNotes([392, 493.88, 587.33], 0.095, 0.24, 'triangle', 0.26);
+        break;
+      case 'tdm':
+      default:
+        scheduleNotes([330, 440, 523.25], 0.1, 0.26, 'triangle', 0.26);
+        break;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Audio Settings Calibration Test Sequence (all primary buses)
+  // ---------------------------------------------------------------------------
+  public playTestSound(): void {
+    this.unlock();
+    if (this.isMuted() || this.config.masterVolume <= 0.001) return;
+    const ctx = this.ensureGraph();
+    if (!ctx) return;
+
+    // 1. Subtle tactical boot step (footstepsBus)
+    this.playFootstep('concrete', true);
+
+    // 2. Crisp rifle crack (sfxBus)
+    setTimeout(() => {
+      this.playGunshot('AR', false, 6);
+    }, 180);
+
+    // 3. Crisp hitmarker ping (uiBus)
+    setTimeout(() => {
+      this.playHitMarker('headshot');
+    }, 410);
+
+    // 4. Clean tactical radio confirmation chime (announcerBus)
+    setTimeout(() => {
+      this.playAnnouncerStinger('capture');
+    }, 580);
   }
 }
 

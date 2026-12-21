@@ -1,0 +1,43 @@
+{
+  "textures": [
+    "asphalt_cracked",
+    "concrete_wall",
+    "container_rust",
+    "desert_stucco",
+    "steel_grating",
+    "wood_crate"
+  ],
+  "maps": [
+    "bazaar",
+    "culdesac",
+    "freight",
+    "ironbox",
+    "neon_terminal"
+  ],
+  "audio": [
+    "bomb_defused",
+    "bomb_planted",
+    "domination",
+    "double_kill",
+    "ffa",
+    "hardpoint",
+    "headshot",
+    "level_up",
+    "match_lost",
+    "match_won",
+    "multi_kill",
+    "prestige",
+    "snd",
+    "tdm"
+  ],
+  "weapons": [
+    "ar_vx4",
+    "lmg_m249",
+    "sg_rem870",
+    "smg_mp5_k",
+    "sr_inter"
+  ],
+  "version": 1,
+  "phase1_only": true,
+  "generated_at": "2026-12-21T09:54:54.078490+00:00"
+}
