@@ -280,6 +280,10 @@ export class VanguardFPSEngine {
   private playerVel: Vec3 = { x: 0, y: 0, z: 0 };
   private playerYaw = 0;
   private playerPitch = 0;
+  private smoothCamYaw = 0;
+  private smoothCamPitch = 0;
+  private smoothEyeHeight = 1.58;
+  private shakePhase = 0;
   private grounded = true;
   private coyoteTimer = 0;
   private jumpBufferTimer = 0;
@@ -957,6 +961,9 @@ export class VanguardFPSEngine {
     this.lastMouseX = null;
     this.lastMouseY = null;
     this.playerPitch = 0;
+    this.smoothCamYaw = this.playerYaw;
+    this.smoothCamPitch = 0;
+    this.smoothEyeHeight = 1.58;
     this.showAnnouncement(`${this.layout.preset.name.toUpperCase()} · ${this.modeId.toUpperCase()}`);
     soundEngine.playAnnouncerCallout(this.modeId);
     this.updateZoneVisuals();
@@ -1242,6 +1249,9 @@ export class VanguardFPSEngine {
     this.playerVel = { x: 0, y: 0, z: 0 };
     this.playerYaw = sp.yaw;
     this.playerPitch = 0;
+    this.smoothCamYaw = sp.yaw;
+    this.smoothCamPitch = 0;
+    this.smoothEyeHeight = 1.58;
     this.playerHealth = 100;
     this.playerAlive = true;
     this.respawnTimer = 0;
@@ -1289,7 +1299,7 @@ export class VanguardFPSEngine {
         this.slideDirX = -Math.sin(this.playerYaw);
         this.slideDirZ = -Math.cos(this.playerYaw);
       }
-      this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.14);
+      this.cameraTrauma = Math.min(0.35, this.cameraTrauma + 0.03);
       soundEngine.playSlide();
       gamepadManager.rumble(this.settings.controllerVibration, 0.28, 0.42, 160);
       // Kick up initial dust burst at feet when initiating slide
@@ -1728,41 +1738,41 @@ export class VanguardFPSEngine {
     }
     const bipodActive = attachments.grip === 'bipod' && this.crouching;
     const bipodRecoilMult = bipodActive ? 0.65 : 1.0;
-    let stepPitchDeg = stats.recoilVertical;
-    let stepYawDeg = (Math.random() - 0.5) * stats.recoilHorizontal;
-    const pat = weapon.recoilPattern;
-    if (pat && pat.length > 0) {
-      if (this.burstShotIndex < pat.length) {
-        const cur = pat[this.burstShotIndex];
-        const prev = this.burstShotIndex > 0 ? pat[this.burstShotIndex - 1] : { x: 0, y: 0 };
-        stepPitchDeg = Math.max(0.15, (cur.y - prev.y) * stats.recoilVerticalMult);
-        stepYawDeg = (cur.x - prev.x) * stats.recoilHorizontalMult;
-      } else {
-        stepPitchDeg = stats.recoilVertical * 0.65;
-        stepYawDeg = (Math.random() - 0.5) * stats.recoilHorizontal * 1.15;
-      }
-      // Subtle organic micro-variation (+/- 6%) while staying true to the Gunsmith recoil signature
-      stepPitchDeg *= 0.94 + Math.random() * 0.12;
-      stepYawDeg *= 0.92 + Math.random() * 0.16;
-    }
-    stepPitchDeg *= bipodRecoilMult;
-    stepYawDeg *= bipodRecoilMult;
+    const isHeavyKick = weapon.weaponClass === 'Sniper' || weapon.weaponClass === 'Shotgun' || weapon.weaponClass === 'Launcher';
+    const adsStabilityMult = this.adsFactor > 0.5 ? 0.78 : 1.0;
+
+    // Stabilized, predictable slight upward recoil pattern for all weapons (gentle vertical climb, near-zero horizontal wander)
+    const rawVert = Math.max(0.2, stats.recoilVertical * (stats.recoilVerticalMult || 1));
+    const clampedVertDeg = isHeavyKick
+      ? THREE.MathUtils.clamp(rawVert * 0.48, 0.75, 1.35)
+      : THREE.MathUtils.clamp(rawVert * 0.28, 0.22, 0.52);
+
+    // Subtle progressive vertical taper during sustained fire so sprays stay controllable and smooth
+    const sustainedScale = this.burstShotIndex < 4 ? 1.0 : 0.78;
+    const stepPitchDeg = clampedVertDeg * sustainedScale * bipodRecoilMult * adsStabilityMult;
+    // Minimal stabilized horizontal micro-drift (at most +/- 0.04 deg, never jerky side-to-side snapping)
+    const stepYawDeg =
+      ((Math.random() - 0.5) * Math.min(0.08, stats.recoilHorizontal * 0.05)) *
+      bipodRecoilMult *
+      adsStabilityMult;
+
     this.burstShotIndex += 1;
     this.timeSinceLastShot = 0;
 
-    const pitchKickRad = THREE.MathUtils.degToRad(stepPitchDeg * 0.4);
-    const yawKickRad = THREE.MathUtils.degToRad(stepYawDeg * 0.36);
+    const pitchKickRad = THREE.MathUtils.degToRad(stepPitchDeg * 0.55);
+    const yawKickRad = THREE.MathUtils.degToRad(stepYawDeg * 0.35);
 
-    this.recoilKickPos = Math.min(0.115, this.recoilKickPos + 0.048);
-    this.recoilKickPitch += THREE.MathUtils.degToRad(stepPitchDeg * 0.52);
+    this.recoilKickPos = Math.min(0.062, this.recoilKickPos + (isHeavyKick ? 0.042 : 0.022));
+    this.recoilKickPitch = Math.min(0.068, this.recoilKickPitch + THREE.MathUtils.degToRad(stepPitchDeg * 0.38));
     this.playerPitch = Math.min(Math.PI * 0.47, this.playerPitch + pitchKickRad);
     this.playerYaw += yawKickRad;
-    this.pendingRecoilPitch = Math.min(0.24, this.pendingRecoilPitch + pitchKickRad);
-    this.pendingRecoilYaw = THREE.MathUtils.clamp(this.pendingRecoilYaw + yawKickRad, -0.14, 0.14);
+    this.pendingRecoilPitch = Math.min(0.14, this.pendingRecoilPitch + pitchKickRad);
+    this.pendingRecoilYaw = THREE.MathUtils.clamp(this.pendingRecoilYaw + yawKickRad, -0.04, 0.04);
 
+    // Subtle, non-jittery camera impulse (snipers/shotguns only feel a tiny thump; autos stay rock steady)
     this.cameraTrauma = Math.min(
-      1,
-      this.cameraTrauma + (weapon.weaponClass === 'Sniper' || weapon.weaponClass === 'Shotgun' ? 0.32 : 0.1),
+      0.35,
+      this.cameraTrauma + (isHeavyKick ? 0.14 : 0.022),
     );
 
     soundEngine.playGunshot(weapon.weaponClass, stats.suppressed, 0, weapon.id);
@@ -2884,7 +2894,7 @@ export class VanguardFPSEngine {
       const slideSpeed = THREE.MathUtils.lerp(3.6, 11.2, slideFrac) * (baseMoveSpeed / 5.4);
       this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, this.slideDirX * slideSpeed, 14, simDt);
       this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, this.slideDirZ * slideSpeed, 14, simDt);
-      this.leanLerp = THREE.MathUtils.damp(this.leanLerp, -1.9, 13, realDt);
+      this.leanLerp = THREE.MathUtils.damp(this.leanLerp, -0.85, 10, realDt);
       if (Math.random() < simDt * 18) {
         this.spawnSmokePuff(
           this.playerPos.x + (Math.random() - 0.5) * 0.32,
@@ -3033,18 +3043,36 @@ export class VanguardFPSEngine {
       this.camera.updateProjectionMatrix();
     }
 
-    // Crouch / Slide eye height interpolation
-    this.crouchLerp = THREE.MathUtils.damp(this.crouchLerp, this.crouching ? 1 : 0, 14, realDt);
-    const eyeHeight = THREE.MathUtils.lerp(1.58, this.slideTimer > 0 ? 0.84 : 1.12, this.crouchLerp);
+    // Fluid Crouch / Slide / Stand eye-height damping (zero sudden pops on slide exit)
+    this.crouchLerp = THREE.MathUtils.damp(this.crouchLerp, this.crouching ? 1 : 0, 12, realDt);
+    const targetEyeHeight = this.slideTimer > 0 ? 0.88 : this.crouching ? 1.12 : 1.58;
+    this.smoothEyeHeight = THREE.MathUtils.damp(this.smoothEyeHeight, targetEyeHeight, 11, realDt);
 
-    // Camera trauma shake scaled by settings.screenShakeScale
+    // Fluid head-turn micro-smoothing (ultra-responsive 38Hz damping removes mouse/stick/frame micro-jitter without lag)
+    this.smoothCamYaw = THREE.MathUtils.damp(this.smoothCamYaw, this.playerYaw, 38, realDt);
+    this.smoothCamPitch = THREE.MathUtils.damp(this.smoothCamPitch, this.playerPitch, 38, realDt);
+
+    // Continuous smooth camera impulse (replaces jittery per-frame Math.random() noise; suppressed while ADS)
+    this.shakePhase += realDt * 32;
     const shakeScale = Math.max(0, Math.min(1, this.settings.screenShakeScale ?? 1));
-    const shake = this.cameraTrauma * this.cameraTrauma * 0.028 * shakeScale;
-    const shakeX = (Math.random() - 0.5) * shake;
-    const shakeY = (Math.random() - 0.5) * shake;
+    const adsSteady = 1 - this.adsFactor * 0.8;
+    const shake = this.cameraTrauma * this.cameraTrauma * 0.011 * shakeScale * adsSteady;
+    const shakeX = Math.sin(this.shakePhase) * shake;
+    const shakeY = Math.cos(this.shakePhase * 0.73) * shake * 0.55;
 
-    this.camera.position.set(this.playerPos.x, this.playerPos.y + eyeHeight, this.playerPos.z);
-    this.camera.rotation.set(this.playerPitch + shakeX, this.playerYaw + shakeY, this.leanLerp * 0.064);
+    // Gentle fluid stride & strafe horizon roll so running, turning, and sliding flow naturally
+    const moveFlowRoll = THREE.MathUtils.clamp(-inputRight * 0.012 * (1 - this.adsFactor), -0.014, 0.014);
+    const strideBobY =
+      isMoving && this.grounded && this.slideTimer <= 0
+        ? Math.sin(this.weaponBobPhase * 2) * (isSprinting ? 0.018 : 0.009) * (1 - this.adsFactor * 0.9) * shakeScale
+        : 0;
+
+    this.camera.position.set(this.playerPos.x, this.playerPos.y + this.smoothEyeHeight + strideBobY, this.playerPos.z);
+    this.camera.rotation.set(
+      this.smoothCamPitch + shakeX,
+      this.smoothCamYaw + shakeY,
+      this.leanLerp * 0.055 + moveFlowRoll,
+    );
 
     // Viewmodel positioning: Hip -> ADS optic center alignment + walk bob + strafe tilt + mouse sway + sprint cant + melee lunge
     this.recoilKickPos = THREE.MathUtils.damp(this.recoilKickPos, 0, 16, realDt);
