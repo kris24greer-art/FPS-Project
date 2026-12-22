@@ -221,6 +221,9 @@ export function hasMapEnvAsset(mapId: string): boolean {
 }
 
 export function getMapEnvAssetUrl(mapId: string): string {
+  if (mapEnvSet.has(mapId) && !mapEnvSet.has(`${mapId}_env`)) {
+    return `/assets/models/maps/${mapId}.glb`;
+  }
   return `/assets/models/maps/${mapId}_env.glb`;
 }
 

@@ -89,6 +89,7 @@
     "sr_l96"
   ],
   "mapEnvs": [
-    "canyon_killhouse_env"
+    "canyon_killhouse_env",
+    "test_map"
   ]
 }

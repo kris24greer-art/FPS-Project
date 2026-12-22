@@ -47,6 +47,28 @@ export const MAP_REGISTRY: MapPreset[] = [
     seed: 101,
   },
   {
+    id: 'test_map',
+    name: 'Test',
+    location: 'Unreal Engine 5 · Port Yard',
+    size: 'Small',
+    biome: 'industrial',
+    handcrafted: true,
+    featured: true,
+    description: 'Unreal Engine 5 exported Shipment arena (test_map.glb) with full 3D containers, cranes, and climbable cover.',
+    recommendedPlayers: '2–12',
+    skyColor: '#6f87a0',
+    fogColor: '#6d8299',
+    fogDensity: 0.009,
+    sunColor: '#ffe7c4',
+    sunIntensity: 2.2,
+    hemiSky: '#b5d0ed',
+    hemiGround: '#3a3d42',
+    groundMaterial: 'asphalt',
+    accentColor: '#d48d2b',
+    bounds: { minX: -17, maxX: 17, minZ: -17, maxZ: 17 },
+    seed: 111,
+  },
+  {
     id: 'culdesac',
     name: 'Oakridge Lane',
     location: 'Nevada Test Sector',
@@ -254,6 +276,7 @@ export function getMapLayout(mapId: string): MapLayoutData {
     case 'canyon_killhouse':
       return buildCanyonKillhouseLayout(preset);
     case 'ironbox':
+    case 'test_map':
       return buildIronboxLayout(preset);
     case 'culdesac':
       return buildCuldesacLayout(preset);

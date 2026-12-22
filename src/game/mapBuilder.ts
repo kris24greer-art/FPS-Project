@@ -959,22 +959,39 @@ export function buildMap3D(
       });
     }
 
-    // Asynchronously mount Blender-sculpted outer canyon cliffs & floor (no shadow casting on giant scenic backdrop for locked 60 FPS)
-    void loadMapEnvironmentModel(preset.id, false).then((envGroup) => {
+    // Asynchronously mount full 3D environment GLB (UE5 Test map renders all exported meshes; Canyon Killhouse keeps scenic cliffs/floor)
+    void loadMapEnvironmentModel(preset.id, preset.id === 'test_map' ? enableShadows : false).then((envGroup) => {
       if (disposed || !envGroup) return;
-      envGroup.traverse((obj) => {
-        if ((obj as THREE.Mesh).isMesh) {
-          const n = obj.name || '';
-          const isScenic = n.startsWith('RedRockCliff') || n.startsWith('CanyonFloor');
-          obj.castShadow = false;
-          if (!isScenic) {
-            obj.visible = false;
-          } else if (n.startsWith('CanyonFloor')) {
-            // Sit slightly below flat playable floor so outer sculpted canyon hills rise seamlessly with zero z-fighting
-            obj.position.y -= 0.08;
+      if (preset.id === 'test_map') {
+        envGroup.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) {
+            const n = obj.name || '';
+            if (n === 'Brush0') {
+              obj.visible = false;
+              return;
+            }
+            obj.visible = true;
+            obj.receiveShadow = enableShadows;
+            obj.castShadow = enableShadows && !n.includes('Floor');
           }
-        }
-      });
+        });
+        // Lift UE5 floor slightly (+0.025m) so it renders cleanly over the fallback ground plane without z-fighting
+        envGroup.position.y = 0.025;
+      } else {
+        envGroup.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) {
+            const n = obj.name || '';
+            const isScenic = n.startsWith('RedRockCliff') || n.startsWith('CanyonFloor');
+            obj.castShadow = false;
+            if (!isScenic) {
+              obj.visible = false;
+            } else if (n.startsWith('CanyonFloor')) {
+              // Sit slightly below flat playable floor so outer sculpted canyon hills rise seamlessly with zero z-fighting
+              obj.position.y -= 0.08;
+            }
+          }
+        });
+      }
       envGroup.name = `BlenderEnv_${preset.id}`;
       group.add(envGroup);
     });

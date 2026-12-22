@@ -349,6 +349,11 @@ export class VanguardFPSEngine {
   private grounded = true;
   private coyoteTimer = 0;
   private jumpBufferTimer = 0;
+  private mantling = false;
+  private mantleElapsed = 0;
+  private mantleDuration = 0.34;
+  private mantleStart: Vec3 = { x: 0, y: 0, z: 0 };
+  private mantleTarget: Vec3 = { x: 0, y: 0, z: 0 };
   private crouching = false;
   private crouchLerp = 0;
   private leanLerp = 0;
@@ -1974,6 +1979,7 @@ export class VanguardFPSEngine {
     this.inspectTimer = 0;
     this.crouching = false;
     this.slideTimer = 0;
+    this.mantling = false;
     this.adsToggled = false;
     this.sprintToggled = false;
     this.meleeTimer = 0;
@@ -3082,6 +3088,7 @@ export class VanguardFPSEngine {
       this.adsToggled = false;
       this.sprintToggled = false;
       this.slideTimer = 0;
+      this.mantling = false;
 
       const distM = attackerPos
         ? Math.round(Math.hypot(attackerPos.x - this.playerPos.x, attackerPos.z - this.playerPos.z))
@@ -4025,35 +4032,137 @@ export class VanguardFPSEngine {
 
     if (this.jumpBufferTimer > 0) this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - simDt);
 
-    if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
-      this.playerVel.y = this.localLoadout.perk1 === 'lightweight' ? 7.4 : 6.8;
-      this.grounded = false;
-      this.coyoteTimer = 0;
-      this.jumpBufferTimer = 0;
-      this.crouching = false;
-      this.slideTimer = 0;
+    // CoD-style Mantling / Climbing onto solid crates, barriers, walls, containers, and upper levels
+    if (!this.mantling && this.jumpBufferTimer > 0) {
+      const fwdX = -Math.sin(this.playerYaw);
+      const fwdZ = -Math.cos(this.playerYaw);
+      const probeX = this.playerPos.x + fwdX * 0.92;
+      const probeZ = this.playerPos.z + fwdZ * 0.92;
+      const bounds = this.layout.preset.bounds;
+      let bestTopY = Infinity;
+      let bestTarget: Vec3 | null = null;
+
+      for (const box of this.layout.colliders) {
+        if (box.collidable === false) continue;
+        const halfW = box.w * 0.5;
+        const halfD = box.d * 0.5;
+        const topY = box.y + box.h;
+        const deltaH = topY - this.playerPos.y;
+        // Climbable height band: 0.45m (waist-high crate) up to 2.45m (direct climb or mid-air grab onto 3m containers!)
+        if (deltaH < 0.45 || deltaH > 2.45) continue;
+
+        if (
+          probeX >= box.x - halfW - 0.36 &&
+          probeX <= box.x + halfW + 0.36 &&
+          probeZ >= box.z - halfD - 0.36 &&
+          probeZ <= box.z + halfD + 0.36
+        ) {
+          // Compute landing point stepped safely onto the top surface inside map bounds
+          const tx = THREE.MathUtils.clamp(
+            THREE.MathUtils.clamp(this.playerPos.x + fwdX * 1.05, box.x - halfW + 0.32, box.x + halfW - 0.32),
+            bounds.minX + 0.65,
+            bounds.maxX - 0.65,
+          );
+          const tz = THREE.MathUtils.clamp(
+            THREE.MathUtils.clamp(this.playerPos.z + fwdZ * 1.05, box.z - halfD + 0.32, box.z + halfD - 0.32),
+            bounds.minZ + 0.65,
+            bounds.maxZ - 0.65,
+          );
+
+          // Verify clear standing headroom (1.5m) above the ledge so we never clip into stacked upper containers
+          let blocked = false;
+          for (const other of this.layout.colliders) {
+            if (other === box || other.collidable === false) continue;
+            const oHalfW = other.w * 0.5 + 0.32;
+            const oHalfD = other.d * 0.5 + 0.32;
+            if (
+              tx >= other.x - oHalfW &&
+              tx <= other.x + oHalfW &&
+              tz >= other.z - oHalfD &&
+              tz <= other.z + oHalfD &&
+              other.y < topY + 1.5 &&
+              other.y + other.h > topY + 0.15
+            ) {
+              blocked = true;
+              break;
+            }
+          }
+
+          if (!blocked && topY < bestTopY) {
+            bestTopY = topY;
+            bestTarget = { x: tx, y: topY + 0.02, z: tz };
+          }
+        }
+      }
+
+      if (bestTarget) {
+        this.mantling = true;
+        this.mantleElapsed = 0;
+        this.mantleDuration = THREE.MathUtils.clamp(0.24 + (bestTarget.y - this.playerPos.y) * 0.09, 0.26, 0.44);
+        this.mantleStart = { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z };
+        this.mantleTarget = bestTarget;
+        this.playerVel.x = 0;
+        this.playerVel.y = 0;
+        this.playerVel.z = 0;
+        this.grounded = false;
+        this.coyoteTimer = 0;
+        this.jumpBufferTimer = 0;
+        this.crouching = false;
+        this.slideTimer = 0;
+        this.adsToggled = false;
+        this.recoilKickPitch = Math.min(0.18, this.recoilKickPitch + 0.12);
+        soundEngine.playFootstep('concrete', true, 0);
+      }
     }
 
-    // Gravity
-    this.playerVel.y -= 19.5 * simDt;
+    if (this.mantling) {
+      this.mantleElapsed += simDt;
+      const t = Math.min(1, this.mantleElapsed / this.mantleDuration);
+      // Fast vertical lift first, smooth horizontal step-onto-ledge curve
+      const liftEase = 1 - Math.pow(1 - t, 2.5);
+      const horizEase = t * t * (3 - 2 * t);
+      this.playerPos.x = THREE.MathUtils.lerp(this.mantleStart.x, this.mantleTarget.x, horizEase);
+      this.playerPos.y = THREE.MathUtils.lerp(this.mantleStart.y, this.mantleTarget.y, liftEase);
+      this.playerPos.z = THREE.MathUtils.lerp(this.mantleStart.z, this.mantleTarget.z, horizEase);
+      this.playerVel.x = 0;
+      this.playerVel.y = 0;
+      this.playerVel.z = 0;
+      if (t >= 1) {
+        this.mantling = false;
+        this.grounded = true;
+        soundEngine.playFootstep('metal', false, 0);
+      }
+    } else {
+      if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
+        this.playerVel.y = this.localLoadout.perk1 === 'lightweight' ? 7.4 : 6.8;
+        this.grounded = false;
+        this.coyoteTimer = 0;
+        this.jumpBufferTimer = 0;
+        this.crouching = false;
+        this.slideTimer = 0;
+      }
 
-    const resolved = resolveCylinderCollisions(
-      {
-        x: this.playerPos.x + this.playerVel.x * simDt,
-        y: this.playerPos.y + this.playerVel.y * simDt,
-        z: this.playerPos.z + this.playerVel.z * simDt,
-      },
-      0.45,
-      this.crouching ? 1.25 : 1.72,
-      this.layout.colliders,
-      this.layout.preset.bounds,
-    );
+      // Gravity
+      this.playerVel.y -= 19.5 * simDt;
 
-    this.playerPos.x = resolved.x;
-    this.playerPos.y = resolved.y;
-    this.playerPos.z = resolved.z;
-    this.grounded = resolved.grounded;
-    if (this.grounded && this.playerVel.y < 0) this.playerVel.y = 0;
+      const resolved = resolveCylinderCollisions(
+        {
+          x: this.playerPos.x + this.playerVel.x * simDt,
+          y: this.playerPos.y + this.playerVel.y * simDt,
+          z: this.playerPos.z + this.playerVel.z * simDt,
+        },
+        0.45,
+        this.crouching ? 1.25 : 1.72,
+        this.layout.colliders,
+        this.layout.preset.bounds,
+      );
+
+      this.playerPos.x = resolved.x;
+      this.playerPos.y = resolved.y;
+      this.playerPos.z = resolved.z;
+      this.grounded = resolved.grounded;
+      if (this.grounded && this.playerVel.y < 0) this.playerVel.y = 0;
+    }
 
     // Footstep synth synced to horizontal distance traveled
     const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
