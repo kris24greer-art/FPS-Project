@@ -490,6 +490,45 @@ export function buildMap3D(
     }
   }
 
+  // Puddle-wet cracked asphalt reflective patches for Ironbox ("Shipment") coastal shipping yard
+  if (preset.id === 'ironbox') {
+    const puddleMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x161e28,
+        roughness: 0.06,
+        metalness: 0.25,
+        envMapIntensity: 2.35,
+        transparent: true,
+        opacity: 0.58,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
+    );
+    const puddleSpecs = [
+      { x: 0.0, z: 0.0, rx: 2.4, rz: 1.85, rot: 0.35 },
+      { x: -6.1, z: -6.1, rx: 1.7, rz: 1.3, rot: -0.4 },
+      { x: 6.1, z: 6.1, rx: 1.9, rz: 1.4, rot: 0.55 },
+      { x: -6.1, z: 6.1, rx: 1.6, rz: 1.25, rot: 0.2 },
+      { x: 6.1, z: -6.1, rx: 1.8, rz: 1.35, rot: -0.25 },
+      { x: -11.5, z: -1.8, rx: 1.5, rz: 2.1, rot: 0.15 },
+      { x: 11.5, z: 1.8, rx: 1.5, rz: 2.0, rot: -0.3 },
+      { x: 0.0, z: -9.5, rx: 2.1, rz: 1.2, rot: 0.08 },
+      { x: 0.0, z: 9.5, rx: 2.0, rz: 1.25, rot: -0.12 },
+    ];
+    const puddleGeo = trackGeo(new THREE.CircleGeometry(1, 20));
+    for (const p of puddleSpecs) {
+      const puddle = new THREE.Mesh(puddleGeo, puddleMat);
+      puddle.rotation.x = -Math.PI / 2;
+      puddle.rotation.z = p.rot;
+      puddle.scale.set(p.rx, p.rz, 1);
+      puddle.position.set(p.x, 0.014, p.z);
+      puddle.receiveShadow = enableShadows;
+      group.add(puddle);
+    }
+  }
+
   // Collect container rib transforms so ALL shipping container 3D steel ribs render in ONE InstancedMesh!
   const containerRibTransforms: { x: number; y: number; z: number; sx: number; sy: number; sz: number; color: number }[] = [];
   const barrierSlots: { box: MapBoxCollider; fallback: THREE.Object3D }[] = [];

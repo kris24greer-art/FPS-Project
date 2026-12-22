@@ -4285,20 +4285,20 @@ export class VanguardFPSEngine {
       this.weaponStrafeRoll + reloadRoll + this.sprintBlend * 0.24 + slideCant + meleeRotZ + inspRotZ,
     );
 
-    // Muzzle flash star sprite & dynamic light fade (respects settings.dynamicLighting, suppressor & flash_hider)
+    // Muzzle flash star sprite & dynamic light fade (compact flash damped 60% in ADS, respects suppressor & flash_hider)
     const hideMuzzleFlash = stats.suppressed || attachments.muzzle === 'flash_hider';
     if (this.muzzleFlashTimer > 0) {
       this.muzzleFlashTimer -= realDt;
+      const adsFlashMult = THREE.MathUtils.lerp(1.0, 0.40, this.adsFactor);
       if (this.viewModel) {
         this.viewModel.muzzleFlashMesh.visible = !hideMuzzleFlash && this.weaponHolder.visible;
         this.viewModel.muzzleFlashMesh.rotation.z = Math.random() * Math.PI * 2;
-        const adsDamp = this.adsFactor > 0.45 ? 0.38 : 0.68;
-        const flashScale = (0.75 + Math.random() * 0.3) * adsDamp;
+        const flashScale = (0.72 + Math.random() * 0.24) * 0.68 * adsFlashMult;
         this.viewModel.muzzleFlashMesh.scale.setScalar(flashScale);
       }
       if (this.settings.dynamicLighting && !hideMuzzleFlash) {
         this.muzzleLight.visible = true;
-        this.muzzleLight.intensity = Math.max(0, this.muzzleLight.intensity * Math.exp(-realDt * 24));
+        this.muzzleLight.intensity = Math.max(0, this.muzzleLight.intensity * Math.exp(-realDt * 24) * adsFlashMult);
       } else {
         this.muzzleLight.visible = false;
         this.muzzleLight.intensity = 0;

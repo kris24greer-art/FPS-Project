@@ -1736,41 +1736,56 @@ export function buildWeaponViewmodel(
       // Measure exact LOCAL bounds BEFORE parenting to root (avoids world-space playerPos.y offset!)
       fitted.group.updateMatrixWorld(true);
       const glbBox = new THREE.Box3().setFromObject(fitted.group);
+      const { sockets } = fitted;
       if (Number.isFinite(glbBox.max.y) && Number.isFinite(glbBox.max.z)) {
         const glbW = Math.max(0.04, glbBox.max.x - glbBox.min.x);
         const glbH = Math.max(0.08, glbBox.max.y - glbBox.min.y);
         const glbLen = Math.max(0.28, glbBox.max.z - glbBox.min.z);
         const frontZ = glbBox.min.z + Math.max(0.045, glbLen * 0.12);
-        const rearZ = Math.min(glbBox.max.z - glbLen * 0.34, 0.0);
+        const rearZ = sockets.sightRail ? sockets.sightRail.z : Math.min(glbBox.max.z - glbLen * 0.34, 0.0);
 
-        // Sample actual receiver & barrel top surface Y so sights never float above a lower barrel/rail!
+        // Prefer exact embedded SightRailSocket Y (seated flush on top Picatinny rail, zero air gap),
+        // falling back to live mesh surface sampling for legacy GLBs without sockets.
         const fallbackRailY = glbBox.min.y + glbH * 0.78;
-        const rearSurfaceY = sampleGlbSurfaceY(fitted.group, rearZ, 0.065, fallbackRailY);
-        const frontSurfaceY = sampleGlbSurfaceY(fitted.group, frontZ, 0.065, fallbackRailY);
+        const rearSurfaceY = sockets.sightRail
+          ? sockets.sightRail.y
+          : sampleGlbSurfaceY(fitted.group, rearZ, 0.065, fallbackRailY);
+        const frontSurfaceY = sampleGlbSurfaceY(fitted.group, frontZ, 0.065, rearSurfaceY);
 
-        // Snap muzzle flash to the exact GLB barrel tip
-        muzzlePoint.set(0, frontSurfaceY - 0.012, glbBox.min.z - 0.02);
+        // Snap muzzle flash & brass ejection directly to embedded MuzzleSocket / EjectSocket
+        if (sockets.muzzle) {
+          muzzlePoint.copy(sockets.muzzle);
+        } else {
+          muzzlePoint.set(0, frontSurfaceY - 0.012, glbBox.min.z - 0.02);
+        }
         muzzleFlashGroup.position.copy(muzzlePoint);
+        if (sockets.eject) {
+          ejectionPoint.copy(sockets.eject);
+        }
 
-        // Rebuild operator arms anchored directly onto this sculpted GLB's pistol grip & handguard
+        // Rebuild operator arms anchored directly onto this sculpted GLB's RightHandIK & LeftHandIK sockets
         if (options.showArms) {
           const oldArms = root.getObjectByName('__operator_arms__');
           if (oldArms) root.remove(oldArms);
 
-          const glbRightGrip = new THREE.Vector3(
-            Math.max(0.012, glbW * 0.22),
-            glbBox.min.y + glbH * 0.28,
-            glbBox.min.z + glbLen * 0.64,
-          );
-          const glbLeftSupport = new THREE.Vector3(
-            -Math.max(0.012, glbW * 0.22),
-            glbBox.min.y + glbH * 0.44,
-            glbBox.min.z + glbLen * 0.34,
-          );
+          const glbRightGrip =
+            sockets.rightHandIK?.clone() ??
+            new THREE.Vector3(
+              Math.max(0.012, glbW * 0.22),
+              glbBox.min.y + glbH * 0.28,
+              glbBox.min.z + glbLen * 0.64,
+            );
+          const glbLeftSupport =
+            sockets.leftHandIK?.clone() ??
+            new THREE.Vector3(
+              -Math.max(0.012, glbW * 0.22),
+              glbBox.min.y + glbH * 0.44,
+              glbBox.min.z + glbLen * 0.34,
+            );
           root.add(buildOperatorArms(glbRightGrip, glbLeftSupport, Math.max(0.024, glbW * 0.5)));
         }
 
-        // Fuse weapon-authentic 3D iron sights OR any of the 9 selectable Dot/Holo/Scope 3D housings onto the actual GLB surface!
+        // Fuse weapon-authentic 3D iron sights OR any of the 9 selectable Dot/Holo/Scope 3D housings onto the actual GLB rail!
         const glbSights = buildMountedOpticOrIrons(rearSurfaceY, frontSurfaceY, rearZ, frontZ);
         fitted.group.add(glbSights.group);
         // Align camera eye directly down the exact foresight/rear-sight or optic reticle axis (x=0, y=sightLineY)!
