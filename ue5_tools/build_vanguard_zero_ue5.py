@@ -428,15 +428,30 @@ def build_ironbox_shipment_level(env_mats):
         ps = actor_sub.spawn_actor_from_class(unreal.PlayerStart, unreal.Vector(sx * 100.0, sz * 100.0, 105.0))
         ps.set_actor_label(s_name)
 
-    # 8. Lumen / Port Lighting + 4 Overhead Sodium Floodlights
+    # 8. Lumen / Port Lighting + 4 Overhead Sodium Floodlights (configured for immediate lit viewport)
     sun = actor_sub.spawn_actor_from_class(unreal.DirectionalLight, unreal.Vector(0, 0, 1200), unreal.Rotator(-42, 35, 0))
     sun.set_actor_label("Port_SunDirectionalLight")
+    sun_comp = sun.light_component
+    safe_set(sun_comp, "mobility", unreal.ComponentMobility.MOVABLE)
+    safe_set(sun_comp, "intensity", 8.0)
+    safe_set(sun_comp, "atmosphere_sun_light", True)
+    safe_set(sun_comp, "light_color", unreal.Color(255, 244, 224, 255))
+
     sky = actor_sub.spawn_actor_from_class(unreal.SkyLight, unreal.Vector(0, 0, 1400))
     sky.set_actor_label("Port_SkyLight")
+    sky_comp = sky.light_component
+    safe_set(sky_comp, "mobility", unreal.ComponentMobility.MOVABLE)
+    safe_set(sky_comp, "real_time_capture", True)
+    safe_set(sky_comp, "intensity", 1.2)
+
     atmo = actor_sub.spawn_actor_from_class(unreal.SkyAtmosphere, unreal.Vector(0, 0, 0))
     atmo.set_actor_label("Port_SkyAtmosphere")
     fog = actor_sub.spawn_actor_from_class(unreal.ExponentialHeightFog, unreal.Vector(0, 0, 200))
     fog.set_actor_label("Port_CoastalFog")
+
+    ppv = actor_sub.spawn_actor_from_class(unreal.PostProcessVolume, unreal.Vector(0, 0, 200))
+    ppv.set_actor_label("Port_Exposure_PPV")
+    safe_set(ppv, "unbound", True)
 
     for idx, (fx, fz) in enumerate([(-11.5, -11.5), (11.5, -11.5), (11.5, 11.5), (-11.5, 11.5)], start=1):
         fl = actor_sub.spawn_actor_from_class(
@@ -446,10 +461,17 @@ def build_ironbox_shipment_level(env_mats):
         )
         fl.set_actor_label(f"Port_Floodlight_{idx}")
         slc = fl.spot_light_component
+        safe_set(slc, "mobility", unreal.ComponentMobility.MOVABLE)
         safe_set(slc, "intensity", 85000.0)
         safe_set(slc, "light_color", unreal.Color(255, 189, 97, 255))
         safe_set(slc, "attenuation_radius", 2800.0)
         safe_set(slc, "outer_cone_angle", 62.0)
+
+    # Frame the editor viewport camera cleanly above the 34m x 34m Shipment yard
+    try:
+        level_sub.set_level_viewport_camera_info(unreal.Vector(-1800.0, -1800.0, 1250.0), unreal.Rotator(-28.0, 45.0, 0.0))
+    except Exception:
+        pass
 
     level_sub.save_current_level()
     unreal.log(f"[VanguardZero] Built and saved Shipment ('Ironbox') arena at {DEST_MAP}")
