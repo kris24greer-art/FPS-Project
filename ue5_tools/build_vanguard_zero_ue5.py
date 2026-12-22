@@ -28,10 +28,21 @@ import json
 import os
 import unreal
 
-PROJECT_CONTENT_DIR = unreal.Paths.project_content_dir()
-RAW_WEAPONS_DIR = os.path.join(PROJECT_CONTENT_DIR, "RawAssets", "Weapons")
-RAW_TEXTURES_DIR = os.path.join(PROJECT_CONTENT_DIR, "RawAssets", "Textures")
-SOCKETS_JSON_PATH = os.path.join(PROJECT_CONTENT_DIR, "RawAssets", "weapon_sockets.json")
+def resolve_raw_assets_dir() -> str:
+    # 1. Prefer RawAssets sitting next to this script (../RawAssets), works even if run from another UE5 project
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    sibling_raw = os.path.normpath(os.path.join(script_dir, "..", "RawAssets"))
+    if os.path.isdir(sibling_raw):
+        return sibling_raw
+    # 2. Fallback to the active UE5 project's absolute Content/RawAssets folder
+    proj_content = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_content_dir())
+    return os.path.normpath(os.path.join(proj_content, "RawAssets"))
+
+
+RAW_ASSETS_DIR = resolve_raw_assets_dir()
+RAW_WEAPONS_DIR = os.path.join(RAW_ASSETS_DIR, "Weapons")
+RAW_TEXTURES_DIR = os.path.join(RAW_ASSETS_DIR, "Textures")
+SOCKETS_JSON_PATH = os.path.join(RAW_ASSETS_DIR, "weapon_sockets.json")
 
 DEST_TEXTURES = "/Game/VanguardZero/Textures"
 DEST_WEAPONS = "/Game/VanguardZero/Weapons"
@@ -296,6 +307,10 @@ def import_16_weapons_with_sockets(weapon_mats):
     if os.path.isfile(SOCKETS_JSON_PATH):
         with open(SOCKETS_JSON_PATH, "r", encoding="utf-8") as f:
             sockets_db = json.load(f)
+
+    if not os.path.isdir(RAW_WEAPONS_DIR):
+        unreal.log_warning(f"[VanguardZero] Weapons folder not found: {RAW_WEAPONS_DIR}")
+        return
 
     tasks = []
     for fname in sorted(os.listdir(RAW_WEAPONS_DIR)):
