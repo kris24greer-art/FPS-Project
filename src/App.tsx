@@ -314,12 +314,15 @@ export default function App() {
         if (msg) setNetMessage(msg);
       },
       onLobbySync: (sync) => {
+        const prevMapId = latestStateRef.current.selectedMapId;
         setRoomCode(sync.roomCode);
         setSelectedMapId(sync.mapId);
         setSelectedModeId(sync.modeId);
         setBotCount(sync.botCount);
         if (sync.healthPreset) setHealthPreset(sync.healthPreset);
         if (sync.headshotsOnly !== undefined) setHeadshotsOnly(sync.headshotsOnly);
+        if (sync.customScoreLimit !== undefined) setCustomScoreLimit(sync.customScoreLimit);
+        if (sync.customTimeLimitMin !== undefined) setCustomTimeLimitMin(sync.customTimeLimitMin);
         if (sync.botDifficulty) {
           setSettings((prev) => {
             const next = { ...prev, botDifficulty: sync.botDifficulty! };
@@ -330,9 +333,13 @@ export default function App() {
         setLobbyPlayers(sync.players);
         const me = sync.players.find((p) => p.id === multiplayerNet.getLocalId());
         if (me) setLocalTeam(me.team);
-        engineRef.current?.loadMap(sync.mapId);
+        if (sync.mapId !== prevMapId) {
+          engineRef.current?.loadMap(sync.mapId);
+        }
       },
       onStartMatch: (cfg) => {
+        if (cfg.customScoreLimit !== undefined) setCustomScoreLimit(cfg.customScoreLimit);
+        if (cfg.customTimeLimitMin !== undefined) setCustomTimeLimitMin(cfg.customTimeLimitMin);
         deployMatch({
           mapId: cfg.mapId,
           modeId: cfg.modeId,
@@ -346,10 +353,10 @@ export default function App() {
       onHitEvent: (ev) => engineRef.current?.handleRemoteHitEvent(ev),
     });
 
-    // Check URL params (?autostart=1 or ?room=XXXXX)
+    // Check URL params (?autostart=1 or ?room=XXXXX / ?join=XXXXX)
     const params = new URLSearchParams(window.location.search);
     const autostart = params.get('autostart');
-    const urlRoom = params.get('room');
+    const urlRoom = params.get('room') || params.get('join');
     if (autostart === '1') {
       deployMatch();
     } else if (urlRoom && urlRoom.trim().length >= 4) {

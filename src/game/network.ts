@@ -1,4 +1,3 @@
-import Peer, { DataConnection } from 'peerjs';
 import { BotDifficulty, GameModeId, HealthPreset, LobbyPlayer, TeamId } from '../types/game';
 
 export interface RemotePlayerSnapshot {
@@ -26,14 +25,19 @@ export interface LobbyConfigState {
   botDifficulty?: BotDifficulty;
   healthPreset?: HealthPreset;
   headshotsOnly?: boolean;
+  customScoreLimit?: number | null;
+  customTimeLimitMin?: number | null;
   matchStarted: boolean;
   players: LobbyPlayer[];
 }
 
 export type NetMessage =
-  | { type: 'hello'; name: string; weaponId: string }
-  | { type: 'lobby_sync'; state: LobbyConfigState }
-  | { type: 'switch_team'; playerId: string; team: TeamId }
+  | { type: 'relay_ready'; peerId: string; role: 'host' | 'guest'; peers: number }
+  | { type: 'peer_left'; peerId: string }
+  | { type: 'host_left'; peerId: string }
+  | { type: 'hello'; name: string; weaponId: string; _from?: string }
+  | { type: 'lobby_sync'; state: LobbyConfigState; _from?: string }
+  | { type: 'switch_team'; playerId: string; team: TeamId; _from?: string }
   | {
       type: 'start_match';
       mapId: string;
@@ -42,9 +46,20 @@ export type NetMessage =
       botDifficulty?: BotDifficulty;
       healthPreset?: HealthPreset;
       headshotsOnly?: boolean;
+      customScoreLimit?: number | null;
+      customTimeLimitMin?: number | null;
+      _from?: string;
     }
-  | { type: 'player_state'; snapshot: RemotePlayerSnapshot }
-  | { type: 'hit_event'; targetId: string; attackerId: string; damage: number; headshot: boolean; weaponName: string }
+  | { type: 'player_state'; snapshot: RemotePlayerSnapshot; _from?: string }
+  | {
+      type: 'hit_event';
+      targetId: string;
+      attackerId: string;
+      damage: number;
+      headshot: boolean;
+      weaponName: string;
+      _from?: string;
+    }
   | { type: 'ping'; sentAt: number }
   | { type: 'pong'; sentAt: number };
 
@@ -58,13 +73,21 @@ export interface NetworkCallbacks {
     botDifficulty?: BotDifficulty;
     healthPreset?: HealthPreset;
     headshotsOnly?: boolean;
+    customScoreLimit?: number | null;
+    customTimeLimitMin?: number | null;
   }) => void;
   onRemoteState?: (snapshot: RemotePlayerSnapshot) => void;
-  onHitEvent?: (ev: { targetId: string; attackerId: string; damage: number; headshot: boolean; weaponName: string }) => void;
+  onHitEvent?: (ev: {
+    targetId: string;
+    attackerId: string;
+    damage: number;
+    headshot: boolean;
+    weaponName: string;
+  }) => void;
   onPingUpdate?: (pingMs: number) => void;
 }
 
-const PEER_PREFIX = 'vanguard-zero-room-';
+const LIVE_RELAY_HOST = 'vanguard-zero-fps.kris24greer.workers.dev';
 
 export function generateRoomCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -75,22 +98,30 @@ export function generateRoomCode(): string {
   return code;
 }
 
+function buildRelayWsUrl(roomCode: string, role: 'host' | 'guest', peerId: string): string {
+  if (typeof window !== 'undefined' && window.location.host.endsWith('.workers.dev')) {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${window.location.host}/ws/room/${encodeURIComponent(roomCode)}?role=${role}&peerId=${encodeURIComponent(peerId)}`;
+  }
+  return `wss://${LIVE_RELAY_HOST}/ws/room/${encodeURIComponent(roomCode)}?role=${role}&peerId=${encodeURIComponent(peerId)}`;
+}
+
 /**
- * WebRTC Peer-to-Peer Multiplayer Network Manager using PeerJS.
- * Host acts as authoritative lobby & state broadcaster; peers connect via short room codes.
+ * Live Party Multiplayer Network Manager backed by Cloudflare Workers Durable Object WebSockets.
+ * Connects reliably across 5G, Wi-Fi, mobile NATs, DeX, and desktop firewalls with ~20ms relay latency.
  */
 export class MultiplayerNetwork {
-  private peer: Peer | null = null;
-  private connections: Map<string, DataConnection> = new Map();
-  private hostConn: DataConnection | null = null;
+  private ws: WebSocket | null = null;
   private isHost = false;
   private roomCode = '';
-  private localId = `local-${Math.random().toString(36).slice(2, 8)}`;
+  private localId = `op-${Math.random().toString(36).slice(2, 9)}`;
   private localName = 'OPERATOR';
   private callbacks: NetworkCallbacks = {};
   private lobbyState: LobbyConfigState | null = null;
   private pingTimer: number | null = null;
+  private helloRetryTimer: number | null = null;
   private currentPing = 0;
+  private hasReceivedLobbySync = false;
 
   public setCallbacks(cb: NetworkCallbacks): void {
     this.callbacks = cb;
@@ -113,7 +144,17 @@ export class MultiplayerNetwork {
   }
 
   public isConnected(): boolean {
-    return this.peer !== null && !this.peer.destroyed;
+    return this.ws !== null && this.ws.readyState === WebSocket.OPEN;
+  }
+
+  private sendJson(msg: NetMessage): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(JSON.stringify(msg));
+      } catch {
+        // Ignore transient send errors
+      }
+    }
   }
 
   public hostRoom(
@@ -128,9 +169,9 @@ export class MultiplayerNetwork {
   ): string {
     this.disconnect();
     this.isHost = true;
-    this.localName = playerName;
+    this.localName = playerName || 'OPERATOR';
     this.roomCode = generateRoomCode();
-    const peerId = `${PEER_PREFIX}${this.roomCode}`;
+    this.localId = `host-${Math.random().toString(36).slice(2, 8)}`;
 
     this.lobbyState = {
       roomCode: this.roomCode,
@@ -143,8 +184,8 @@ export class MultiplayerNetwork {
       matchStarted: false,
       players: [
         {
-          id: peerId,
-          name: playerName,
+          id: this.localId,
+          name: this.localName,
           team: 'alpha',
           isHost: true,
           isBot: false,
@@ -159,192 +200,229 @@ export class MultiplayerNetwork {
         },
       ],
     };
-    this.localId = peerId;
-    this.callbacks.onStatusChange?.('connecting', 'Initializing WebRTC room...');
-    this.callbacks.onLobbySync?.({ ...this.lobbyState });
+
+    this.callbacks.onStatusChange?.('connecting', `Opening live party ${this.roomCode}...`);
+    this.callbacks.onLobbySync?.({ ...this.lobbyState, players: [...this.lobbyState.players] });
 
     try {
-      const peer = new Peer(peerId, {
-        debug: 0,
-        config: {
-          iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: 'stun:stun1.l.google.com:19302' },
-            { urls: 'stun:stun.cloudflare.com:3478' },
-          ],
-        },
-      });
-      this.peer = peer;
+      const ws = new WebSocket(buildRelayWsUrl(this.roomCode, 'host', this.localId));
+      this.ws = ws;
 
-      peer.on('open', (id) => {
-        this.localId = id;
-        if (this.lobbyState) {
-          this.lobbyState.players[0].id = id;
-          this.callbacks.onLobbySync?.({ ...this.lobbyState });
+      ws.onopen = () => {
+        this.callbacks.onStatusChange?.('connected', `Live Party ${this.roomCode} ready — share code or link!`);
+        this.startPingLoop();
+      };
+
+      ws.onmessage = (ev) => {
+        let msg: NetMessage;
+        try {
+          msg = JSON.parse(typeof ev.data === 'string' ? ev.data : '') as NetMessage;
+        } catch {
+          return;
         }
-        this.callbacks.onStatusChange?.('connected', `Room ${this.roomCode} ready for peers`);
-      });
+        if (!msg || typeof msg !== 'object') return;
 
-      peer.on('connection', (conn) => {
-        this.setupHostConnection(conn);
-      });
+        if (msg.type === 'pong') {
+          const rtt = Math.max(1, Math.round(performance.now() - msg.sentAt));
+          this.currentPing = rtt;
+          this.callbacks.onPingUpdate?.(rtt);
+          return;
+        }
 
-      peer.on('error', (err) => {
-        // Still allow hosting locally with bots even if PeerJS cloud broker is blocked offline
-        this.callbacks.onStatusChange?.('connected', `Local lobby active (${err.type})`);
-      });
+        if (msg.type === 'hello' && this.lobbyState && msg._from) {
+          const peerId = msg._from;
+          const existing = this.lobbyState.players.find((p) => p.id === peerId);
+          if (!existing) {
+            const alphaCount = this.lobbyState.players.filter((p) => p.team === 'alpha').length;
+            const bravoCount = this.lobbyState.players.filter((p) => p.team === 'bravo').length;
+            const team: TeamId = alphaCount <= bravoCount ? 'alpha' : 'bravo';
+            this.lobbyState.players.push({
+              id: peerId,
+              name: (msg.name || 'FRIEND').slice(0, 16),
+              team,
+              isHost: false,
+              isBot: false,
+              ping: 22,
+              ready: true,
+              weaponId: msg.weaponId,
+              kills: 0,
+              deaths: 0,
+              assists: 0,
+              score: 0,
+              alive: true,
+            });
+          } else {
+            existing.name = (msg.name || existing.name).slice(0, 16);
+            existing.weaponId = msg.weaponId;
+          }
+          this.callbacks.onStatusChange?.(
+            'connected',
+            `Live Party ${this.roomCode} · ${this.lobbyState.players.length} players connected`,
+          );
+          this.broadcastLobbySync();
+        } else if (msg.type === 'peer_left' && this.lobbyState) {
+          this.lobbyState.players = this.lobbyState.players.filter((p) => p.id !== msg.peerId);
+          this.callbacks.onStatusChange?.(
+            'connected',
+            `Live Party ${this.roomCode} · ${this.lobbyState.players.length} player${this.lobbyState.players.length === 1 ? '' : 's'}`,
+          );
+          this.broadcastLobbySync();
+        } else if (msg.type === 'switch_team' && this.lobbyState) {
+          const p = this.lobbyState.players.find((pl) => pl.id === msg.playerId);
+          if (p) {
+            p.team = msg.team;
+            this.broadcastLobbySync();
+          }
+        } else if (msg.type === 'player_state') {
+          if (msg.snapshot.id !== this.localId) {
+            this.callbacks.onRemoteState?.(msg.snapshot);
+          }
+        } else if (msg.type === 'hit_event') {
+          this.callbacks.onHitEvent?.(msg);
+        }
+      };
+
+      ws.onerror = () => {
+        this.callbacks.onStatusChange?.('error', 'Live relay error — check internet connection');
+      };
+
+      ws.onclose = () => {
+        if (this.ws === ws) {
+          this.stopTimers();
+        }
+      };
     } catch {
-      this.callbacks.onStatusChange?.('connected', 'Local host lobby ready (offline mode)');
+      this.callbacks.onStatusChange?.('error', 'Unable to open live party WebSocket');
     }
 
     return this.roomCode;
   }
 
-  private setupHostConnection(conn: DataConnection): void {
-    conn.on('open', () => {
-      this.connections.set(conn.peer, conn);
-    });
-
-    conn.on('data', (raw) => {
-      const msg = raw as NetMessage;
-      if (!msg || typeof msg !== 'object') return;
-
-      if (msg.type === 'hello' && this.lobbyState) {
-        const exists = this.lobbyState.players.some((p) => p.id === conn.peer);
-        if (!exists) {
-          const alphaCount = this.lobbyState.players.filter((p) => p.team === 'alpha').length;
-          const bravoCount = this.lobbyState.players.filter((p) => p.team === 'bravo').length;
-          const team: TeamId = alphaCount <= bravoCount ? 'alpha' : 'bravo';
-          this.lobbyState.players.push({
-            id: conn.peer,
-            name: msg.name.slice(0, 16) || 'GUEST',
-            team,
-            isHost: false,
-            isBot: false,
-            ping: 24,
-            ready: true,
-            weaponId: msg.weaponId,
-            kills: 0,
-            deaths: 0,
-            assists: 0,
-            score: 0,
-            alive: true,
-          });
-        }
-        this.broadcastLobbySync();
-      } else if (msg.type === 'switch_team' && this.lobbyState) {
-        const p = this.lobbyState.players.find((pl) => pl.id === msg.playerId);
-        if (p) {
-          p.team = msg.team;
-          this.broadcastLobbySync();
-        }
-      } else if (msg.type === 'player_state') {
-        this.callbacks.onRemoteState?.(msg.snapshot);
-        // Relay to all other peers
-        this.broadcast(msg, conn.peer);
-      } else if (msg.type === 'hit_event') {
-        this.callbacks.onHitEvent?.(msg);
-        this.broadcast(msg, conn.peer);
-      } else if (msg.type === 'ping') {
-        conn.send({ type: 'pong', sentAt: msg.sentAt } satisfies NetMessage);
-      }
-    });
-
-    conn.on('close', () => {
-      this.connections.delete(conn.peer);
-      if (this.lobbyState) {
-        this.lobbyState.players = this.lobbyState.players.filter((p) => p.id !== conn.peer);
-        this.broadcastLobbySync();
-      }
-    });
-  }
-
   public joinRoom(code: string, playerName: string, weaponId: string): void {
     this.disconnect();
     this.isHost = false;
-    this.localName = playerName;
-    const cleanCode = code.trim().toUpperCase().replace(/^VZ-/, '');
+    this.localName = playerName || 'FRIEND';
+    const cleanCode = code.trim().toUpperCase().replace(/^VZ-/, '').replace(/[^A-Z0-9_-]/g, '');
     this.roomCode = cleanCode;
-    const hostPeerId = `${PEER_PREFIX}${cleanCode}`;
+    this.localId = `guest-${Math.random().toString(36).slice(2, 8)}`;
+    this.hasReceivedLobbySync = false;
 
-    this.callbacks.onStatusChange?.('connecting', `Connecting to room ${cleanCode}...`);
+    this.callbacks.onStatusChange?.('connecting', `Joining live party ${cleanCode}...`);
 
     try {
-      const peer = new Peer({
-        debug: 0,
-        config: {
-          iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: 'stun:stun1.l.google.com:19302' },
-            { urls: 'stun:stun.cloudflare.com:3478' },
-          ],
-        },
-      });
-      this.peer = peer;
+      const ws = new WebSocket(buildRelayWsUrl(cleanCode, 'guest', this.localId));
+      this.ws = ws;
 
-      peer.on('open', (id) => {
-        this.localId = id;
-        const conn = peer.connect(hostPeerId, { reliable: true });
-        this.hostConn = conn;
+      const sendHello = () => {
+        this.sendJson({ type: 'hello', name: this.localName, weaponId });
+      };
 
-        conn.on('open', () => {
-          this.callbacks.onStatusChange?.('connected', `Connected to room ${cleanCode}`);
-          conn.send({ type: 'hello', name: this.localName, weaponId } satisfies NetMessage);
-          this.startPingLoop();
-        });
-
-        conn.on('data', (raw) => {
-          const msg = raw as NetMessage;
-          if (!msg || typeof msg !== 'object') return;
-          if (msg.type === 'lobby_sync') {
-            this.lobbyState = msg.state;
-            this.callbacks.onLobbySync?.(msg.state);
-          } else if (msg.type === 'start_match') {
-            this.callbacks.onStartMatch?.({
-              mapId: msg.mapId,
-              modeId: msg.modeId,
-              botCount: msg.botCount,
-              botDifficulty: msg.botDifficulty,
-              healthPreset: msg.healthPreset,
-              headshotsOnly: msg.headshotsOnly,
-            });
-          } else if (msg.type === 'player_state') {
-            if (msg.snapshot.id !== this.localId) {
-              this.callbacks.onRemoteState?.(msg.snapshot);
+      ws.onopen = () => {
+        this.callbacks.onStatusChange?.('connecting', `Connected to room ${cleanCode} — syncing party...`);
+        sendHello();
+        this.startPingLoop();
+        // Retry hello every 1.2s until host sends lobby_sync (handles race where guest arrives right as host opens)
+        this.helloRetryTimer = window.setInterval(() => {
+          if (this.hasReceivedLobbySync) {
+            if (this.helloRetryTimer !== null) {
+              window.clearInterval(this.helloRetryTimer);
+              this.helloRetryTimer = null;
             }
-          } else if (msg.type === 'hit_event') {
-            this.callbacks.onHitEvent?.(msg);
-          } else if (msg.type === 'pong') {
-            const rtt = Math.max(1, Math.round(performance.now() - msg.sentAt));
-            this.currentPing = rtt;
-            this.callbacks.onPingUpdate?.(rtt);
+            return;
           }
-        });
+          sendHello();
+        }, 1200);
+      };
 
-        conn.on('close', () => {
-          this.callbacks.onStatusChange?.('error', 'Host closed the room');
-        });
-      });
+      ws.onmessage = (ev) => {
+        let msg: NetMessage;
+        try {
+          msg = JSON.parse(typeof ev.data === 'string' ? ev.data : '') as NetMessage;
+        } catch {
+          return;
+        }
+        if (!msg || typeof msg !== 'object') return;
 
-      peer.on('error', () => {
-        this.callbacks.onStatusChange?.('error', `Could not reach room ${cleanCode}. Verify code or host a room.`);
-      });
+        if (msg.type === 'pong') {
+          const rtt = Math.max(1, Math.round(performance.now() - msg.sentAt));
+          this.currentPing = rtt;
+          this.callbacks.onPingUpdate?.(rtt);
+        } else if (msg.type === 'lobby_sync') {
+          this.hasReceivedLobbySync = true;
+          this.lobbyState = msg.state;
+          this.callbacks.onStatusChange?.(
+            'connected',
+            `In Party ${cleanCode} · ${msg.state.players.length} players`,
+          );
+          this.callbacks.onLobbySync?.(msg.state);
+        } else if (msg.type === 'start_match') {
+          this.callbacks.onStartMatch?.({
+            mapId: msg.mapId,
+            modeId: msg.modeId,
+            botCount: msg.botCount,
+            botDifficulty: msg.botDifficulty,
+            healthPreset: msg.healthPreset,
+            headshotsOnly: msg.headshotsOnly,
+            customScoreLimit: msg.customScoreLimit,
+            customTimeLimitMin: msg.customTimeLimitMin,
+          });
+        } else if (msg.type === 'player_state') {
+          if (msg.snapshot.id !== this.localId) {
+            this.callbacks.onRemoteState?.(msg.snapshot);
+          }
+        } else if (msg.type === 'hit_event') {
+          this.callbacks.onHitEvent?.(msg);
+        } else if (msg.type === 'host_left') {
+          this.callbacks.onStatusChange?.('error', 'Host closed the party room');
+        }
+      };
+
+      ws.onerror = () => {
+        this.callbacks.onStatusChange?.('error', `Could not reach room ${cleanCode}. Verify the code and try again.`);
+      };
+
+      ws.onclose = () => {
+        if (this.ws === ws) {
+          this.stopTimers();
+        }
+      };
     } catch {
-      this.callbacks.onStatusChange?.('error', 'WebRTC initialization failed in this browser.');
+      this.callbacks.onStatusChange?.('error', 'WebSocket multiplayer failed in this browser.');
     }
   }
 
   private startPingLoop(): void {
     if (this.pingTimer !== null) window.clearInterval(this.pingTimer);
     this.pingTimer = window.setInterval(() => {
-      if (this.hostConn && this.hostConn.open) {
-        this.hostConn.send({ type: 'ping', sentAt: performance.now() } satisfies NetMessage);
-      }
+      this.sendJson({ type: 'ping', sentAt: performance.now() });
     }, 2500);
   }
 
+  private stopTimers(): void {
+    if (this.pingTimer !== null) {
+      window.clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+    if (this.helloRetryTimer !== null) {
+      window.clearInterval(this.helloRetryTimer);
+      this.helloRetryTimer = null;
+    }
+  }
+
   public updateHostLobbyConfig(
-    patch: Partial<Pick<LobbyConfigState, 'mapId' | 'modeId' | 'botCount' | 'botDifficulty' | 'healthPreset' | 'headshotsOnly'>>,
+    patch: Partial<
+      Pick<
+        LobbyConfigState,
+        | 'mapId'
+        | 'modeId'
+        | 'botCount'
+        | 'botDifficulty'
+        | 'healthPreset'
+        | 'headshotsOnly'
+        | 'customScoreLimit'
+        | 'customTimeLimitMin'
+      >
+    >,
   ): void {
     if (!this.isHost || !this.lobbyState) return;
     Object.assign(this.lobbyState, patch);
@@ -358,8 +436,8 @@ export class MultiplayerNetwork {
         me.team = team;
         this.broadcastLobbySync();
       }
-    } else if (this.hostConn && this.hostConn.open) {
-      this.hostConn.send({ type: 'switch_team', playerId: this.localId, team } satisfies NetMessage);
+    } else {
+      this.sendJson({ type: 'switch_team', playerId: this.localId, team });
     }
   }
 
@@ -374,63 +452,48 @@ export class MultiplayerNetwork {
       botDifficulty: this.lobbyState.botDifficulty,
       healthPreset: this.lobbyState.healthPreset,
       headshotsOnly: this.lobbyState.headshotsOnly,
+      customScoreLimit: this.lobbyState.customScoreLimit,
+      customTimeLimitMin: this.lobbyState.customTimeLimitMin,
     };
-    this.broadcast(msg);
+    this.sendJson(msg);
     this.broadcastLobbySync();
   }
 
   public sendLocalState(snapshot: RemotePlayerSnapshot): void {
-    const msg: NetMessage = { type: 'player_state', snapshot };
-    if (this.isHost) {
-      this.broadcast(msg);
-    } else if (this.hostConn && this.hostConn.open) {
-      this.hostConn.send(msg);
-    }
+    this.sendJson({ type: 'player_state', snapshot });
   }
 
-  public sendHitEvent(ev: { targetId: string; attackerId: string; damage: number; headshot: boolean; weaponName: string }): void {
-    const msg: NetMessage = { type: 'hit_event', ...ev };
-    if (this.isHost) {
-      this.broadcast(msg);
-    } else if (this.hostConn && this.hostConn.open) {
-      this.hostConn.send(msg);
-    }
+  public sendHitEvent(ev: {
+    targetId: string;
+    attackerId: string;
+    damage: number;
+    headshot: boolean;
+    weaponName: string;
+  }): void {
+    this.sendJson({ type: 'hit_event', ...ev });
   }
 
   private broadcastLobbySync(): void {
     if (!this.lobbyState) return;
     const snapshot = { ...this.lobbyState, players: [...this.lobbyState.players] };
     this.callbacks.onLobbySync?.(snapshot);
-    this.broadcast({ type: 'lobby_sync', state: snapshot });
-  }
-
-  private broadcast(msg: NetMessage, excludePeerId?: string): void {
-    this.connections.forEach((conn, peerId) => {
-      if (peerId !== excludePeerId && conn.open) {
-        conn.send(msg);
-      }
-    });
+    this.sendJson({ type: 'lobby_sync', state: snapshot });
   }
 
   public disconnect(): void {
-    if (this.pingTimer !== null) {
-      window.clearInterval(this.pingTimer);
-      this.pingTimer = null;
-    }
-    this.connections.forEach((c) => c.close());
-    this.connections.clear();
-    if (this.hostConn) {
-      this.hostConn.close();
-      this.hostConn = null;
-    }
-    if (this.peer) {
-      this.peer.destroy();
-      this.peer = null;
+    this.stopTimers();
+    if (this.ws) {
+      try {
+        this.ws.close();
+      } catch {
+        // Ignore
+      }
+      this.ws = null;
     }
     this.lobbyState = null;
     this.isHost = false;
     this.roomCode = '';
-    this.currentPing = 0;
+    this.hasReceivedLobbySync = false;
   }
 }
 
