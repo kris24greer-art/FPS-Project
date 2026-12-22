@@ -1676,10 +1676,10 @@ export function buildWeaponViewmodel(
   let glbDispose: (() => void) | null = null;
   if (typeof window !== 'undefined') {
     const targetLen = isSniper
-      ? 0.66
+      ? 0.86
       : isPistol
-      ? 0.3
-      : Math.min(0.58, Math.max(0.44, g.bodyLength + g.barrelLength + 0.02));
+      ? 0.38
+      : Math.min(0.76, Math.max(0.62, g.bodyLength + g.barrelLength + 0.16));
     const camoHex = camo && camo.colorHex ? camo.colorHex : undefined;
     void loadWeaponModelTemplate(weapon.id).then((tpl) => {
       if (disposed || !tpl) return;

@@ -210,70 +210,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </div>
           )}
 
-          {/* Clear Functional Optic Overlays */}
-          {hud.adsFactor > 0.72 &&
-            (hud.activeOptic === 'red_dot' ||
-              hud.activeOptic === 'red_dot_2' ||
-              hud.activeOptic === 'red_dot_3' ||
-              hud.activeOptic === 'red_dot_4' ||
-              hud.activeOptic === 'red_dot_5' ||
-              hud.activeOptic === 'red_dot_6') && (
-              <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none">
-                <div className="w-1.5 h-1.5 rounded-full bg-red-500 shadow-[0_0_8px_#ef4444]" />
-              </div>
-            )}
-
-          {hud.adsFactor > 0.72 &&
-            (hud.activeOptic === 'holo' || hud.activeOptic === 'holo_1' || hud.activeOptic === 'holo_3') && (
-              <svg
-                viewBox="0 0 64 64"
-                className="w-14 h-14 fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
-              >
-                <circle
-                  cx="32"
-                  cy="32"
-                  r={hud.activeOptic === 'holo_1' ? '13' : '16'}
-                  fill="none"
-                  stroke={hud.activeOptic === 'holo_1' ? '#34d399' : '#ef4444'}
-                  strokeWidth="1.4"
-                  strokeDasharray={hud.activeOptic === 'holo_1' ? undefined : '6 3'}
-                  opacity="0.92"
-                />
-                <line
-                  x1="32"
-                  y1="11"
-                  x2="32"
-                  y2="17"
-                  stroke={hud.activeOptic === 'holo_1' ? '#34d399' : '#ef4444'}
-                  strokeWidth="1.4"
-                />
-                <line
-                  x1="32"
-                  y1="47"
-                  x2="32"
-                  y2="53"
-                  stroke={hud.activeOptic === 'holo_1' ? '#34d399' : '#ef4444'}
-                  strokeWidth="1.4"
-                />
-                <line
-                  x1="11"
-                  y1="32"
-                  x2="17"
-                  y2="32"
-                  stroke={hud.activeOptic === 'holo_1' ? '#34d399' : '#ef4444'}
-                  strokeWidth="1.4"
-                />
-                <line
-                  x1="47"
-                  y1="32"
-                  x2="53"
-                  y2="32"
-                  stroke={hud.activeOptic === 'holo_1' ? '#34d399' : '#ef4444'}
-                  strokeWidth="1.4"
-                />
-                <circle cx="32" cy="32" r="1.6" fill={hud.activeOptic === 'holo_1' ? '#34d399' : '#ef4444'} />
-              </svg>
-            )}
+          {/* Red Dot 1-6 and Holo 1-3 use their single crisp 3D reticle inside the rail-mounted optic window (no duplicate 2D dot!) */}
 
           {hud.adsFactor > 0.72 && hud.activeOptic === 'acog' && (
             <div className="fixed inset-0 pointer-events-none flex items-center justify-center">

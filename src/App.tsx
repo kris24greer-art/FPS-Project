@@ -646,10 +646,12 @@ export default function App() {
           onCallsignChange={handleCallsignChange}
           selectedMapId={selectedMapId}
           selectedModeId={selectedModeId}
+          onSelectMap={handleSelectMap}
+          onSelectMode={handleSelectMode}
           activeLoadout={activeLoadout}
           profile={profile}
           controllerLayout={settings.controllerLayout}
-          unlockAllPrivate={unlockAllPrivate}
+          unlockAllPrivate={false}
           onQuickPlay={() => {
             soundEngine.playUiClick();
             deployMatch();
@@ -736,13 +738,13 @@ export default function App() {
         />
       )}
 
-      {/* CREATE-A-CLASS ARMORY & GUNSMITH */}
+      {/* CREATE-A-CLASS ARMORY & GUNSMITH (Quick Play locks guns to player progression; Private Lobby lets all guns in) */}
       {screen === 'armory' && (
         <ArmoryView
           loadouts={loadouts}
           activeIndex={activeLoadoutIndex}
           profile={profile}
-          unlockAllPrivate={unlockAllPrivate}
+          unlockAllPrivate={previousScreen === 'lobby' ? unlockAllPrivate : false}
           onSelectIndex={handleSelectLoadoutIndex}
           onUpdateLoadout={handleUpdateLoadout}
           onAddLoadoutSlot={handleAddLoadoutSlot}

@@ -166,6 +166,13 @@ export class MultiplayerNetwork {
     try {
       const peer = new Peer(peerId, {
         debug: 0,
+        config: {
+          iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:stun1.l.google.com:19302' },
+            { urls: 'stun:stun.cloudflare.com:3478' },
+          ],
+        },
       });
       this.peer = peer;
 
@@ -263,12 +270,21 @@ export class MultiplayerNetwork {
     this.callbacks.onStatusChange?.('connecting', `Connecting to room ${cleanCode}...`);
 
     try {
-      const peer = new Peer({ debug: 0 });
+      const peer = new Peer({
+        debug: 0,
+        config: {
+          iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:stun1.l.google.com:19302' },
+            { urls: 'stun:stun.cloudflare.com:3478' },
+          ],
+        },
+      });
       this.peer = peer;
 
       peer.on('open', (id) => {
         this.localId = id;
-        const conn = peer.connect(hostPeerId, { reliable: false });
+        const conn = peer.connect(hostPeerId, { reliable: true });
         this.hostConn = conn;
 
         conn.on('open', () => {

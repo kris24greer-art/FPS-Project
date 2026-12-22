@@ -35,6 +35,8 @@ interface MainMenuProps {
   onCallsignChange: (name: string) => void;
   selectedMapId: string;
   selectedModeId: GameModeId;
+  onSelectMap: (mapId: string) => void;
+  onSelectMode: (modeId: GameModeId) => void;
   activeLoadout: LoadoutSlot;
   profile: CareerProfile;
   controllerLayout: ControllerLayout;
@@ -52,6 +54,8 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   onCallsignChange,
   selectedMapId,
   selectedModeId,
+  onSelectMap,
+  onSelectMode,
   activeLoadout,
   profile,
   controllerLayout,
@@ -216,23 +220,55 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       {/* Main Left-Third Command Column + Active Deployment Card */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-8 my-auto pointer-events-auto">
         <div className="w-full max-w-md flex flex-col gap-3">
-          {/* Primary CTA — Quick Play */}
-          <button
-            type="button"
-            data-start="true"
-            onClick={onQuickPlay}
-            className="group w-full flex items-center justify-between px-6 py-4 bg-amber-500 hover:bg-amber-400 text-[#0b0d10] font-display text-2xl font-bold tracking-wider uppercase rounded shadow-[0_14px_34px_-12px_rgba(245,158,11,0.55)] transition-all cursor-pointer"
-          >
-            <span className="flex items-center gap-3">
-              <Play className="w-5 h-5 fill-current" />
-              Quick Play
-            </span>
-            <span className="text-xs font-sans font-bold tracking-normal opacity-85">
-              {mode?.shortName} · {map?.name}
-            </span>
-          </button>
+          {/* Editable Quick Play Bar: Select Mode + Map directly before deploying (Progression Guns Only) */}
+          <div className="tac-panel-subtle rounded p-3 flex flex-col gap-2">
+            <div className="flex items-center justify-between text-[10px] uppercase tracking-wider">
+              <span className="font-semibold text-amber-300">Quick Play Playlist</span>
+              <span className="text-slate-400 font-mono-num">Progression Unlocks Active</span>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                aria-label="Quick Play Mode"
+                value={selectedModeId}
+                onChange={(e) => onSelectMode(e.target.value as GameModeId)}
+                className="bg-[#0c1018] border border-white/15 rounded px-2.5 py-1.5 text-xs font-semibold text-white focus:outline-none focus:border-amber-400 cursor-pointer"
+              >
+                {GAME_MODES.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Quick Play Map"
+                value={selectedMapId}
+                onChange={(e) => onSelectMap(e.target.value)}
+                className="bg-[#0c1018] border border-white/15 rounded px-2.5 py-1.5 text-xs font-semibold text-white focus:outline-none focus:border-amber-400 cursor-pointer"
+              >
+                {MAP_REGISTRY.map((mp) => (
+                  <option key={mp.id} value={mp.id}>
+                    {mp.name} ({mp.size})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              data-start="true"
+              onClick={onQuickPlay}
+              className="group w-full flex items-center justify-between px-5 py-3.5 bg-amber-500 hover:bg-amber-400 text-[#0b0d10] font-display text-2xl font-bold tracking-wider uppercase rounded shadow-[0_14px_34px_-12px_rgba(245,158,11,0.55)] transition-all cursor-pointer"
+            >
+              <span className="flex items-center gap-3">
+                <Play className="w-5 h-5 fill-current" />
+                Quick Play
+              </span>
+              <span className="text-xs font-sans font-bold tracking-normal opacity-85">
+                {mode?.shortName} · {map?.name}
+              </span>
+            </button>
+          </div>
 
-          {/* Secondary Action Row: Host & Join */}
+          {/* Secondary Action Row: Host Live Party & Join by Code */}
           <div className="grid grid-cols-2 gap-3">
             <button
               type="button"
@@ -240,7 +276,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               className="tac-panel-subtle flex items-center justify-center gap-2.5 px-4 py-3.5 hover:border-amber-400/45 text-slate-100 text-sm font-semibold rounded transition-colors cursor-pointer whitespace-nowrap"
             >
               <Radio className="w-4 h-4 text-amber-400" />
-              Host Lobby
+              Host Party Lobby
             </button>
             <button
               type="button"

@@ -3890,9 +3890,21 @@ export class VanguardFPSEngine {
         });
       }
 
+      // Distance-attenuated 3D enemy/teammate footsteps (louder up close, fades silently beyond 20m)
+      const botDist = Math.hypot(bot.x - this.playerPos.x, bot.z - this.playerPos.z);
+      if (bot.alive && botDist < 20 && Math.hypot(bot.vx, bot.vz) > 1.2 && Math.random() < simDt * 2.2) {
+        const surf: 'concrete' | 'metal' | 'dirt' =
+          this.layout.preset.groundMaterial === 'metal'
+            ? 'metal'
+            : this.layout.preset.groundMaterial === 'sandstone'
+            ? 'dirt'
+            : 'concrete';
+        soundEngine.playFootstep(surf, Math.hypot(bot.vx, bot.vz) > 3.5, botDist);
+      }
+
       if (shot) {
-        const distToPlayer = Math.hypot(bot.x - this.playerPos.x, bot.z - this.playerPos.z);
-        if (distToPlayer < 48) {
+        const distToPlayer = botDist;
+        if (distToPlayer < 65) {
           soundEngine.playGunshot(shot.weapon.weaponClass, false, distToPlayer, shot.weapon.id);
         }
 
