@@ -76,27 +76,27 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({
     camera.position.set(0, 0.12, 1.06);
     camera.lookAt(0, 0.01, 0);
 
-    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x202633, 1.2);
+    const hemi = new THREE.HemisphereLight(0xe8e4da, 0x1a1e1b, 1.2);
     scene.add(hemi);
 
     const key = new THREE.DirectionalLight(0xfff1d6, 2.7);
     key.position.set(2.8, 3.5, 2.6);
     scene.add(key);
 
-    const rim = new THREE.DirectionalLight(0x38bdf8, 1.65);
+    const rim = new THREE.DirectionalLight(0xc8b58a, 1.4);
     rim.position.set(-2.7, 1.9, -2.5);
     scene.add(rim);
 
-    const warmUnder = new THREE.DirectionalLight(0xf59e0b, 0.55);
+    const warmUnder = new THREE.DirectionalLight(0xc98a2c, 0.55);
     warmUnder.position.set(0.4, -1.6, 1.2);
     scene.add(warmUnder);
 
-    // Sleek matte studio turntable pedestal with machined metallic rim ring
+    // Matte gunmetal studio turntable pedestal with weathered brass rim ring
     const discGeo = new THREE.CylinderGeometry(0.47, 0.52, 0.022, 48);
     const discMat = new THREE.MeshStandardMaterial({
-      color: 0x121722,
-      roughness: 0.46,
-      metalness: 0.58,
+      color: 0x141716,
+      roughness: 0.52,
+      metalness: 0.52,
     });
     const disc = new THREE.Mesh(discGeo, discMat);
     disc.position.y = -0.215;
@@ -105,9 +105,9 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({
     const ringGeo = new THREE.RingGeometry(0.41, 0.432, 48);
     ringGeo.rotateX(-Math.PI / 2);
     const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xf59e0b,
+      color: 0xc98a2c,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.36,
     });
     const ring = new THREE.Mesh(ringGeo, ringMat);
     ring.position.y = -0.202;
@@ -338,16 +338,15 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({
 
   return (
     <div
-      className={`relative w-full ${className} bg-[#0b0f18] border ${
-        isPreviewing ? 'border-amber-400/60 shadow-[inset_0_0_24px_rgba(245,158,11,0.12)]' : 'border-white/12'
-      } rounded-md overflow-hidden transition-colors`}
+      className={`relative w-full ${className} bg-[#0b0d0e] border ${
+        isPreviewing ? 'border-[#c98a2c]/70' : 'border-[rgba(214,205,184,0.14)]'
+      } rounded-sm overflow-hidden transition-colors`}
     >
-      {/* Subtle tactical studio radial vignette + corner brackets */}
       <div
         className="absolute inset-0 pointer-events-none"
         style={{
           background:
-            'radial-gradient(ellipse at 50% 45%, rgba(56,189,248,0.08) 0%, rgba(11,15,24,0.2) 55%, rgba(6,8,14,0.75) 100%)',
+            'radial-gradient(ellipse at 50% 45%, rgba(200,181,138,0.08) 0%, rgba(20,23,22,0.22) 55%, rgba(11,13,14,0.82) 100%)',
         }}
       />
       <div
@@ -357,8 +356,8 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({
       />
 
       {isPreviewing && (
-        <div className="absolute top-2.5 left-3 flex items-center gap-1.5 px-2.5 py-1 rounded bg-amber-500/20 border border-amber-400/50 backdrop-blur-sm text-[11px] font-mono-num font-semibold text-amber-300 pointer-events-none select-none">
-          <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+        <div className="absolute top-2.5 left-3 flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-[#1a1e1b]/95 border border-[#c98a2c]/60 text-[11px] font-mono-num font-semibold text-[#c98a2c] pointer-events-none select-none">
+          <span className="w-1.5 h-1.5 rounded-full bg-[#c98a2c]" />
           PREVIEW{previewLabel ? `: ${previewLabel}` : ''}
         </div>
       )}
@@ -366,10 +365,10 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({
       {isAnimatedCamo && (
         <div
           data-testid="armory-live-camo-badge"
-          className="absolute top-2.5 right-3 flex items-center gap-1.5 px-2 py-0.5 rounded bg-fuchsia-500/20 border border-fuchsia-400/50 text-[10px] font-mono-num font-bold uppercase tracking-wider text-fuchsia-200 pointer-events-none select-none"
+          className="absolute top-2.5 right-3 flex items-center gap-1.5 px-2 py-0.5 rounded-sm bg-[#1a1e1b]/95 border border-[#c98a2c]/50 text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#c8b58a] pointer-events-none select-none"
         >
-          <Sparkles className="w-3 h-3 text-fuchsia-300" />
-          Live Camo · 30 FPS
+          <Sparkles className="w-3 h-3 text-[#c98a2c]" />
+          Live Camo
         </div>
       )}
 
@@ -378,14 +377,14 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({
         onClick={handleResetView}
         aria-label="Reset 3D camera angle"
         title="Reset camera angle"
-        className="absolute bottom-2 left-2.5 flex items-center gap-1 px-2 py-1 rounded bg-[#0d1119]/85 hover:bg-[#171f2e] border border-white/12 text-[10px] font-mono-num uppercase tracking-wider text-slate-300 hover:text-white transition-colors cursor-pointer"
+        className="absolute bottom-2 left-2.5 flex items-center gap-1 px-2 py-1 rounded-sm bg-[#141716]/90 hover:bg-[#1a1e1b] border border-[rgba(214,205,184,0.16)] text-[10px] font-mono-num uppercase tracking-wider text-[#c8b58a] hover:text-[#e8e4da] transition-colors cursor-pointer"
       >
         <RotateCcw className="w-3 h-3" />
         Reset
       </button>
 
-      <span className="absolute bottom-2 right-3 text-[10px] font-mono-num tracking-wider uppercase text-slate-400/90 pointer-events-none select-none">
-        Drag to Orbit · HiDPI 3D
+      <span className="absolute bottom-2 right-3 text-[10px] font-mono-num tracking-wider uppercase text-[#8e948f] pointer-events-none select-none">
+        Drag to Orbit
       </span>
     </div>
   );

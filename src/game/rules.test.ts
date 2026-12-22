@@ -1,10 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { WEAPON_REGISTRY, computeEffectiveWeaponStats, DEFAULT_ATTACHMENTS } from '../data/weapons';
-import { MAP_REGISTRY, getMapLayout } from '../data/maps';
+import {
+  DEFAULT_ATTACHMENTS,
+  DEFAULT_LOADOUTS,
+  WEAPON_BY_ID,
+  WEAPON_REGISTRY,
+  computeEffectiveWeaponStats,
+} from '../data/weapons';
+import { MAP_BY_ID, MAP_REGISTRY, getMapLayout } from '../data/maps';
+import { CAMPAIGN_MISSIONS, computeCampaignStars } from '../data/campaign';
 import { CareerProfile, WeaponDef } from '../types/game';
 import {
   KILLSTREAK_THRESHOLDS,
+  MAX_FRIENDLY_BOTS,
+  MAX_TOTAL_BOTS,
+  MIN_ENEMY_BOTS,
+  applyHostTeamSwitch,
+  clampBotTeamAllocation,
   computeCustomShotDamage,
   computeMatchMvp,
   computeShotDamage,
@@ -14,9 +26,16 @@ import {
   rayHitActor,
   rayIntersectsBoxWithNormal,
   resolveCylinderCollisions,
+  resolveJoiningPeerTeam,
   selectBestSpawn,
   stepMatchModeState,
 } from './rules';
+import {
+  DEFAULT_KEYBINDS,
+  formatKeyCode,
+  rebindKeyAction,
+  sanitizeKeybinds,
+} from '../utils/storage';
 import {
   MAX_LEVEL,
   MAX_PRESTIGE,
@@ -25,6 +44,7 @@ import {
   applyXpGain,
   canEnterPrestige,
   computeCareerDerivedStats,
+  enforceProgressionLoadout,
   enterPrestige,
   getPrestigeTier,
   getRankTitle,
@@ -550,3 +570,179 @@ test('computeMatchMvp selects Top Killer, Highest Accuracy, and Longest Killstre
   assert.match(mvp.longestStreak?.valueLabel ?? '', /9/);
 });
 
+test('Story Campaign defines 10 valid Operation Iron Veil missions with valid maps, weapons, and boss encounters', () => {
+  assert.equal(CAMPAIGN_MISSIONS.length, 10);
+  const ids = new Set(CAMPAIGN_MISSIONS.map((m) => m.id));
+  assert.equal(ids.size, 10, 'Every campaign mission must have a unique ID');
+
+  for (let i = 0; i < CAMPAIGN_MISSIONS.length; i++) {
+    const m = CAMPAIGN_MISSIONS[i];
+    assert.equal(m.number, i + 1);
+    assert.equal(m.code, `M${String(i + 1).padStart(2, '0')}`);
+    assert.ok(MAP_BY_ID[m.mapId], `Mission ${m.code} references valid map ${m.mapId}`);
+    assert.ok(
+      WEAPON_BY_ID[m.assignedPrimaryId],
+      `Mission ${m.code} references valid primary ${m.assignedPrimaryId}`,
+    );
+    assert.ok(
+      WEAPON_BY_ID[m.assignedSecondaryId],
+      `Mission ${m.code} references valid secondary ${m.assignedSecondaryId}`,
+    );
+    assert.ok(m.xpReward >= 500 && m.xpReward <= 1500, `Mission ${m.code} XP reward within 500..1500`);
+    assert.ok(m.parTimeSec > 0 && m.timeLimitSec > 0);
+  }
+
+  const m07 = CAMPAIGN_MISSIONS[6];
+  assert.equal(m07.boss?.kind, 'hvt');
+  assert.equal(m07.boss?.maxHealth, 300);
+
+  const m10 = CAMPAIGN_MISSIONS[9];
+  assert.equal(m10.boss?.kind, 'juggernaut');
+  assert.equal(m10.boss?.maxHealth, 450);
+  assert.equal(m10.objectiveType, 'finale');
+});
+
+test('computeCampaignStars awards 3 stars for fast accurate zero-death clears, 2 for solid runs, and 1 for completion', () => {
+  const m01 = CAMPAIGN_MISSIONS[0];
+  assert.equal(computeCampaignStars(m01, m01.parTimeSec - 10, 35, 0), 3);
+  assert.equal(computeCampaignStars(m01, m01.parTimeSec * 1.2, 24, 0), 2);
+  assert.equal(computeCampaignStars(m01, m01.parTimeSec * 2, 15, 0), 1);
+  assert.equal(computeCampaignStars(m01, m01.parTimeSec - 20, 50, 1), 1);
+});
+
+test('enforceProgressionLoadout falls back to starter weapons in Quick Play while preserving Private Unlock-All loadouts', () => {
+  const isSec = (cls: WeaponDef['weaponClass']) => cls === 'Handgun' || cls === 'Launcher';
+  const highLockPrimary = WEAPON_REGISTRY.find(
+    (w) => !isSec(w.weaponClass) && (w.unlockLevel ?? 1) >= 20,
+  )!;
+  const highLockSecondary = WEAPON_REGISTRY.find(
+    (w) => isSec(w.weaponClass) && (w.unlockLevel ?? 1) >= 10,
+  )!;
+  assert.ok(highLockPrimary && highLockSecondary);
+
+  const lockedLoadout = {
+    ...DEFAULT_LOADOUTS[0],
+    primaryId: highLockPrimary.id,
+    secondaryId: highLockSecondary.id,
+  };
+
+  const lvl1 = makeTestProfile({ level: 1, prestige: 0 });
+  const enforced = enforceProgressionLoadout(lockedLoadout, lvl1, false);
+  assert.notEqual(enforced.primaryId, highLockPrimary.id, 'Locked primary falls back for Level 1 Quick Play');
+  assert.notEqual(
+    enforced.secondaryId,
+    highLockSecondary.id,
+    'Locked secondary falls back for Level 1 Quick Play',
+  );
+  assert.equal(
+    isWeaponUnlocked(WEAPON_BY_ID[enforced.primaryId], lvl1, false),
+    true,
+    'Fallback primary must be unlocked at Level 1',
+  );
+
+  const privateAllowed = enforceProgressionLoadout(lockedLoadout, lvl1, true);
+  assert.equal(privateAllowed.primaryId, highLockPrimary.id);
+  assert.equal(privateAllowed.secondaryId, highLockSecondary.id);
+
+  const lvl55 = makeTestProfile({ level: 55, prestige: 0 });
+  const highLevelAllowed = enforceProgressionLoadout(lockedLoadout, lvl55, false);
+  assert.equal(highLevelAllowed.primaryId, highLockPrimary.id);
+  assert.equal(highLevelAllowed.secondaryId, highLockSecondary.id);
+});
+
+test('Keybinds formatting, duplicate-key swap, Escape guard, and sanitization work cleanly', () => {
+  assert.equal(DEFAULT_KEYBINDS.moveForward, 'KeyW');
+  assert.equal(DEFAULT_KEYBINDS.killstreak, 'Digit4');
+  assert.equal(DEFAULT_KEYBINDS.scoreboard, 'Tab');
+  assert.equal(formatKeyCode('KeyW'), 'W');
+  assert.equal(formatKeyCode('Space'), 'SPACE');
+  assert.equal(formatKeyCode('ShiftLeft'), 'L-SHIFT');
+  assert.equal(formatKeyCode('Digit4'), '4');
+
+  // Normal non-conflicting rebind
+  const simple = rebindKeyAction(DEFAULT_KEYBINDS, 'reload', 'KeyX');
+  assert.equal(simple.keybinds.reload, 'KeyX');
+  assert.equal(simple.swappedWith, null);
+
+  // Duplicate key automatically swaps with the conflicting action
+  const swapped = rebindKeyAction(DEFAULT_KEYBINDS, 'reload', 'KeyF');
+  assert.equal(swapped.keybinds.reload, 'KeyF');
+  assert.equal(swapped.keybinds.interact, 'KeyR');
+  assert.equal(swapped.swappedWith, 'interact');
+
+  // Escape is ignored so it never overrides pause / cancel
+  const escAttempt = rebindKeyAction(DEFAULT_KEYBINDS, 'jump', 'Escape');
+  assert.equal(escAttempt.keybinds.jump, 'Space');
+  assert.equal(escAttempt.swappedWith, null);
+
+  // Sanitization fills missing or invalid keys from defaults
+  const sanitized = sanitizeKeybinds({ reload: 'KeyT', jump: '' as unknown as string });
+  assert.equal(sanitized.reload, 'KeyT');
+  assert.equal(sanitized.jump, 'Space');
+  assert.equal(sanitized.moveForward, 'KeyW');
+});
+
+test('clampBotTeamAllocation enforces min 1 enemy bot, 0..10 friendly bots, and 11 total bot cap', () => {
+  assert.equal(MAX_TOTAL_BOTS, 11);
+  assert.equal(MIN_ENEMY_BOTS, 1);
+  assert.equal(MAX_FRIENDLY_BOTS, 10);
+
+  // Enforces minimum 1 enemy bot even if 0 or negative passed
+  const minEnemy = clampBotTeamAllocation(3, 0, 'enemy');
+  assert.equal(minEnemy.enemyBots, 1);
+  assert.equal(minEnemy.friendlyBots, 3);
+
+  // Increasing friendly to 10 clamps enemy down to 1 (total 11)
+  const maxFriendly = clampBotTeamAllocation(12, 5, 'friendly');
+  assert.equal(maxFriendly.friendlyBots, 10);
+  assert.equal(maxFriendly.enemyBots, 1);
+  assert.equal(maxFriendly.totalBots, 11);
+
+  // Increasing enemy to 11 clamps friendly down to 0 (total 11)
+  const maxEnemy = clampBotTeamAllocation(6, 15, 'enemy');
+  assert.equal(maxEnemy.enemyBots, 11);
+  assert.equal(maxEnemy.friendlyBots, 0);
+  assert.equal(maxEnemy.totalBots, 11);
+
+  // Mid-range values within cap pass through unchanged
+  const balanced = clampBotTeamAllocation(4, 6, 'friendly');
+  assert.deepEqual(balanced, { friendlyBots: 4, enemyBots: 6, totalBots: 10 });
+});
+
+test('Party same-team lock assigns joining friends to Host team and moves squad together on Host switch', () => {
+  const hostAlpha = {
+    id: 'host',
+    name: 'HostOp',
+    team: 'alpha' as const,
+    isHost: true,
+    isBot: false,
+    ping: 0,
+    ready: true,
+    weaponId: 'ar_vx4',
+    kills: 0,
+    deaths: 0,
+    assists: 0,
+    score: 0,
+    alive: true,
+  };
+  const friend = { ...hostAlpha, id: 'p2', name: 'FriendOne', isHost: false, team: 'alpha' as const };
+  const botBravo = { ...hostAlpha, id: 'bot1', name: 'BotBravo', isHost: false, isBot: true, team: 'bravo' as const };
+
+  // Joining friend always lands on Host's team when lockPartySameTeam is true
+  assert.equal(resolveJoiningPeerTeam([hostAlpha, friend], true), 'alpha');
+  assert.equal(resolveJoiningPeerTeam([{ ...hostAlpha, team: 'bravo' }], true), 'bravo');
+
+  // When unlocked, joining peer balances to the smaller human team
+  assert.equal(resolveJoiningPeerTeam([hostAlpha, friend], false), 'bravo');
+
+  // Switching Host team moves ALL human party members together, leaving bots untouched
+  const switchedLocked = applyHostTeamSwitch([hostAlpha, friend, botBravo], 'host', 'bravo', true);
+  assert.equal(switchedLocked.find((p) => p.id === 'host')?.team, 'bravo');
+  assert.equal(switchedLocked.find((p) => p.id === 'p2')?.team, 'bravo');
+  assert.equal(switchedLocked.find((p) => p.id === 'bot1')?.team, 'bravo');
+
+  // When unlocked, switching Host team only moves the Host
+  const switchedUnlocked = applyHostTeamSwitch([hostAlpha, friend], 'host', 'bravo', false);
+  assert.equal(switchedUnlocked.find((p) => p.id === 'host')?.team, 'bravo');
+  assert.equal(switchedUnlocked.find((p) => p.id === 'p2')?.team, 'alpha');
+});

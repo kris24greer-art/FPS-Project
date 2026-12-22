@@ -1,7 +1,9 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Crosshair,
   Gamepad2,
+  Keyboard,
   Monitor,
   Play,
   RotateCcw,
@@ -21,6 +23,7 @@ import {
   ControllerLayout,
   GameSettings,
   InputToggleMode,
+  KeybindAction,
   ResponseCurve,
   ShadowQuality,
 } from '../types/game';
@@ -29,11 +32,15 @@ import {
   DEFAULT_CONTROLLER_SETTINGS,
   DEFAULT_GAMEPLAY_SETTINGS,
   DEFAULT_GRAPHICS_SETTINGS,
+  DEFAULT_KEYBINDS,
   DEFAULT_MOUSE_SETTINGS,
   DEFAULT_SETTINGS,
+  formatKeyCode,
+  KEYBIND_ACTION_META,
+  rebindKeyAction,
 } from '../utils/storage';
 
-type SettingsTabId = 'mouse' | 'controller' | 'audio' | 'graphics' | 'gameplay';
+type SettingsTabId = 'mouse' | 'keybinds' | 'controller' | 'audio' | 'graphics' | 'gameplay';
 
 interface SettingsModalProps {
   settings: GameSettings;
@@ -48,6 +55,7 @@ const TABS: {
   icon: React.FC<{ className?: string }>;
 }[] = [
   { id: 'mouse', label: 'Mouse / Aim', shortLabel: 'Mouse', icon: Crosshair },
+  { id: 'keybinds', label: 'Keybinds', shortLabel: 'Keybinds', icon: Keyboard },
   { id: 'controller', label: 'Controller', shortLabel: 'Controller', icon: Gamepad2 },
   { id: 'audio', label: 'Audio', shortLabel: 'Audio', icon: Volume2 },
   { id: 'graphics', label: 'Graphics', shortLabel: 'Graphics', icon: Monitor },
@@ -80,24 +88,27 @@ const SHADOW_OPTIONS: { value: ShadowQuality; label: string; detail: string }[] 
   { value: 'ultra', label: 'Ultra', detail: '4096px' },
 ];
 
-const KEYBIND_REFERENCE: { action: string; key: string }[] = [
-  { action: 'Move', key: 'W A S D' },
-  { action: 'Sprint', key: 'Left Shift' },
-  { action: 'Jump', key: 'Space' },
-  { action: 'Crouch / Slide', key: 'C / Left Ctrl' },
-  { action: 'Fire / ADS', key: 'LMB / RMB' },
-  { action: 'Reload', key: 'R' },
-  { action: 'Lethal / Tactical', key: 'Q / E' },
-  { action: 'Quick Melee', key: 'V' },
-  { action: 'Swap Weapons', key: '1 / 2' },
-  { action: 'Plant / Defuse (S&D)', key: 'Hold F' },
-  { action: 'Scoreboard', key: 'Tab' },
-  { action: 'Pause / Settings', key: 'Esc' },
+const KEYBIND_CATEGORIES: ('Movement' | 'Combat' | 'Equipment & Tactical')[] = [
+  'Movement',
+  'Combat',
+  'Equipment & Tactical',
 ];
+
+const KEYBIND_LABEL_BY_ACTION: Record<KeybindAction, string> = KEYBIND_ACTION_META.reduce(
+  (acc, item) => {
+    acc[item.action] = item.label;
+    return acc;
+  },
+  {} as Record<KeybindAction, string>,
+);
+
+const IGNORED_REBIND_CODES = new Set(['MetaLeft', 'MetaRight', 'OSLeft', 'OSRight', 'ContextMenu', 'Unidentified']);
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange, onClose }) => {
   const [tab, setTab] = useState<SettingsTabId>('mouse');
   const [testingAudio, setTestingAudio] = useState(false);
+  const [listeningAction, setListeningAction] = useState<KeybindAction | null>(null);
+  const [rebindNotice, setRebindNotice] = useState<{ text: string; swapped: boolean } | null>(null);
   const [controllerStatus, setControllerStatus] = useState<ControllerConnectionStatus>(() =>
     gamepadManager.getConnectionStatus(),
   );
@@ -112,6 +123,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange
   const tabButtonRefs = useRef<Partial<Record<SettingsTabId, HTMLButtonElement | null>>>({});
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const listeningActionRef = useRef<KeybindAction | null>(null);
+  listeningActionRef.current = listeningAction;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
 
   const titleId = useId();
   const tabIdPrefix = useId();
@@ -134,6 +151,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange
     };
 
     const handleCancel = (e: Event) => {
+      // If actively listening for a keybind press, cancel rebinding instead of dismissing Settings
+      if (listeningActionRef.current !== null) {
+        e.preventDefault();
+        e.stopPropagation();
+        setListeningAction(null);
+        return;
+      }
       // Allow native Esc dismissal cleanly while preventing bubbling into game pause listeners
       e.stopPropagation();
     };
@@ -198,6 +222,54 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange
     };
   }, []);
 
+  // Capture key presses while actively rebinding an action
+  useEffect(() => {
+    if (!listeningAction) return;
+
+    const handleCaptureKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (e.code === 'Escape') {
+        setListeningAction(null);
+        setRebindNotice({ text: 'Keybind capture cancelled.', swapped: false });
+        return;
+      }
+      if (!e.code || IGNORED_REBIND_CODES.has(e.code)) return;
+
+      const cur = settingsRef.current;
+      const currentMap = cur.keybinds ?? DEFAULT_KEYBINDS;
+      const result = rebindKeyAction(currentMap, listeningAction, e.code);
+      soundEngine.playUiClick();
+      onChangeRef.current({
+        ...cur,
+        keybinds: result.keybinds,
+      });
+
+      const actionLabel = KEYBIND_LABEL_BY_ACTION[listeningAction];
+      const newKeyLabel = formatKeyCode(e.code);
+      if (result.swappedWith) {
+        const swappedLabel = KEYBIND_LABEL_BY_ACTION[result.swappedWith];
+        const swappedKeyLabel = formatKeyCode(result.keybinds[result.swappedWith]);
+        setRebindNotice({
+          text: `Duplicate key swapped: ${actionLabel} → ${newKeyLabel} (${swappedLabel} moved to ${swappedKeyLabel})`,
+          swapped: true,
+        });
+      } else {
+        setRebindNotice({
+          text: `${actionLabel} bound to ${newKeyLabel}.`,
+          swapped: false,
+        });
+      }
+      setListeningAction(null);
+    };
+
+    window.addEventListener('keydown', handleCaptureKey, true);
+    return () => {
+      window.removeEventListener('keydown', handleCaptureKey, true);
+    };
+  }, [listeningAction]);
+
   const patch = <K extends keyof GameSettings>(key: K, val: GameSettings[K]) => {
     const next: GameSettings = { ...settings, [key]: val };
     if (key === 'shadowQuality') {
@@ -210,6 +282,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange
     onChange(next);
   };
 
+  const resetKeybinds = () => {
+    soundEngine.playUiClick();
+    setListeningAction(null);
+    onChange({
+      ...settings,
+      keybinds: { ...DEFAULT_KEYBINDS },
+    });
+    setRebindNotice({ text: 'All keybinds restored to tactical defaults.', swapped: false });
+  };
+
   const resetCurrentTab = () => {
     soundEngine.playUiClick();
     if (tab === 'mouse') {
@@ -218,6 +300,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange
         ...DEFAULT_MOUSE_SETTINGS,
         fov: DEFAULT_GRAPHICS_SETTINGS.fov,
       });
+    } else if (tab === 'keybinds') {
+      setListeningAction(null);
+      onChange({
+        ...settings,
+        keybinds: { ...DEFAULT_KEYBINDS },
+      });
+      setRebindNotice({ text: 'All keybinds restored to tactical defaults.', swapped: false });
     } else if (tab === 'controller') {
       onChange({ ...settings, ...DEFAULT_CONTROLLER_SETTINGS });
     } else if (tab === 'audio') {
@@ -235,7 +324,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange
 
   const resetAllSettings = () => {
     soundEngine.playUiClick();
-    onChange({ ...DEFAULT_SETTINGS });
+    setListeningAction(null);
+    setRebindNotice(null);
+    onChange({ ...DEFAULT_SETTINGS, keybinds: { ...DEFAULT_KEYBINDS } });
   };
 
   const handleTestSound = () => {
@@ -296,21 +387,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange
       className="tac-dialog-enter w-[min(52rem,calc(100vw-2rem))]"
       {...({ closedby: 'any' } as Record<string, string>)}
     >
-      <div className="tac-panel w-full rounded-md overflow-hidden flex flex-col max-h-[min(86dvh,780px)] text-slate-100">
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-white/10 bg-[#0b0f17]/80 shrink-0">
+      <div className="tac-panel w-full rounded-sm overflow-hidden flex flex-col max-h-[min(86dvh,780px)] text-[#e8e4da]">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-[rgba(214,205,184,0.14)] bg-[#141716] shrink-0">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded bg-amber-500/15 border border-amber-400/35 flex items-center justify-center">
-              <Sliders className="w-4 h-4 text-amber-400" />
+            <div className="w-8 h-8 rounded-sm bg-[#1a1e1b] border border-[#c98a2c]/45 flex items-center justify-center">
+              <Sliders className="w-4 h-4 text-[#c98a2c]" />
             </div>
             <div>
               <h1
                 id={titleId}
-                className="font-display text-2xl font-bold tracking-wider uppercase text-white leading-none"
+                className="font-display text-2xl font-bold tracking-wider uppercase text-[#e8e4da] leading-none"
               >
                 Tactical Settings
               </h1>
-              <p className="text-[11px] text-slate-400 mt-0.5">
+              <p className="text-[11px] text-[#8e948f] mt-0.5">
                 Changes apply live and save automatically
               </p>
             </div>
@@ -319,18 +409,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange
             type="button"
             onClick={requestClose}
             aria-label="Close Settings"
-            className="p-2 text-slate-400 hover:text-white hover:bg-white/10 rounded transition-colors cursor-pointer"
+            className="p-2 text-[#8e948f] hover:text-[#e8e4da] hover:bg-[#1a1e1b] rounded-sm transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* 5-Tab Bar (single non-wrapping row with keyboard arrow navigation) */}
         <div
           role="tablist"
           aria-label="Settings Categories"
           onKeyDown={handleTabKeyDown}
-          className="flex items-center gap-1 px-4 pt-2 border-b border-white/10 bg-[#0a0d14]/90 overflow-x-auto flex-nowrap shrink-0"
+          className="flex items-center gap-1 px-4 pt-2 border-b border-[rgba(214,205,184,0.14)] bg-[#0b0d0e] overflow-x-auto flex-nowrap shrink-0"
         >
           {TABS.map((t) => {
             const Icon = t.icon;
@@ -348,15 +437,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange
                 tabIndex={selected ? 0 : -1}
                 onClick={() => {
                   soundEngine.playUiClick();
+                  setListeningAction(null);
                   setTab(t.id);
                 }}
-                className={`tac-tab flex-none flex items-center gap-2 px-4 py-2.5 text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap rounded-t ${
+                data-testid={`settings-tab-${t.id}`}
+                className={`tac-tab flex-none flex items-center gap-2 px-4 py-2.5 text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap rounded-t-sm ${
                   selected
-                    ? 'text-amber-300 bg-white/[0.04]'
-                    : 'text-slate-400 hover:text-slate-100 hover:bg-white/[0.03]'
+                    ? 'text-[#c98a2c] bg-[#141716]'
+                    : 'text-[#8e948f] hover:text-[#e8e4da] hover:bg-[#141716]/60'
                 }`}
               >
-                <Icon className={`w-3.5 h-3.5 ${selected ? 'text-amber-400' : 'text-slate-500'}`} />
+                <Icon className={`w-3.5 h-3.5 ${selected ? 'text-[#c98a2c]' : 'text-[#8e948f]'}`} />
                 <span>{t.label}</span>
               </button>
             );
@@ -461,16 +552,47 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange
                 </div>
               </div>
 
-              <div className="pt-2 border-t border-white/10 space-y-2.5">
-                <SectionHeading title="Keyboard & Mouse Reference" />
+              <div className="pt-2 border-t border-[rgba(214,205,184,0.12)] space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <SectionHeading title="Active Keybind Summary" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playUiClick();
+                      setTab('keybinds');
+                    }}
+                    className="text-[11px] font-bold uppercase tracking-wider text-[#c98a2c] hover:text-[#e8e4da] transition-colors cursor-pointer"
+                  >
+                    Customize Keybinds →
+                  </button>
+                </div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {KEYBIND_REFERENCE.map((kb) => (
+                  {[
+                    {
+                      action: 'Move',
+                      key: `${formatKeyCode(settings.keybinds.moveForward)} ${formatKeyCode(settings.keybinds.moveLeft)} ${formatKeyCode(settings.keybinds.moveBack)} ${formatKeyCode(settings.keybinds.moveRight)}`,
+                    },
+                    { action: 'Sprint', key: formatKeyCode(settings.keybinds.sprint) },
+                    { action: 'Jump', key: formatKeyCode(settings.keybinds.jump) },
+                    { action: 'Crouch / Slide', key: formatKeyCode(settings.keybinds.crouchSlide) },
+                    { action: 'Fire / ADS', key: 'LMB / RMB' },
+                    { action: 'Reload', key: formatKeyCode(settings.keybinds.reload) },
+                    { action: 'Swap Weapon', key: formatKeyCode(settings.keybinds.swapWeapon) },
+                    {
+                      action: 'Lethal / Tactical',
+                      key: `${formatKeyCode(settings.keybinds.lethal)} / ${formatKeyCode(settings.keybinds.tactical)}`,
+                    },
+                    { action: 'Quick Melee', key: formatKeyCode(settings.keybinds.melee) },
+                    { action: 'Killstreak', key: formatKeyCode(settings.keybinds.killstreak) },
+                    { action: 'Interact / Defuse', key: formatKeyCode(settings.keybinds.interact) },
+                    { action: 'Scoreboard', key: formatKeyCode(settings.keybinds.scoreboard) },
+                  ].map((kb) => (
                     <div
                       key={kb.action}
-                      className="flex items-center justify-between gap-2 px-3 py-1.5 rounded bg-[#0c1018] border border-white/8 text-xs"
+                      className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-sm bg-[#0b0d0e] border border-[rgba(214,205,184,0.12)] text-xs"
                     >
-                      <span className="text-slate-400 truncate">{kb.action}</span>
-                      <kbd className="font-mono-num text-[11px] font-bold text-amber-300 bg-white/[0.06] border border-white/12 px-1.5 py-0.5 rounded shrink-0">
+                      <span className="text-[#8e948f] truncate">{kb.action}</span>
+                      <kbd className="font-mono-num text-[11px] font-bold text-[#c98a2c] bg-[#141716] border border-[rgba(214,205,184,0.16)] px-1.5 py-0.5 rounded-sm shrink-0">
                         {kb.key}
                       </kbd>
                     </div>
@@ -480,63 +602,172 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange
             </>
           )}
 
+          {/* TAB 2: KEYBINDS */}
+          {tab === 'keybinds' && (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-sm bg-[#0b0d0e] border border-[rgba(214,205,184,0.14)]">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold uppercase tracking-wider text-[#e8e4da]">
+                    Keyboard Controls Remapping
+                  </div>
+                  <p className="text-[11px] text-[#8e948f] mt-0.5">
+                    Click any key badge to rebind. Press <span className="text-[#c8b58a] font-mono-num">ESC</span> to cancel. Duplicate keys swap automatically.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-testid="reset-keybinds-btn"
+                  onClick={resetKeybinds}
+                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-[#e8e4da] bg-[#1a1e1b] hover:bg-[#242a25] border border-[rgba(214,205,184,0.2)] rounded-sm transition-colors cursor-pointer shrink-0"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 text-[#c98a2c]" />
+                  Reset Keybinds
+                </button>
+              </div>
+
+              {listeningAction && (
+                <div
+                  data-testid="keybind-listening-banner"
+                  className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-sm bg-[#c98a2c]/15 border border-[#c98a2c]/60 text-xs text-[#e8e4da]"
+                >
+                  <span>
+                    Listening for <strong className="text-[#c98a2c]">{KEYBIND_LABEL_BY_ACTION[listeningAction]}</strong> — press any key…
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setListeningAction(null)}
+                    className="text-[11px] font-mono-num uppercase text-[#c8b58a] hover:text-[#e8e4da] underline cursor-pointer"
+                  >
+                    Cancel (Esc)
+                  </button>
+                </div>
+              )}
+
+              {!listeningAction && rebindNotice && (
+                <div
+                  data-testid="keybind-notice"
+                  className={`flex items-center gap-2 px-3.5 py-2 rounded-sm border text-xs ${
+                    rebindNotice.swapped
+                      ? 'bg-[#c98a2c]/12 border-[#c98a2c]/45 text-[#e8e4da]'
+                      : 'bg-[#1a1e1b] border-[#5a6b4c]/55 text-[#c8b58a]'
+                  }`}
+                >
+                  {rebindNotice.swapped && <AlertTriangle className="w-3.5 h-3.5 text-[#c98a2c] shrink-0" />}
+                  <span>{rebindNotice.text}</span>
+                </div>
+              )}
+
+              <div className="space-y-4">
+                {KEYBIND_CATEGORIES.map((category) => {
+                  const items = KEYBIND_ACTION_META.filter((m) => m.category === category);
+                  return (
+                    <div key={category} className="space-y-2">
+                      <SectionHeading title={category} />
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {items.map((item) => {
+                          const isListening = listeningAction === item.action;
+                          const boundCode = (settings.keybinds ?? DEFAULT_KEYBINDS)[item.action];
+                          const isCustom = boundCode !== DEFAULT_KEYBINDS[item.action];
+                          return (
+                            <div
+                              key={item.action}
+                              className={`flex items-center justify-between gap-3 px-3.5 py-2 rounded-sm border transition-colors ${
+                                isListening
+                                  ? 'bg-[#1a1e1b] border-[#c98a2c]'
+                                  : 'bg-[#0b0d0e] border-[rgba(214,205,184,0.12)] hover:border-[rgba(214,205,184,0.25)]'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="text-xs font-medium text-[#e8e4da] truncate">
+                                  {item.label}
+                                </div>
+                                {isCustom && !isListening && (
+                                  <div className="text-[10px] font-mono-num text-[#8e948f]">
+                                    Default: {formatKeyCode(DEFAULT_KEYBINDS[item.action])}
+                                  </div>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                data-testid={`keybind-btn-${item.action}`}
+                                onClick={() => {
+                                  soundEngine.playUiClick();
+                                  setRebindNotice(null);
+                                  setListeningAction((prev) => (prev === item.action ? null : item.action));
+                                }}
+                                className={`min-w-[84px] px-2.5 py-1.5 rounded-sm border font-mono-num text-[11px] font-bold uppercase tracking-wider text-center transition-colors cursor-pointer shrink-0 ${
+                                  isListening
+                                    ? 'bg-[#c98a2c] border-[#e8e4da] text-[#0b0d0e] animate-pulse'
+                                    : isCustom
+                                    ? 'bg-[#1a1e1b] border-[#c98a2c]/70 text-[#c98a2c] hover:bg-[#232824]'
+                                    : 'bg-[#141716] border-[rgba(214,205,184,0.2)] text-[#e8e4da] hover:border-[#c98a2c]/60 hover:text-[#c98a2c]'
+                                }`}
+                              >
+                                {isListening ? 'Press any key…' : formatKeyCode(boundCode)}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
           {/* TAB 2: CONTROLLER */}
           {tab === 'controller' && (
             <>
-              {/* Live Controller Detection Pill */}
-              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded bg-[#0c1018] border border-white/10">
+              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-sm bg-[#0b0d0e] border border-[rgba(214,205,184,0.14)]">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <span
                     className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                      controllerStatus.connected
-                        ? 'bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.75)]'
-                        : 'bg-slate-600'
+                      controllerStatus.connected ? 'bg-[#8ca478]' : 'bg-[#8e948f]/40'
                     }`}
                   />
                   <div className="min-w-0">
-                    <div className="text-xs font-bold uppercase tracking-wider text-white flex items-center gap-2">
+                    <div className="text-xs font-bold uppercase tracking-wider text-[#e8e4da] flex items-center gap-2">
                       <span>{controllerBadgeText}</span>
                       {controllerStatus.connected && (
-                        <span className="px-1.5 py-0.5 text-[10px] font-mono-num rounded bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">
-                          LIVE
-                        </span>
+                        <span className="text-[10px] font-mono-num text-[#8ca478]">· LIVE</span>
                       )}
                     </div>
-                    <p className="text-[11px] text-slate-400 truncate">
+                    <p className="text-[11px] text-[#8e948f] truncate">
                       {controllerStatus.connected
                         ? controllerStatus.controllerName
                         : 'Connect an Xbox or PlayStation controller and press any button to activate.'}
                     </p>
                   </div>
                 </div>
-                <span className="text-[11px] font-mono-num text-slate-400 uppercase">
+                <span className="text-[11px] font-mono-num text-[#8e948f] uppercase">
                   HTML5 Gamepad API
                 </span>
               </div>
 
               {controllerDiag.connected && (
-                <div className="px-3.5 py-2.5 rounded bg-[#0a0f17] border border-emerald-400/20 font-mono-num text-[11px] text-slate-300 space-y-1">
+                <div className="px-3.5 py-2.5 rounded-sm bg-[#0b0d0e] border border-[#5a6b4c]/50 font-mono-num text-[11px] text-[#c8b58a] space-y-1">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-emerald-300 font-bold uppercase tracking-wider">Live Input Tester</span>
-                    <span className="text-slate-400">
-                      Mapping: <strong className="text-white">{controllerDiag.mapping}</strong>
+                    <span className="text-[#8ca478] font-bold uppercase tracking-wider">Live Input Tester</span>
+                    <span className="text-[#8e948f]">
+                      Mapping: <strong className="text-[#e8e4da]">{controllerDiag.mapping}</strong>
                     </span>
                   </div>
-                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-slate-400">
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-[#8e948f]">
                     <span>
-                      LT/L2: <strong className="text-amber-300">{controllerDiag.ltValue.toFixed(2)}</strong>
+                      LT/L2: <strong className="text-[#c98a2c]">{controllerDiag.ltValue.toFixed(2)}</strong>
                     </span>
                     <span>
-                      RT/R2: <strong className="text-amber-300">{controllerDiag.rtValue.toFixed(2)}</strong>
+                      RT/R2: <strong className="text-[#c98a2c]">{controllerDiag.rtValue.toFixed(2)}</strong>
                     </span>
                     <span>
                       Buttons:{' '}
-                      <strong className="text-sky-300">
+                      <strong className="text-[#e8e4da]">
                         {controllerDiag.pressedButtons.length > 0 ? controllerDiag.pressedButtons.join(', ') : 'none'}
                       </strong>
                     </span>
                   </div>
-                  <div className="text-slate-500 truncate">
+                  <div className="text-[#8e948f] truncate">
                     Axes: [{controllerDiag.axes.join(', ')}]
                   </div>
                 </div>
@@ -597,17 +828,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange
                           soundEngine.playUiClick();
                           patch('controllerCurve', c.value);
                         }}
-                        className={`text-left px-3.5 py-2.5 rounded border transition-colors cursor-pointer ${
+                        className={`text-left px-3.5 py-2.5 rounded-sm border transition-colors cursor-pointer ${
                           active
-                            ? 'bg-amber-500/15 border-amber-400 text-white'
-                            : 'bg-[#0d121b] border-white/10 text-slate-300 hover:border-white/25'
+                            ? 'bg-[#1a1e1b] border-[#c98a2c] text-[#e8e4da]'
+                            : 'bg-[#0b0d0e] border-[rgba(214,205,184,0.12)] text-[#c8b58a] hover:border-[rgba(214,205,184,0.28)]'
                         }`}
                       >
                         <div className="text-xs font-bold uppercase tracking-wider flex items-center justify-between">
                           <span>{c.label}</span>
-                          {active && <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />}
+                          {active && <span className="w-1.5 h-1.5 rounded-full bg-[#c98a2c]" />}
                         </div>
-                        <p className="text-[11px] text-slate-400 mt-1 leading-snug">{c.desc}</p>
+                        <p className="text-[11px] text-[#8e948f] mt-1 leading-snug">{c.desc}</p>
                       </button>
                     );
                   })}
@@ -683,28 +914,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange
                           soundEngine.playUiClick();
                           patch('controllerLayout', opt.value);
                         }}
-                        className={`text-left px-3.5 py-2.5 rounded border transition-colors cursor-pointer ${
+                        className={`text-left px-3.5 py-2.5 rounded-sm border transition-colors cursor-pointer ${
                           active
-                            ? 'bg-amber-500/15 border-amber-400 text-white'
-                            : 'bg-[#0d121b] border-white/10 text-slate-300 hover:border-white/25'
+                            ? 'bg-[#1a1e1b] border-[#c98a2c] text-[#e8e4da]'
+                            : 'bg-[#0b0d0e] border-[rgba(214,205,184,0.12)] text-[#c8b58a] hover:border-[rgba(214,205,184,0.28)]'
                         }`}
                       >
                         <div className="text-xs font-bold uppercase tracking-wider">{opt.label}</div>
-                        <div className="text-[11px] text-slate-400 mt-0.5">{opt.desc}</div>
+                        <div className="text-[11px] text-[#8e948f] mt-0.5">{opt.desc}</div>
                       </button>
                     );
                   })}
                 </div>
 
-                {/* Live Button Map Summary */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
                   {controllerBindings.map((b) => (
                     <div
                       key={b.action}
-                      className="flex items-center justify-between gap-2 px-3 py-1.5 rounded bg-[#0c1018] border border-white/8 text-xs"
+                      className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-sm bg-[#0b0d0e] border border-[rgba(214,205,184,0.12)] text-xs"
                     >
-                      <span className="text-slate-400 truncate">{b.label}</span>
-                      <span className="font-mono-num text-[11px] font-bold text-sky-300 bg-sky-500/12 border border-sky-400/25 px-2 py-0.5 rounded shrink-0">
+                      <span className="text-[#8e948f] truncate">{b.label}</span>
+                      <span className="font-mono-num text-[11px] font-bold text-[#c98a2c] bg-[#141716] border border-[rgba(214,205,184,0.16)] px-2 py-0.5 rounded-sm shrink-0">
                         {b.glyph}
                       </span>
                     </div>
@@ -717,20 +947,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange
           {/* TAB 3: AUDIO */}
           {tab === 'audio' && (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded bg-[#0c1018] border border-white/10">
+              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-sm bg-[#0b0d0e] border border-[rgba(214,205,184,0.14)]">
                 <div>
-                  <div className="text-sm font-semibold text-white">Audio Calibration Check</div>
-                  <p className="text-xs text-slate-400">
+                  <div className="text-sm font-semibold text-[#e8e4da]">Audio Calibration Check</div>
+                  <p className="text-xs text-[#8e948f]">
                     Plays a brief footstep, rifle crack, hitmarker ping, and radio chime through your active mix.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={handleTestSound}
-                  className={`flex items-center gap-2 px-4 py-2 text-xs font-bold uppercase tracking-wider rounded transition-colors cursor-pointer shrink-0 ${
+                  className={`flex items-center gap-2 px-4 py-2 text-xs font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer shrink-0 ${
                     testingAudio
-                      ? 'bg-emerald-500 text-[#0b0d10]'
-                      : 'bg-amber-500 hover:bg-amber-400 text-[#0b0d10]'
+                      ? 'bg-[#5a6b4c] text-[#e8e4da]'
+                      : 'bg-[#c98a2c] hover:bg-[#d89b3c] text-[#0b0d0e]'
                   }`}
                 >
                   <Play className="w-3.5 h-3.5 fill-current" />
@@ -738,13 +968,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange
                 </button>
               </div>
 
-              <div className="px-4 py-3 rounded bg-[#0c1018] border border-white/10 space-y-2">
+              <div className="px-4 py-3 rounded-sm bg-[#0b0d0e] border border-[rgba(214,205,184,0.14)] space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <label htmlFor="set-audio-output" className="text-xs font-bold uppercase tracking-wider text-white">
+                    <label htmlFor="set-audio-output" className="text-xs font-bold uppercase tracking-wider text-[#e8e4da]">
                       Audio Output Device
                     </label>
-                    <p className="text-[11px] text-slate-400">
+                    <p className="text-[11px] text-[#8e948f]">
                       Select Bluetooth headphones, wired headset, or device speakers (Chrome / Edge / ChromeOS).
                     </p>
                   </div>
@@ -754,7 +984,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange
                       soundEngine.playUiClick();
                       refreshAudioDevices();
                     }}
-                    className="px-2.5 py-1 text-[11px] font-semibold text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-400/30 rounded cursor-pointer shrink-0"
+                    className="px-2.5 py-1 text-[11px] font-semibold text-[#c98a2c] bg-[#141716] hover:bg-[#1a1e1b] border border-[#c98a2c]/40 rounded-sm cursor-pointer shrink-0"
                   >
                     Scan Devices
                   </button>
@@ -768,7 +998,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange
                     patch('audioOutputDeviceId', id);
                     void soundEngine.setOutputDevice(id);
                   }}
-                  className="w-full px-3 py-2 text-xs bg-[#111723] border border-white/15 rounded text-slate-100 focus:outline-none focus:border-amber-400"
+                  className="w-full px-3 py-2 text-xs bg-[#141716] border border-[rgba(214,205,184,0.16)] rounded-sm text-[#e8e4da] focus:outline-none focus:border-[#c98a2c]"
                 >
                   <option value="">System Default (Auto BT / Wired / Speakers)</option>
                   {audioDevices
@@ -871,17 +1101,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange
                           soundEngine.playUiClick();
                           patch('audioMixPreset', mix.value);
                         }}
-                        className={`text-left px-3.5 py-2.5 rounded border transition-colors cursor-pointer ${
+                        className={`text-left px-3.5 py-2.5 rounded-sm border transition-colors cursor-pointer ${
                           active
-                            ? 'bg-amber-500/15 border-amber-400 text-white'
-                            : 'bg-[#0d121b] border-white/10 text-slate-300 hover:border-white/25'
+                            ? 'bg-[#1a1e1b] border-[#c98a2c] text-[#e8e4da]'
+                            : 'bg-[#0b0d0e] border-[rgba(214,205,184,0.12)] text-[#c8b58a] hover:border-[rgba(214,205,184,0.28)]'
                         }`}
                       >
                         <div className="text-xs font-bold uppercase tracking-wider flex items-center justify-between">
                           <span>{mix.label}</span>
-                          {active && <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />}
+                          {active && <span className="w-1.5 h-1.5 rounded-full bg-[#c98a2c]" />}
                         </div>
-                        <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">{mix.desc}</p>
+                        <p className="text-[11px] text-[#8e948f] mt-0.5 leading-snug">{mix.desc}</p>
                       </button>
                     );
                   })}
@@ -922,21 +1152,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange
                           soundEngine.playUiClick();
                           patch('shadowQuality', opt.value);
                         }}
-                        className={`px-3 py-2.5 rounded border text-center transition-colors cursor-pointer ${
+                        className={`px-3 py-2.5 rounded-sm border text-center transition-colors cursor-pointer ${
                           active
-                            ? 'bg-amber-500/15 border-amber-400 text-white'
-                            : 'bg-[#0d121b] border-white/10 text-slate-300 hover:border-white/25'
+                            ? 'bg-[#1a1e1b] border-[#c98a2c] text-[#e8e4da]'
+                            : 'bg-[#0b0d0e] border-[rgba(214,205,184,0.12)] text-[#c8b58a] hover:border-[rgba(214,205,184,0.28)]'
                         }`}
                       >
                         <div className="text-xs font-bold uppercase tracking-wider">{opt.label}</div>
-                        <div className="text-[10px] font-mono-num text-slate-400 mt-0.5">{opt.detail}</div>
+                        <div className="text-[10px] font-mono-num text-[#8e948f] mt-0.5">{opt.detail}</div>
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              <div className="pt-2 border-t border-white/10 space-y-3.5">
+              <div className="pt-2 border-t border-[rgba(214,205,184,0.12)] space-y-3.5">
                 <ToggleRow
                   id="set-dyn-light"
                   label="Dynamic Lighting"
@@ -961,16 +1191,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange
 
                 <div className="flex items-center justify-between gap-4 pt-1">
                   <div>
-                    <label htmlFor="set-fps-cap" className="text-sm font-medium text-slate-200">
+                    <label htmlFor="set-fps-cap" className="text-sm font-medium text-[#e8e4da]">
                       Frame Rate Cap
                     </label>
-                    <p className="text-xs text-slate-400">Limit maximum render framerate to save power or match refresh rate.</p>
+                    <p className="text-xs text-[#8e948f]">Limit maximum render framerate to save power or match refresh rate.</p>
                   </div>
                   <select
                     id="set-fps-cap"
                     value={settings.fpsCap}
                     onChange={(e) => patch('fpsCap', Number(e.target.value))}
-                    className="bg-[#151c29] border border-white/15 rounded px-3 py-2 text-xs font-mono-num text-white focus:outline-none focus:border-amber-400 cursor-pointer"
+                    className="bg-[#141716] border border-[rgba(214,205,184,0.18)] rounded-sm px-3 py-2 text-xs font-mono-num text-[#e8e4da] focus:outline-none focus:border-[#c98a2c] cursor-pointer"
                   >
                     <option value={0}>Uncapped</option>
                     <option value={30}>30 FPS</option>
@@ -1038,21 +1268,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange
                           soundEngine.playUiClick();
                           patch('botDifficulty', opt.id);
                         }}
-                        className={`px-3 py-2.5 rounded border text-center transition-colors cursor-pointer ${
+                        className={`px-3 py-2.5 rounded-sm border text-center transition-colors cursor-pointer ${
                           active
-                            ? 'bg-amber-500/15 border-amber-400 text-white'
-                            : 'bg-[#0d121b] border-white/10 text-slate-300 hover:border-white/25'
+                            ? 'bg-[#1a1e1b] border-[#c98a2c] text-[#e8e4da]'
+                            : 'bg-[#0b0d0e] border-[rgba(214,205,184,0.12)] text-[#c8b58a] hover:border-[rgba(214,205,184,0.28)]'
                         }`}
                       >
                         <div className="text-xs font-bold uppercase tracking-wider">{opt.label}</div>
-                        <div className="text-[10px] font-mono-num text-slate-400 mt-0.5">{opt.detail}</div>
+                        <div className="text-[10px] font-mono-num text-[#8e948f] mt-0.5">{opt.detail}</div>
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              <div className="pt-3 border-t border-white/10">
+              <div className="pt-3 border-t border-[rgba(214,205,184,0.12)]">
                 <SliderRow
                   id="set-screen-shake"
                   label="Screen Shake & Weapon Bob"
@@ -1070,20 +1300,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange
         </div>
 
         {/* Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3.5 border-t border-white/10 bg-[#0a0d14]/90 shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3.5 border-t border-[rgba(214,205,184,0.14)] bg-[#141716] shrink-0">
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={resetCurrentTab}
-              className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:text-white bg-[#151b27] hover:bg-[#1e2637] border border-white/12 rounded transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#e8e4da] bg-[#1a1e1b] hover:bg-[#242a25] border border-[rgba(214,205,184,0.16)] rounded-sm transition-colors cursor-pointer"
             >
-              <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
+              <RotateCcw className="w-3.5 h-3.5 text-[#c98a2c]" />
               Reset {activeTabMeta.shortLabel} Defaults
             </button>
             <button
               type="button"
               onClick={resetAllSettings}
-              className="px-3.5 py-2 text-xs font-semibold text-slate-400 hover:text-red-300 border border-white/10 hover:border-red-400/35 rounded transition-colors cursor-pointer"
+              className="px-3.5 py-2 text-xs font-semibold text-[#8e948f] hover:text-[#d46255] border border-[rgba(214,205,184,0.14)] hover:border-[#b83a2d]/50 rounded-sm transition-colors cursor-pointer"
             >
               Reset All
             </button>
@@ -1091,7 +1321,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange
           <button
             type="button"
             onClick={requestClose}
-            className="px-6 py-2 text-xs font-bold uppercase tracking-wider bg-amber-500 hover:bg-amber-400 text-[#0b0d10] rounded transition-colors cursor-pointer"
+            className="px-6 py-2 text-xs font-bold uppercase tracking-wider bg-[#c98a2c] hover:bg-[#d89b3c] text-[#0b0d0e] rounded-sm transition-colors cursor-pointer"
           >
             Done
           </button>
@@ -1102,7 +1332,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange
 };
 
 const SectionHeading: React.FC<{ title: string }> = ({ title }) => (
-  <h2 className="font-display text-sm font-bold uppercase tracking-widest text-amber-400/90">
+  <h2 className="font-display text-sm font-bold uppercase tracking-widest text-[#c98a2c]">
     {title}
   </h2>
 );
@@ -1142,12 +1372,12 @@ const SliderRow: React.FC<SliderRowProps> = ({
     <div className={`flex flex-col gap-1 ${disabled ? 'opacity-50' : ''}`}>
       <div className="flex items-baseline justify-between gap-2">
         <div className="min-w-0">
-          <label htmlFor={id} className="text-sm font-medium text-slate-200 block">
+          <label htmlFor={id} className="text-sm font-medium text-[#e8e4da] block">
             {label}
           </label>
-          {hint && <span className="text-[11px] text-slate-400 block">{hint}</span>}
+          {hint && <span className="text-[11px] text-[#8e948f] block">{hint}</span>}
         </div>
-        <span className="text-xs font-mono-num font-bold text-amber-400 shrink-0">{valueText}</span>
+        <span className="text-xs font-mono-num font-bold text-[#c98a2c] shrink-0">{valueText}</span>
       </div>
       <input
         id={id}
@@ -1176,10 +1406,10 @@ interface ToggleRowProps {
 const ToggleRow: React.FC<ToggleRowProps> = ({ id, label, desc, checked, onChange }) => (
   <div className="flex items-center justify-between gap-4">
     <div className="min-w-0">
-      <label htmlFor={id} className="text-sm font-medium text-slate-200 block cursor-pointer">
+      <label htmlFor={id} className="text-sm font-medium text-[#e8e4da] block cursor-pointer">
         {label}
       </label>
-      <p className="text-xs text-slate-400">{desc}</p>
+      <p className="text-xs text-[#8e948f]">{desc}</p>
     </div>
     <button
       id={id}
@@ -1190,14 +1420,14 @@ const ToggleRow: React.FC<ToggleRowProps> = ({ id, label, desc, checked, onChang
         soundEngine.playUiClick();
         onChange(!checked);
       }}
-      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 ${
+      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c98a2c] ${
         checked
-          ? 'bg-amber-500 border-amber-400'
-          : 'bg-[#1a2130] border-white/15'
+          ? 'bg-[#c98a2c] border-[#c8b58a]'
+          : 'bg-[#0b0d0e] border-[rgba(214,205,184,0.2)]'
       }`}
     >
       <span
-        className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+        className={`inline-block h-4 w-4 rounded-full bg-[#e8e4da] shadow transition-transform ${
           checked ? 'translate-x-5.5' : 'translate-x-1'
         }`}
       />
@@ -1212,9 +1442,9 @@ interface SegmentedModeRowProps {
 }
 
 const SegmentedModeRow: React.FC<SegmentedModeRowProps> = ({ label, value, onChange }) => (
-  <div className="flex flex-col gap-1.5 p-3 rounded bg-[#0c1018] border border-white/10">
-    <span className="text-xs font-semibold text-slate-200">{label}</span>
-    <div className="grid grid-cols-2 gap-1 bg-[#141a26] p-0.5 rounded border border-white/10">
+  <div className="flex flex-col gap-1.5 p-3 rounded-sm bg-[#0b0d0e] border border-[rgba(214,205,184,0.12)]">
+    <span className="text-xs font-semibold text-[#e8e4da]">{label}</span>
+    <div className="grid grid-cols-2 gap-1 bg-[#141716] p-0.5 rounded-sm border border-[rgba(214,205,184,0.12)]">
       {(['hold', 'toggle'] as const).map((mode) => {
         const active = value === mode;
         return (
@@ -1226,10 +1456,10 @@ const SegmentedModeRow: React.FC<SegmentedModeRowProps> = ({ label, value, onCha
               soundEngine.playUiClick();
               onChange(mode);
             }}
-            className={`py-1.5 text-[11px] font-bold uppercase tracking-wider rounded transition-colors cursor-pointer ${
+            className={`py-1.5 text-[11px] font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer ${
               active
-                ? 'bg-amber-500 text-[#0b0d10]'
-                : 'text-slate-400 hover:text-white'
+                ? 'bg-[#c98a2c] text-[#0b0d0e]'
+                : 'text-[#8e948f] hover:text-[#e8e4da]'
             }`}
           >
             {mode}

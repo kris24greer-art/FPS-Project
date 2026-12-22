@@ -434,6 +434,26 @@ export interface ControllerSettings {
   controllerInvertY: boolean;
 }
 
+export type KeybindAction =
+  | 'moveForward'
+  | 'moveBack'
+  | 'moveLeft'
+  | 'moveRight'
+  | 'jump'
+  | 'crouchSlide'
+  | 'sprint'
+  | 'reload'
+  | 'swapWeapon'
+  | 'melee'
+  | 'lethal'
+  | 'tactical'
+  | 'killstreak'
+  | 'inspect'
+  | 'interact'
+  | 'scoreboard';
+
+export type KeybindMap = Record<KeybindAction, string>;
+
 export interface GameplaySettings {
   showHitMarkers: boolean;
   showKillFeed: boolean;
@@ -448,7 +468,9 @@ export interface GameSettings
     AudioSettings,
     MouseSettings,
     ControllerSettings,
-    GameplaySettings {}
+    GameplaySettings {
+  keybinds: KeybindMap;
+}
 
 export interface CareerStats {
   kills: number;
@@ -537,6 +559,88 @@ export interface MinimapBlip {
   isLocal: boolean;
   isFiring: boolean;
   alive: boolean;
+  isBoss?: 'hvt' | 'juggernaut';
+}
+
+export type CampaignObjectiveType =
+  | 'eliminate'
+  | 'waves'
+  | 'defuse'
+  | 'hvt'
+  | 'hardpoint'
+  | 'sniper'
+  | 'finale';
+
+export interface CampaignBossSpec {
+  kind: 'hvt' | 'juggernaut';
+  name: string;
+  maxHealth: number;
+  weaponId: string;
+}
+
+export interface CampaignMissionDef {
+  id: string;
+  number: number; // 1..10
+  code: string; // e.g. 'M01'
+  title: string;
+  operationSubtitle: string;
+  mapId: string;
+  objectiveType: CampaignObjectiveType;
+  objectiveSummary: string;
+  briefing: string;
+  radioIntro: string;
+  targetKills: number;
+  waveCounts?: number[]; // e.g. [5, 5] for M02
+  timeLimitSec: number; // mission or defuse timer
+  hardpointGoalSec?: number; // e.g. 60s for M08
+  headshotBonusSec?: number; // e.g. +5s for M09
+  headshotBonusXp?: number;
+  boss?: CampaignBossSpec;
+  botDifficulty: BotDifficulty;
+  enemyWeaponPool?: string[];
+  assignedPrimaryId: string;
+  assignedAttachments?: Partial<WeaponAttachments>;
+  assignedSecondaryId: string;
+  xpReward: number; // 500..1500
+  parTimeSec: number; // target time for 3-star rating
+}
+
+export interface CampaignMissionProgress {
+  completed: boolean;
+  stars: 0 | 1 | 2 | 3;
+  bestTimeSec: number | null;
+}
+
+export interface CampaignSaveData {
+  unlockedMissionIndex: number; // 0..9 (highest sequentially unlocked index)
+  unlockAllMissions: boolean;
+  missions: Record<string, CampaignMissionProgress>;
+}
+
+export interface CampaignHudState {
+  missionId: string;
+  missionNumber: number;
+  missionCode: string;
+  missionTitle: string;
+  stageLabel: string;
+  objectiveText: string;
+  currentCount: number;
+  targetCount: number;
+  timerSec: number | null;
+  bossName: string | null;
+  bossKind: 'hvt' | 'juggernaut' | null;
+  bossHp: number;
+  bossMaxHp: number;
+  radioBannerText: string | null;
+  radioBannerAlpha: number;
+  status: 'active' | 'accomplished' | 'failed';
+  starsEarned: 0 | 1 | 2 | 3;
+  xpAwarded: number;
+  clearTimeSec: number;
+  accuracyPct: number;
+  deaths: number;
+  hasNextMission: boolean;
+  failReason?: string;
 }
 
 export interface HudSnapshot {
@@ -620,6 +724,16 @@ export interface HudSnapshot {
   matchOver: boolean;
   winner: TeamId | 'draw' | string | null;
   matchXpSummary: MatchXpBreakdown | null;
+  // Story Campaign state (null in multiplayer / private matches)
+  campaign: CampaignHudState | null;
 }
 
-export type AppScreen = 'title' | 'lobby' | 'armory' | 'barracks' | 'playing' | 'paused' | 'gameover';
+export type AppScreen =
+  | 'title'
+  | 'campaign'
+  | 'lobby'
+  | 'armory'
+  | 'barracks'
+  | 'playing'
+  | 'paused'
+  | 'gameover';

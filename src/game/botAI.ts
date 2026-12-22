@@ -105,6 +105,8 @@ export interface BotEntity {
   walkPhase: number;
   hitFlashTimer: number;
   flashBlindTimer: number;
+  isBoss?: 'hvt' | 'juggernaut';
+  bossLabel?: string;
 }
 
 const BOT_CALLSIGNS = [
@@ -132,22 +134,34 @@ const ARCHETYPE_WEAPONS: Record<BotArchetype, string[]> = {
   overwatch: ['sr_l96', 'sr_inter', 'sr_barrett', 'mr_mk14', 'mr_spr208', 'ar_m16_legacy', 'mr_kar98'],
 };
 
+export interface CreateBotOverrides {
+  name?: string;
+  weaponId?: string;
+  archetype?: BotArchetype;
+  isBoss?: 'hvt' | 'juggernaut';
+  bossLabel?: string;
+}
+
 export function createBotEntity(
   index: number,
   team: TeamId,
   spawn: { x: number; y: number; z: number; yaw: number },
   maxHealth = 100,
+  overrides?: CreateBotOverrides,
 ): BotEntity {
   const archetypes: BotArchetype[] = ['rusher', 'anchor', 'overwatch'];
-  const archetype = archetypes[index % archetypes.length];
+  const archetype = overrides?.archetype ?? archetypes[index % archetypes.length];
   const weaponPool = ARCHETYPE_WEAPONS[archetype];
   const pickIdx = (Math.floor(index / archetypes.length) + index * 2) % weaponPool.length;
-  const weaponId = weaponPool[pickIdx];
+  const weaponId =
+    overrides?.weaponId && WEAPON_BY_ID[overrides.weaponId]
+      ? overrides.weaponId
+      : weaponPool[pickIdx];
   const weapon = WEAPON_BY_ID[weaponId];
 
   return {
-    id: `bot-${index}-${team}`,
-    name: `${BOT_CALLSIGNS[index % BOT_CALLSIGNS.length]}-${index + 1}`,
+    id: overrides?.isBoss ? `boss-${overrides.isBoss}-${index}` : `bot-${index}-${team}`,
+    name: overrides?.name ?? `${BOT_CALLSIGNS[index % BOT_CALLSIGNS.length]}-${index + 1}`,
     team,
     archetype,
     weaponId,
@@ -186,6 +200,8 @@ export function createBotEntity(
     walkPhase: 0,
     hitFlashTimer: 0,
     flashBlindTimer: 0,
+    isBoss: overrides?.isBoss,
+    bossLabel: overrides?.bossLabel,
   };
 }
 

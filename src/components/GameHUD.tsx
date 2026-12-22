@@ -1,13 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ChevronRight,
   Crosshair,
   Eye,
+  FileText,
   Pause,
   Plane,
   Radio,
   RotateCcw,
   Settings,
+  ShieldAlert,
+  Skull,
   Sparkles,
+  Star,
   Volume2,
   VolumeX,
   Zap,
@@ -24,6 +29,7 @@ import {
 } from '../types/game';
 import { GameOverModal } from './GameOverModal';
 import { InputGlyph, PrestigeBadge } from './PrestigeEmblem';
+import { DEFAULT_KEYBINDS, formatKeyCode } from '../utils/storage';
 
 export type TouchActionName =
   | 'jump'
@@ -50,6 +56,9 @@ interface GameHUDProps {
   onResume: () => void;
   onRestart: () => void;
   onNextMap: () => void;
+  onRetryCampaign?: () => void;
+  onNextCampaignMission?: () => void;
+  onOpenCampaignDossier?: () => void;
   onOpenSettings: () => void;
   onOpenBarracks: () => void;
   onSwitchLoadout: (idx: number) => void;
@@ -90,6 +99,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onResume,
   onRestart,
   onNextMap,
+  onRetryCampaign,
+  onNextCampaignMission,
+  onOpenCampaignDossier,
   onOpenSettings,
   onOpenBarracks,
   onSwitchLoadout,
@@ -105,7 +117,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const [ghostHealth, setGhostHealth] = useState(hud.health);
   const [isTouchDevice, setIsTouchDevice] = useState<boolean>(() => detectTouchDevice());
 
-  // Track coarse pointer media query changes (e.g. tablet docking or responsive emulation)
   useEffect(() => {
     const mq = window.matchMedia?.('(pointer: coarse)');
     const update = () => setIsTouchDevice(detectTouchDevice());
@@ -114,7 +125,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     return () => mq?.removeEventListener?.('change', update);
   }, []);
 
-  // Delayed trailing damage ghost bar
   useEffect(() => {
     if (hud.health >= ghostHealth) {
       setGhostHealth(hud.health);
@@ -124,18 +134,20 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     return () => window.clearTimeout(timer);
   }, [hud.health, ghostHealth]);
 
-  // Tab scoreboard hold listener + quick mute
+  const keybinds = settings.keybinds ?? DEFAULT_KEYBINDS;
+
   useEffect(() => {
+    const scoreCode = keybinds.scoreboard || 'Tab';
     const down = (e: KeyboardEvent) => {
-      if (e.code === 'Tab') {
+      if (e.code === scoreCode) {
         e.preventDefault();
         setShowScoreboard(true);
-      } else if (e.code === 'KeyM' && !isPaused) {
+      } else if (e.code === 'KeyM' && !isPaused && scoreCode !== 'KeyM') {
         onToggleMute();
       }
     };
     const up = (e: KeyboardEvent) => {
-      if (e.code === 'Tab') setShowScoreboard(false);
+      if (e.code === scoreCode) setShowScoreboard(false);
     };
     window.addEventListener('keydown', down);
     window.addEventListener('keyup', up);
@@ -143,9 +155,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
     };
-  }, [isPaused, onToggleMute]);
+  }, [isPaused, onToggleMute, keybinds.scoreboard]);
 
   const modeDef = GAME_MODE_MAP[hud.modeId];
+  const campaign = hud.campaign;
   const maxHp = Math.max(1, hud.maxHealth || 100);
   const hpPct = Math.max(0, Math.min(100, (hud.health / maxHp) * 100));
   const ghostHpPct = Math.max(0, Math.min(100, (ghostHealth / maxHp) * 100));
@@ -162,6 +175,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
   const ks = hud.killstreaks;
   const activeMedal = hud.medals && hud.medals.length > 0 ? hud.medals[0] : null;
+  const campaignProgressPct =
+    campaign && campaign.targetCount > 0
+      ? Math.max(0, Math.min(100, (campaign.currentCount / campaign.targetCount) * 100))
+      : 0;
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none select-none overflow-hidden">
@@ -171,7 +188,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           className="fixed inset-0 pointer-events-none"
           style={{
             background:
-              'radial-gradient(circle at center, transparent 52%, rgba(185, 28, 28, 0.48) 100%)',
+              'radial-gradient(circle at center, transparent 52%, rgba(184, 58, 45, 0.5) 100%)',
           }}
         />
       )}
@@ -179,7 +196,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* Flashbang whiteout */}
       {hud.flashAlpha > 0.02 && (
         <div
-          className="fixed inset-0 bg-white pointer-events-none"
+          className="fixed inset-0 bg-[#e8e4da] pointer-events-none"
           style={{ opacity: Math.min(0.95, hud.flashAlpha) }}
         />
       )}
@@ -187,30 +204,30 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* Center Crosshair, Hitmarker, Floating Damage & Directional Damage Arc */}
       {hud.alive && !isPaused && !hud.matchOver && (
         <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none">
-          {/* Dynamic or Static Crosshair (fades cleanly during ADS for optic view) */}
-          {hud.adsFactor < 0.72 && (
-            <div style={{ opacity: 1 - hud.adsFactor * 1.15 }}>
+          {/* Dynamic or Static Hip Crosshair — hides cleanly before ADS completes so iron sights & all 9 optics stay strictly single-dot */}
+          {hud.adsFactor < 0.35 && (
+            <div style={{ opacity: Math.max(0, 1 - hud.adsFactor * 3.0) }}>
               <div
-                className="absolute left-1/2 -translate-x-1/2 w-[2px] h-2.5 bg-white shadow"
+                className="absolute left-1/2 -translate-x-1/2 w-[2px] h-2.5 bg-[#e8e4da] shadow"
                 style={{ bottom: `${effectiveSpread}px` }}
               />
               <div
-                className="absolute left-1/2 -translate-x-1/2 w-[2px] h-2.5 bg-white shadow"
+                className="absolute left-1/2 -translate-x-1/2 w-[2px] h-2.5 bg-[#e8e4da] shadow"
                 style={{ top: `${effectiveSpread}px` }}
               />
               <div
-                className="absolute top-1/2 -translate-y-1/2 h-[2px] w-2.5 bg-white shadow"
+                className="absolute top-1/2 -translate-y-1/2 h-[2px] w-2.5 bg-[#e8e4da] shadow"
                 style={{ right: `${effectiveSpread}px` }}
               />
               <div
-                className="absolute top-1/2 -translate-y-1/2 h-[2px] w-2.5 bg-white shadow"
+                className="absolute top-1/2 -translate-y-1/2 h-[2px] w-2.5 bg-[#e8e4da] shadow"
                 style={{ left: `${effectiveSpread}px` }}
               />
-              <div className="w-1 h-1 rounded-full bg-amber-400" />
+              <div className="w-1 h-1 rounded-full bg-[#c98a2c]" />
             </div>
           )}
 
-          {/* Red Dot 1-6 and Holo 1-3 use their single crisp 3D reticle inside the rail-mounted optic window (no duplicate 2D dot!) */}
+          {/* Red Dot 1-6 and Holo 1-3 use their single crisp 3D reticle inside the rail-mounted optic window (zero duplicate 2D overlay) */}
 
           {hud.adsFactor > 0.72 && hud.activeOptic === 'acog' && (
             <div className="fixed inset-0 pointer-events-none flex items-center justify-center">
@@ -218,27 +235,27 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 className="w-full h-full flex items-center justify-center"
                 style={{
                   background:
-                    'radial-gradient(circle at center, transparent 0%, transparent 33%, rgba(5,8,12,0.78) 37%, rgba(3,5,8,0.92) 55%)',
+                    'radial-gradient(circle at center, transparent 0%, transparent 33%, rgba(6,8,7,0.82) 37%, rgba(4,5,5,0.95) 55%)',
                 }}
               >
                 <svg viewBox="0 0 400 400" className="w-[min(76vh,76vw)] h-[min(76vh,76vw)]">
-                  <circle cx="200" cy="200" r="186" fill="none" stroke="rgba(12,16,22,0.96)" strokeWidth="18" />
-                  <circle cx="200" cy="200" r="176" fill="none" stroke="rgba(148,163,184,0.22)" strokeWidth="1" />
-                  <line x1="46" y1="200" x2="176" y2="200" stroke="rgba(15,23,42,0.85)" strokeWidth="1.5" />
-                  <line x1="224" y1="200" x2="354" y2="200" stroke="rgba(15,23,42,0.85)" strokeWidth="1.5" />
-                  <line x1="200" y1="210" x2="200" y2="335" stroke="rgba(15,23,42,0.85)" strokeWidth="1.5" />
-                  <line x1="189" y1="230" x2="211" y2="230" stroke="rgba(15,23,42,0.85)" strokeWidth="1.2" />
-                  <line x1="192" y1="252" x2="208" y2="252" stroke="rgba(15,23,42,0.85)" strokeWidth="1.2" />
-                  <line x1="194" y1="276" x2="206" y2="276" stroke="rgba(15,23,42,0.85)" strokeWidth="1.2" />
+                  <circle cx="200" cy="200" r="186" fill="none" stroke="rgba(11,13,14,0.96)" strokeWidth="18" />
+                  <circle cx="200" cy="200" r="176" fill="none" stroke="rgba(200,181,138,0.22)" strokeWidth="1" />
+                  <line x1="46" y1="200" x2="176" y2="200" stroke="rgba(14,16,15,0.88)" strokeWidth="1.5" />
+                  <line x1="224" y1="200" x2="354" y2="200" stroke="rgba(14,16,15,0.88)" strokeWidth="1.5" />
+                  <line x1="200" y1="210" x2="200" y2="335" stroke="rgba(14,16,15,0.88)" strokeWidth="1.5" />
+                  <line x1="189" y1="230" x2="211" y2="230" stroke="rgba(14,16,15,0.88)" strokeWidth="1.2" />
+                  <line x1="192" y1="252" x2="208" y2="252" stroke="rgba(14,16,15,0.88)" strokeWidth="1.2" />
+                  <line x1="194" y1="276" x2="206" y2="276" stroke="rgba(14,16,15,0.88)" strokeWidth="1.2" />
                   <polyline
                     points="192,208 200,198 208,208"
                     fill="none"
-                    stroke="#ef4444"
+                    stroke="#b83a2d"
                     strokeWidth="2.4"
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   />
-                  <text x="315" y="216" fill="rgba(226,232,240,0.45)" fontSize="9" fontFamily="monospace">
+                  <text x="315" y="216" fill="rgba(200,181,138,0.5)" fontSize="9" fontFamily="monospace">
                     3.5x ACOG
                   </text>
                 </svg>
@@ -256,14 +273,14 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 }}
               >
                 <svg viewBox="0 0 400 400" className="w-[min(82vh,82vw)] h-[min(82vh,82vw)]">
-                  <circle cx="200" cy="200" r="190" fill="none" stroke="#020305" strokeWidth="18" />
-                  <circle cx="200" cy="200" r="180" fill="none" stroke="rgba(148,163,184,0.18)" strokeWidth="1" />
-                  <line x1="20" y1="200" x2="115" y2="200" stroke="#05070a" strokeWidth="3.2" />
-                  <line x1="285" y1="200" x2="380" y2="200" stroke="#05070a" strokeWidth="3.2" />
-                  <line x1="115" y1="200" x2="285" y2="200" stroke="rgba(10,14,20,0.9)" strokeWidth="1" />
-                  <line x1="200" y1="20" x2="200" y2="115" stroke="#05070a" strokeWidth="3.2" />
-                  <line x1="200" y1="285" x2="200" y2="380" stroke="#05070a" strokeWidth="3.2" />
-                  <line x1="200" y1="115" x2="200" y2="285" stroke="rgba(10,14,20,0.9)" strokeWidth="1" />
+                  <circle cx="200" cy="200" r="190" fill="none" stroke="#050606" strokeWidth="18" />
+                  <circle cx="200" cy="200" r="180" fill="none" stroke="rgba(200,181,138,0.18)" strokeWidth="1" />
+                  <line x1="20" y1="200" x2="115" y2="200" stroke="#050706" strokeWidth="3.2" />
+                  <line x1="285" y1="200" x2="380" y2="200" stroke="#050706" strokeWidth="3.2" />
+                  <line x1="115" y1="200" x2="285" y2="200" stroke="rgba(10,12,11,0.9)" strokeWidth="1" />
+                  <line x1="200" y1="20" x2="200" y2="115" stroke="#050706" strokeWidth="3.2" />
+                  <line x1="200" y1="285" x2="200" y2="380" stroke="#050706" strokeWidth="3.2" />
+                  <line x1="200" y1="115" x2="200" y2="285" stroke="rgba(10,12,11,0.9)" strokeWidth="1" />
                   {hud.weaponName.toLowerCase().includes('barrett') || hud.weaponName.toLowerCase().includes('50') ? (
                     <>
                       {[218, 236, 256, 278, 302].map((y, idx) => {
@@ -275,15 +292,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                             y1={y}
                             x2={200 + halfW}
                             y2={y}
-                            stroke="rgba(10,14,20,0.92)"
+                            stroke="rgba(10,12,11,0.92)"
                             strokeWidth="1.2"
                           />
                         );
                       })}
                       {[140, 160, 180, 220, 240, 260].map((x) => (
-                        <line key={x} x1={x} y1="196" x2={x} y2="204" stroke="rgba(10,14,20,0.9)" strokeWidth="1.2" />
+                        <line key={x} x1={x} y1="196" x2={x} y2="204" stroke="rgba(10,12,11,0.9)" strokeWidth="1.2" />
                       ))}
-                      <text x="288" y="218" fill="rgba(226,232,240,0.5)" fontSize="9" fontFamily="monospace">
+                      <text x="288" y="218" fill="rgba(200,181,138,0.5)" fontSize="9" fontFamily="monospace">
                         .50 BDC
                       </text>
                     </>
@@ -291,16 +308,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     <>
                       {[135, 155, 175, 225, 245, 265].map((pos) => (
                         <g key={pos}>
-                          <line x1={pos} y1="196" x2={pos} y2="204" stroke="rgba(10,14,20,0.9)" strokeWidth="1.2" />
-                          <line x1="196" y1={pos} x2="204" y2={pos} stroke="rgba(10,14,20,0.9)" strokeWidth="1.2" />
+                          <line x1={pos} y1="196" x2={pos} y2="204" stroke="rgba(10,12,11,0.9)" strokeWidth="1.2" />
+                          <line x1="196" y1={pos} x2="204" y2={pos} stroke="rgba(10,12,11,0.9)" strokeWidth="1.2" />
                         </g>
                       ))}
-                      <text x="292" y="218" fill="rgba(226,232,240,0.5)" fontSize="9" fontFamily="monospace">
+                      <text x="292" y="218" fill="rgba(200,181,138,0.5)" fontSize="9" fontFamily="monospace">
                         8.0x MIL
                       </text>
                     </>
                   )}
-                  <circle cx="200" cy="200" r="2.0" fill="#ef4444" />
+                  <circle cx="200" cy="200" r="2.0" fill="#b83a2d" />
                 </svg>
               </div>
             </div>
@@ -312,25 +329,25 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 className="w-full h-full flex items-center justify-center"
                 style={{
                   background:
-                    'radial-gradient(circle at center, rgba(6,40,62,0.16) 0%, rgba(4,24,42,0.28) 35%, rgba(2,8,16,0.94) 40%, rgba(1,4,10,0.98) 54%)',
+                    'radial-gradient(circle at center, rgba(32,42,30,0.18) 0%, rgba(18,24,18,0.34) 35%, rgba(8,10,9,0.95) 40%, rgba(5,6,6,0.98) 54%)',
                 }}
               >
                 <svg viewBox="0 0 400 400" className="w-[min(80vh,80vw)] h-[min(80vh,80vw)]">
-                  <circle cx="200" cy="200" r="188" fill="none" stroke="#020617" strokeWidth="18" />
-                  <circle cx="200" cy="200" r="178" fill="none" stroke="rgba(56,189,248,0.4)" strokeWidth="1.2" />
-                  <path d="M 132 162 L 132 132 L 162 132" fill="none" stroke="rgba(56,189,248,0.75)" strokeWidth="1.6" />
-                  <path d="M 238 132 L 268 132 L 268 162" fill="none" stroke="rgba(56,189,248,0.75)" strokeWidth="1.6" />
-                  <path d="M 132 238 L 132 268 L 162 268" fill="none" stroke="rgba(56,189,248,0.75)" strokeWidth="1.6" />
-                  <path d="M 238 268 L 268 268 L 268 238" fill="none" stroke="rgba(56,189,248,0.75)" strokeWidth="1.6" />
-                  <line x1="150" y1="200" x2="188" y2="200" stroke="#38bdf8" strokeWidth="1.4" />
-                  <line x1="212" y1="200" x2="250" y2="200" stroke="#38bdf8" strokeWidth="1.4" />
-                  <line x1="200" y1="150" x2="200" y2="188" stroke="#38bdf8" strokeWidth="1.4" />
-                  <line x1="200" y1="212" x2="200" y2="250" stroke="#38bdf8" strokeWidth="1.4" />
-                  <circle cx="200" cy="200" r="2.4" fill="#fb923c" />
-                  <text x="110" y="92" fill="rgba(56,189,248,0.85)" fontSize="10" fontFamily="monospace">
+                  <circle cx="200" cy="200" r="188" fill="none" stroke="#080a09" strokeWidth="18" />
+                  <circle cx="200" cy="200" r="178" fill="none" stroke="rgba(140,164,120,0.45)" strokeWidth="1.2" />
+                  <path d="M 132 162 L 132 132 L 162 132" fill="none" stroke="rgba(200,181,138,0.75)" strokeWidth="1.6" />
+                  <path d="M 238 132 L 268 132 L 268 162" fill="none" stroke="rgba(200,181,138,0.75)" strokeWidth="1.6" />
+                  <path d="M 132 238 L 132 268 L 162 268" fill="none" stroke="rgba(200,181,138,0.75)" strokeWidth="1.6" />
+                  <path d="M 238 268 L 268 268 L 268 238" fill="none" stroke="rgba(200,181,138,0.75)" strokeWidth="1.6" />
+                  <line x1="150" y1="200" x2="188" y2="200" stroke="#8ca478" strokeWidth="1.4" />
+                  <line x1="212" y1="200" x2="250" y2="200" stroke="#8ca478" strokeWidth="1.4" />
+                  <line x1="200" y1="150" x2="200" y2="188" stroke="#8ca478" strokeWidth="1.4" />
+                  <line x1="200" y1="212" x2="200" y2="250" stroke="#8ca478" strokeWidth="1.4" />
+                  <circle cx="200" cy="200" r="2.4" fill="#c98a2c" />
+                  <text x="110" y="92" fill="rgba(140,164,120,0.85)" fontSize="10" fontFamily="monospace">
                     FLIR // WHITE-HOT
                   </text>
-                  <text x="242" y="92" fill="rgba(251,146,60,0.85)" fontSize="10" fontFamily="monospace">
+                  <text x="242" y="92" fill="rgba(201,138,44,0.85)" fontSize="10" fontFamily="monospace">
                     THERMAL 4.0x
                   </text>
                 </svg>
@@ -341,7 +358,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           {/* Sprint-Slide Posture Indicator */}
           {hud.isSliding && (
             <div className="fixed bottom-24 left-1/2 -translate-x-1/2 pointer-events-none">
-              <div className="px-3 py-0.5 rounded bg-amber-500/25 border border-amber-400/50 text-amber-200 font-display text-[11px] font-bold tracking-[0.22em] uppercase shadow-lg">
+              <div className="px-3 py-0.5 rounded bg-[#141716]/90 border border-[#c98a2c]/55 text-[#c8b58a] font-display text-[11px] font-bold tracking-[0.22em] uppercase shadow-lg">
                 SLIDING
               </div>
             </div>
@@ -361,18 +378,18 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   cy="20"
                   r="14"
                   fill="none"
-                  stroke={hud.hitMarker === 'kill' ? '#ef4444' : '#f59e0b'}
+                  stroke={hud.hitMarker === 'kill' ? '#b83a2d' : '#c98a2c'}
                   strokeWidth="1.2"
-                  strokeOpacity="0.6"
+                  strokeOpacity="0.7"
                 />
               )}
               <g
                 stroke={
                   hud.hitMarker === 'kill'
-                    ? '#ef4444'
+                    ? '#d46255'
                     : hud.hitMarker === 'headshot'
-                    ? '#f59e0b'
-                    : '#ffffff'
+                    ? '#c98a2c'
+                    : '#e8e4da'
                 }
                 strokeWidth={hud.hitMarker === 'kill' ? '2.8' : '2.2'}
                 strokeLinecap="round"
@@ -393,10 +410,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 key={dmg.id}
                 className={`float-dmg-up fixed pointer-events-none font-mono-num font-extrabold drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)] ${
                   dmg.kill
-                    ? 'text-base text-red-400'
+                    ? 'text-base text-[#d46255]'
                     : dmg.headshot
-                    ? 'text-sm text-amber-300'
-                    : 'text-xs text-yellow-100'
+                    ? 'text-sm text-[#c98a2c]'
+                    : 'text-xs text-[#e8e4da]'
                 }`}
                 style={{
                   left: `calc(50% + ${dmg.offsetX}px)`,
@@ -421,7 +438,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 <path
                   d="M 32 10 A 44 44 0 0 1 68 10"
                   fill="none"
-                  stroke="#ef4444"
+                  stroke="#b83a2d"
                   strokeWidth="5"
                   strokeLinecap="round"
                 />
@@ -431,7 +448,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       )}
 
-      {/* LIVE XP FEED (Center-Right tactical popups) */}
+      {/* LIVE XP FEED */}
       {!isPaused && !hud.matchOver && hud.xpFeed && hud.xpFeed.length > 0 && (
         <div
           aria-live="polite"
@@ -440,19 +457,19 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           {hud.xpFeed.slice(-5).map((item) => {
             const accentClass =
               item.accent === 'emerald'
-                ? 'text-emerald-300 border-emerald-400/40'
+                ? 'text-[#8ca478] border-[#5a6b4c]'
                 : item.accent === 'sky'
-                ? 'text-sky-300 border-sky-400/40'
+                ? 'text-[#c8b58a] border-[#c8b58a]/60'
                 : item.accent === 'rose'
-                ? 'text-rose-300 border-rose-400/40'
-                : 'text-amber-300 border-amber-400/40';
+                ? 'text-[#d46255] border-[#b83a2d]'
+                : 'text-[#c98a2c] border-[#c98a2c]';
             return (
               <div
                 key={item.id}
-                className={`xp-pop-in flex items-center gap-2 px-2.5 py-1 rounded bg-[#0a0d14]/88 border-l-2 ${accentClass} shadow-md`}
+                className={`xp-pop-in flex items-center gap-2 px-2.5 py-1 rounded bg-[#0b0d0e]/92 border-l-2 ${accentClass} shadow-md`}
               >
                 <span className="font-mono-num text-xs font-bold">+{item.amount}</span>
-                <span className="font-display text-xs font-bold uppercase tracking-wider text-slate-100">
+                <span className="font-display text-xs font-bold uppercase tracking-wider text-[#e8e4da]">
                   {item.label}
                 </span>
               </div>
@@ -461,61 +478,171 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       )}
 
-      {/* TOP-LEFT: Tactical Radar Minimap Canvas with Map Geometry, FOV Cone & Objective Icons */}
-      <div className="fixed top-3 left-3 sm:top-4 sm:left-4 flex flex-col gap-1.5">
+      {/* TOP-LEFT: Tactical Radar Minimap + Campaign Mission Objective Tracker */}
+      <div className="fixed top-3 left-3 sm:top-4 sm:left-4 flex flex-col gap-2 max-w-[230px] sm:max-w-[264px]">
         <TacticalMinimap hud={hud} />
+
+        {/* Campaign Mission Objective Tracker & Boss HP Bar */}
+        {campaign && !hud.matchOver && (
+          <div
+            data-testid="hud-campaign-tracker"
+            className="bg-[#0b0d0e]/92 border border-[rgba(214,205,184,0.18)] border-l-2 border-l-[#c98a2c] rounded px-3 py-2 shadow-lg flex flex-col gap-1.5"
+          >
+            <div className="flex items-center justify-between gap-2 text-[10px] font-mono-num uppercase">
+              <span className="font-bold text-[#c98a2c] tracking-wider">
+                {campaign.stageLabel === campaign.missionCode
+                  ? `MISSION ${campaign.missionCode}`
+                  : `${campaign.missionCode} · ${campaign.stageLabel}`}
+              </span>
+              {campaign.timerSec !== null && (
+                <span
+                  className={`font-bold ${
+                    campaign.timerSec <= 20 ? 'text-[#d46255]' : 'text-[#c8b58a]'
+                  }`}
+                >
+                  {formatClock(campaign.timerSec)}
+                </span>
+              )}
+            </div>
+
+            <div className="text-xs font-semibold text-[#e8e4da] leading-snug">
+              {campaign.objectiveText}
+            </div>
+
+            {campaign.targetCount > 0 && (
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center justify-between text-[10px] font-mono-num text-[#8e948f]">
+                  <span>PROGRESS</span>
+                  <span className="text-[#e8e4da] font-bold">
+                    {campaign.currentCount} / {campaign.targetCount}
+                  </span>
+                </div>
+                <div className="h-1.5 bg-[#1a1e1b] border border-[rgba(214,205,184,0.12)] rounded-sm overflow-hidden">
+                  <div
+                    className="h-full bg-[#c98a2c] transition-all duration-150"
+                    style={{ width: `${campaignProgressPct}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Boss Health Bar (M07 HVT Commander / M10 Heavy Juggernaut) */}
+            {campaign.bossName && campaign.bossMaxHp > 0 && (
+              <div
+                data-testid="hud-boss-bar"
+                className="pt-1.5 mt-0.5 border-t border-[rgba(214,205,184,0.12)] flex flex-col gap-1"
+              >
+                <div className="flex items-center justify-between gap-2 text-[10px] font-mono-num">
+                  <span className="font-bold uppercase text-[#d46255] flex items-center gap-1 truncate">
+                    <Skull className="w-3 h-3 shrink-0" />
+                    {campaign.bossName}
+                  </span>
+                  <span className="text-[#e8e4da] font-bold shrink-0">
+                    {Math.max(0, Math.ceil(campaign.bossHp))}/{campaign.bossMaxHp}
+                  </span>
+                </div>
+                <div className="h-2 bg-[#141716] border border-[#b83a2d]/50 rounded-sm overflow-hidden">
+                  <div
+                    className="h-full bg-[#b83a2d] transition-all duration-100"
+                    style={{
+                      width: `${Math.max(
+                        0,
+                        Math.min(100, (campaign.bossHp / campaign.bossMaxHp) * 100),
+                      )}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* TOP-CENTER: Scoreboard Strip, Objectives, Active Medals, Announcement & Level-Up Toast */}
-      <div className="fixed top-2.5 sm:top-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 sm:gap-1.5">
-        <div className="bg-[#0b0f17]/92 border border-white/12 shadow-lg flex items-center gap-2 sm:gap-4 px-2.5 sm:px-5 py-1 sm:py-2 rounded">
-          <div className="flex items-baseline gap-1 sm:gap-2">
-            <span className="text-[10px] sm:text-[11px] font-bold text-sky-400 uppercase">
-              <span className="sm:hidden">A</span>
-              <span className="hidden sm:inline">Alpha</span>
+      {/* TOP-CENTER: Scoreboard Strip / Campaign Header, Radio Briefing Banner, Medals & Toasts */}
+      <div className="fixed top-2.5 sm:top-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 sm:gap-1.5 max-w-[92vw]">
+        {campaign ? (
+          <div className="bg-[#0b0d0e]/92 border border-[rgba(214,205,184,0.16)] shadow-lg flex items-center gap-3 px-4 py-1.5 rounded">
+            <span className="font-mono-num text-[11px] font-bold uppercase tracking-widest text-[#c98a2c]">
+              {campaign.missionCode}
             </span>
-            <span className="font-mono-num text-lg sm:text-2xl font-bold text-white" data-testid="hud-alpha-score">
-              {hud.alphaScore}
+            <span className="font-display text-sm sm:text-base font-bold uppercase tracking-wider text-[#e8e4da] truncate max-w-[180px] sm:max-w-none">
+              {campaign.missionTitle}
+            </span>
+            <span className="text-[rgba(214,205,184,0.2)]">|</span>
+            <span className="font-mono-num text-xs sm:text-sm font-bold text-[#c8b58a]">
+              {formatClock(campaign.timerSec ?? hud.timeRemainingSec)}
             </span>
           </div>
+        ) : (
+          <div className="bg-[#0b0d0e]/92 border border-[rgba(214,205,184,0.16)] shadow-lg flex items-center gap-2 sm:gap-4 px-2.5 sm:px-5 py-1 sm:py-2 rounded">
+            <div className="flex items-baseline gap-1 sm:gap-2">
+              <span className="text-[10px] sm:text-[11px] font-bold text-[#8ca478] uppercase">
+                <span className="sm:hidden">A</span>
+                <span className="hidden sm:inline">Alpha</span>
+              </span>
+              <span
+                className="font-mono-num text-lg sm:text-2xl font-bold text-[#e8e4da]"
+                data-testid="hud-alpha-score"
+              >
+                {hud.alphaScore}
+              </span>
+            </div>
 
-          <div className="flex flex-col items-center px-2 sm:px-3 border-x border-white/12">
-            <span className="text-[9px] sm:text-[10px] font-bold tracking-wider uppercase text-amber-400 whitespace-nowrap">
-              {modeDef?.shortName}
-              {hud.modeId === 'snd' ? ` · R${hud.roundNumber}` : ''}
-            </span>
-            <span className="font-mono-num text-xs sm:text-base font-bold text-slate-100">
-              {hud.modeId === 'snd' && hud.bomb.status === 'planted'
-                ? `BOMB ${Math.ceil(hud.bomb.timer)}s`
-                : formatClock(hud.timeRemainingSec)}
-            </span>
-          </div>
+            <div className="flex flex-col items-center px-2 sm:px-3 border-x border-[rgba(214,205,184,0.14)]">
+              <span className="text-[9px] sm:text-[10px] font-bold tracking-wider uppercase text-[#c98a2c] whitespace-nowrap">
+                {modeDef?.shortName}
+                {hud.modeId === 'snd' ? ` · R${hud.roundNumber}` : ''}
+              </span>
+              <span className="font-mono-num text-xs sm:text-base font-bold text-[#e8e4da]">
+                {hud.modeId === 'snd' && hud.bomb.status === 'planted'
+                  ? `BOMB ${Math.ceil(hud.bomb.timer)}s`
+                  : formatClock(hud.timeRemainingSec)}
+              </span>
+            </div>
 
-          <div className="flex items-baseline gap-1 sm:gap-2">
-            <span className="font-mono-num text-lg sm:text-2xl font-bold text-white" data-testid="hud-bravo-score">
-              {hud.bravoScore}
-            </span>
-            <span className="text-[10px] sm:text-[11px] font-bold text-orange-400 uppercase">
-              <span className="sm:hidden">B</span>
-              <span className="hidden sm:inline">Bravo</span>
-            </span>
+            <div className="flex items-baseline gap-1 sm:gap-2">
+              <span
+                className="font-mono-num text-lg sm:text-2xl font-bold text-[#e8e4da]"
+                data-testid="hud-bravo-score"
+              >
+                {hud.bravoScore}
+              </span>
+              <span className="text-[10px] sm:text-[11px] font-bold text-[#d46255] uppercase">
+                <span className="sm:hidden">B</span>
+                <span className="hidden sm:inline">Bravo</span>
+              </span>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Custom Match Rule Chips (Hardcore / Tactical / Headshots Only) */}
-        {(hud.healthPreset !== 100 || hud.headshotsOnly) && (
+        {!campaign && (hud.healthPreset !== 100 || hud.headshotsOnly) && (
           <div className="flex items-center gap-1 sm:gap-1.5">
             {hud.healthPreset !== 100 && (
-              <span className="whitespace-nowrap px-1.5 sm:px-2 py-0.5 rounded bg-[#0c1018]/92 border border-red-400/40 text-[9px] sm:text-[10px] font-mono-num font-bold uppercase tracking-wider text-red-300">
+              <span className="whitespace-nowrap px-1.5 sm:px-2 py-0.5 rounded bg-[#0b0d0e]/92 border border-[#b83a2d]/50 text-[9px] sm:text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#d46255]">
                 {hud.healthPreset === 30 ? 'HC 30 HP' : 'TAC 150 HP'}
               </span>
             )}
             {hud.headshotsOnly && (
-              <span className="whitespace-nowrap px-1.5 sm:px-2 py-0.5 rounded bg-[#0c1018]/92 border border-amber-400/45 text-[9px] sm:text-[10px] font-mono-num font-bold uppercase tracking-wider text-amber-300">
+              <span className="whitespace-nowrap px-1.5 sm:px-2 py-0.5 rounded bg-[#0b0d0e]/92 border border-[#c98a2c]/50 text-[9px] sm:text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#c8b58a]">
                 <span className="sm:hidden">HS ONLY</span>
                 <span className="hidden sm:inline">HEADSHOTS ONLY</span>
               </span>
             )}
+          </div>
+        )}
+
+        {/* 3-Second Campaign Radio Briefing Banner */}
+        {campaign && campaign.radioBannerText && campaign.radioBannerAlpha > 0.02 && !hud.matchOver && (
+          <div
+            data-testid="hud-radio-banner"
+            style={{ opacity: Math.min(1, campaign.radioBannerAlpha) }}
+            className="mt-1 px-4 py-2 rounded bg-[#0b0d0e]/95 border border-[#c8b58a]/45 border-l-2 border-l-[#c98a2c] shadow-lg flex items-center gap-2.5 max-w-xl"
+          >
+            <Radio className="w-4 h-4 text-[#c98a2c] shrink-0 animate-pulse" />
+            <span className="font-mono-num text-[11px] sm:text-xs text-[#e8e4da] leading-snug">
+              {campaign.radioBannerText}
+            </span>
           </div>
         )}
 
@@ -527,23 +654,23 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               .map((z) => (
                 <div
                   key={z.id}
-                  className="bg-[#0b0f17]/90 border border-white/12 flex items-center gap-1.5 px-2.5 py-0.5 rounded text-[11px] font-mono-num"
+                  className="bg-[#0b0d0e]/92 border border-[rgba(214,205,184,0.16)] flex items-center gap-1.5 px-2.5 py-0.5 rounded text-[11px] font-mono-num"
                 >
                   <span
                     className={`font-bold ${
                       z.contested
-                        ? 'text-amber-400'
+                        ? 'text-[#c98a2c]'
                         : z.owner === 'alpha'
-                        ? 'text-sky-400'
+                        ? 'text-[#8ca478]'
                         : z.owner === 'bravo'
-                        ? 'text-orange-400'
-                        : 'text-slate-300'
+                        ? 'text-[#d46255]'
+                        : 'text-[#c8b58a]'
                     }`}
                   >
                     {z.id}
                   </span>
                   {z.progress > 0.02 && (
-                    <span className="text-slate-300">{Math.round(z.progress * 100)}%</span>
+                    <span className="text-[#c8b58a]">{Math.round(z.progress * 100)}%</span>
                   )}
                 </div>
               ))}
@@ -555,39 +682,40 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <div
             key={activeMedal.id}
             data-testid="hud-medal-popup"
-            className="medal-pop-in mt-1 px-4 py-2 rounded bg-[#0a0e16]/94 border border-amber-400/60 shadow-[0_10px_28px_-6px_rgba(245,158,11,0.45)] flex items-center gap-3"
+            className="medal-pop-in mt-1 px-4 py-2 rounded bg-[#0b0d0e]/95 border border-[#c98a2c]/65 shadow-[0_10px_28px_-6px_rgba(201,138,44,0.35)] flex items-center gap-3"
           >
             <MedalEmblemSvg medal={activeMedal.medal} />
             <div className="flex flex-col">
               <div className="flex items-center gap-2">
-                <span className="font-display text-xl font-bold uppercase tracking-wider text-amber-300 leading-none">
+                <span className="font-display text-xl font-bold uppercase tracking-wider text-[#c98a2c] leading-none">
                   {activeMedal.title}
                 </span>
                 {activeMedal.xpBonus > 0 && (
-                  <span className="font-mono-num text-[11px] font-bold text-emerald-300">
+                  <span className="font-mono-num text-[11px] font-bold text-[#8ca478]">
                     +{activeMedal.xpBonus} XP
                   </span>
                 )}
               </div>
-              <span className="text-[10px] font-mono-num uppercase tracking-wider text-slate-300">
+              <span className="text-[10px] font-mono-num uppercase tracking-wider text-[#c8b58a]">
                 {activeMedal.subtitle}
               </span>
             </div>
           </div>
         )}
 
-        {/* Announcement Banner */}
-        {hud.announcement && (
-          <div className="mt-1 px-4 py-1.5 bg-[#0b0e14]/94 border border-amber-400/50 rounded text-xs font-display font-bold tracking-widest uppercase text-amber-300 shadow-lg">
-            {hud.announcement}
-          </div>
-        )}
+        {/* Announcement Banner (deduplicated against Campaign Radio Briefing Banner) */}
+        {hud.announcement &&
+          !(campaign && campaign.radioBannerText && campaign.radioBannerAlpha > 0.02) && (
+            <div className="mt-1 px-4 py-1.5 bg-[#0b0d0e]/95 border border-[#c98a2c]/55 rounded text-xs font-display font-bold tracking-widest uppercase text-[#c8b58a] shadow-lg">
+              {hud.announcement}
+            </div>
+          )}
 
         {/* IN-MATCH LEVEL UP TOAST */}
         {hud.levelUpToast && !hud.matchOver && (
           <div
             key={hud.levelUpToast.timestamp}
-            className="levelup-toast-in mt-1 px-5 py-2 rounded-md bg-[#131926]/95 border border-amber-400/75 shadow-[0_12px_36px_-8px_rgba(245,158,11,0.5)] flex items-center gap-3.5"
+            className="levelup-toast-in mt-1 px-5 py-2 rounded bg-[#141716]/96 border border-[#c98a2c]/75 shadow-[0_12px_36px_-8px_rgba(201,138,44,0.4)] flex items-center gap-3.5"
           >
             <PrestigeBadge
               prestige={hud.levelUpToast.prestige}
@@ -595,11 +723,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               size="md"
             />
             <div className="flex flex-col">
-              <span className="text-[10px] font-mono-num font-bold uppercase tracking-[0.2em] text-amber-300 flex items-center gap-1">
+              <span className="text-[10px] font-mono-num font-bold uppercase tracking-[0.2em] text-[#c98a2c] flex items-center gap-1">
                 <Sparkles className="w-3 h-3" />
                 Rank Up Promoted
               </span>
-              <span className="font-display text-2xl font-bold uppercase tracking-wider text-white leading-tight">
+              <span className="font-display text-2xl font-bold uppercase tracking-wider text-[#e8e4da] leading-tight">
                 Level {hud.levelUpToast.level} · {getRankTitle(hud.levelUpToast.level)}
               </span>
             </div>
@@ -610,10 +738,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* TOP-RIGHT: Compact Utility Controls + Floating Kill Feed */}
       <div className="fixed top-3 right-3 sm:top-4 sm:right-4 flex flex-col items-end gap-2">
         <div className="flex items-center gap-1.5 pointer-events-auto">
-          <div className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 bg-[#0b0f17]/90 border border-white/12 rounded text-[10px] font-mono-num text-slate-400">
-            <InputGlyph action="scoreboard" device={device} layout={layout} />
-            <span>Scores</span>
-          </div>
+          {!campaign && (
+            <div className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 bg-[#0b0d0e]/92 border border-[rgba(214,205,184,0.16)] rounded text-[10px] font-mono-num text-[#8e948f]">
+              <InputGlyph action="scoreboard" device={device} layout={layout} keybinds={keybinds} />
+              <span>Scores</span>
+            </div>
+          )}
           <button
             type="button"
             tabIndex={-1}
@@ -622,19 +752,20 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               onToggleMute();
             }}
             aria-label={isMuted ? 'Unmute Audio' : 'Mute Audio'}
-            className="p-2 bg-[#0b0f17]/90 hover:bg-[#19202e] border border-white/12 rounded text-slate-200 transition-colors cursor-pointer"
+            className="p-2 bg-[#0b0d0e]/92 hover:bg-[#1a1e1b] border border-[rgba(214,205,184,0.16)] rounded text-[#e8e4da] transition-colors cursor-pointer"
           >
-            {isMuted ? <VolumeX className="w-4 h-4 text-red-400" /> : <Volume2 className="w-4 h-4" />}
+            {isMuted ? <VolumeX className="w-4 h-4 text-[#d46255]" /> : <Volume2 className="w-4 h-4" />}
           </button>
           <button
             type="button"
             tabIndex={-1}
+            data-testid="hud-pause-btn"
             onClick={(e) => {
               e.currentTarget.blur();
               onPause();
             }}
             aria-label="Pause Match"
-            className="flex items-center gap-1.5 px-2 sm:px-2.5 py-2 sm:py-1.5 bg-[#0b0f17]/90 hover:bg-[#19202e] border border-white/12 rounded text-slate-200 transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-2 sm:px-2.5 py-2 sm:py-1.5 bg-[#0b0d0e]/92 hover:bg-[#1a1e1b] border border-[rgba(214,205,184,0.16)] rounded text-[#e8e4da] transition-colors cursor-pointer"
           >
             <Pause className="w-3.5 h-3.5" />
             <span className="hidden sm:inline-flex">
@@ -655,7 +786,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               return (
                 <div
                   key={kf.id}
-                  className="px-2.5 py-1 bg-[#0b0e14]/88 border border-white/10 rounded text-[11px] flex items-center gap-1.5 shadow"
+                  className="px-2.5 py-1 bg-[#0b0d0e]/90 border border-[rgba(214,205,184,0.12)] rounded text-[11px] flex items-center gap-1.5 shadow"
                 >
                   {showKillerBadge && (
                     <PrestigeBadge
@@ -666,16 +797,18 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   )}
                   <span
                     className={
-                      kf.killerTeam === 'alpha' ? 'text-sky-400 font-semibold' : 'text-orange-400 font-semibold'
+                      kf.killerTeam === 'alpha'
+                        ? 'text-[#8ca478] font-semibold'
+                        : 'text-[#d46255] font-semibold'
                     }
                   >
                     {kf.killerName}
                   </span>
-                  <span className="text-slate-400">
+                  <span className="text-[#8e948f]">
                     [{kf.weaponName}
                     {kf.headshot ? ' HS' : ''}]
                   </span>
-                  <span className={kf.victimTeam === 'alpha' ? 'text-sky-300' : 'text-orange-300'}>
+                  <span className={kf.victimTeam === 'alpha' ? 'text-[#c8b58a]' : 'text-[#d46255]/85'}>
                     {kf.victimName}
                   </span>
                 </div>
@@ -685,7 +818,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         )}
       </div>
 
-      {/* RIGHT-MID: 3-Tier Killstreak Rewards Strip (3 UAV / 5 C-UAV+Boost / 7 Airstrike) */}
+      {/* RIGHT-MID: 3-Tier Killstreak Rewards Strip */}
       {!isPaused && !hud.matchOver && ks && (
         <div
           className={`fixed right-3 sm:right-5 ${
@@ -693,32 +826,30 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           } flex flex-col items-end gap-1.5 pointer-events-auto`}
           data-testid="hud-killstreaks"
         >
-          {/* Active Killstreak Timers */}
           {(ks.uavActiveTimer > 0 || ks.counterUavActiveTimer > 0 || ks.airstrikeIncomingTimer > 0) && (
             <div className="flex flex-col items-end gap-1 mb-0.5 pointer-events-none">
               {ks.uavActiveTimer > 0 && (
-                <div className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/50 text-[10px] font-mono-num font-bold text-emerald-300 flex items-center gap-1.5">
-                  <Radio className="w-3 h-3 animate-pulse" />
+                <div className="px-2 py-0.5 rounded bg-[#5a6b4c]/30 border border-[#8ca478]/60 text-[10px] font-mono-num font-bold text-[#c8b58a] flex items-center gap-1.5">
+                  <Radio className="w-3 h-3 animate-pulse text-[#8ca478]" />
                   UAV ACTIVE · {Math.ceil(ks.uavActiveTimer)}s
                 </div>
               )}
               {ks.counterUavActiveTimer > 0 && (
-                <div className="px-2 py-0.5 rounded bg-sky-500/20 border border-sky-400/50 text-[10px] font-mono-num font-bold text-sky-300 flex items-center gap-1.5">
-                  <Zap className="w-3 h-3" />
+                <div className="px-2 py-0.5 rounded bg-[#c98a2c]/20 border border-[#c98a2c]/55 text-[10px] font-mono-num font-bold text-[#e8e4da] flex items-center gap-1.5">
+                  <Zap className="w-3 h-3 text-[#c98a2c]" />
                   C-UAV + SPEED · {Math.ceil(ks.counterUavActiveTimer)}s
                 </div>
               )}
               {ks.airstrikeIncomingTimer > 0 && (
-                <div className="px-2 py-0.5 rounded bg-red-500/25 border border-red-400/60 text-[10px] font-mono-num font-bold text-red-200 flex items-center gap-1.5">
-                  <Plane className="w-3 h-3" />
+                <div className="px-2 py-0.5 rounded bg-[#b83a2d]/30 border border-[#b83a2d]/65 text-[10px] font-mono-num font-bold text-[#e8e4da] flex items-center gap-1.5">
+                  <Plane className="w-3 h-3 text-[#d46255]" />
                   AIRSTRIKE INBOUND · {Math.ceil(ks.airstrikeIncomingTimer)}s
                 </div>
               )}
             </div>
           )}
 
-          {/* 3-Tier Killstreak Stack */}
-          <div className="flex flex-col gap-1 bg-[#0b0f17]/90 border border-white/12 rounded p-1.5 min-w-[144px]">
+          <div className="flex flex-col gap-1 bg-[#0b0d0e]/92 border border-[rgba(214,205,184,0.16)] rounded p-1.5 min-w-[144px]">
             {[
               {
                 id: 'airstrike' as const,
@@ -761,17 +892,17 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   }}
                   className={`relative overflow-hidden rounded px-2 py-1 text-left border transition-colors ${
                     isNext
-                      ? 'bg-amber-500/22 border-amber-400 text-amber-200 cursor-pointer'
+                      ? 'bg-[#c98a2c]/22 border-[#c98a2c] text-[#e8e4da] cursor-pointer'
                       : tier.ready
-                      ? 'bg-amber-500/12 border-amber-400/50 text-amber-200 cursor-pointer'
+                      ? 'bg-[#c98a2c]/12 border-[#c98a2c]/55 text-[#c8b58a] cursor-pointer'
                       : tier.active
-                      ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-200 cursor-default'
-                      : 'bg-[#101520]/85 border-white/8 text-slate-400 cursor-default'
+                      ? 'bg-[#5a6b4c]/25 border-[#8ca478]/50 text-[#e8e4da] cursor-default'
+                      : 'bg-[#141716] border-[rgba(214,205,184,0.08)] text-[#8e948f] cursor-default'
                   }`}
                 >
                   <div
                     className={`absolute inset-y-0 left-0 pointer-events-none ${
-                      tier.ready ? 'bg-amber-400/20' : 'bg-white/[0.06]'
+                      tier.ready ? 'bg-[#c98a2c]/22' : 'bg-[rgba(214,205,184,0.07)]'
                     }`}
                     style={{ width: `${progressPct}%` }}
                   />
@@ -780,7 +911,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       {tier.icon}
                       {tier.label}
                     </span>
-                    <span className={tier.ready ? 'text-amber-300 font-extrabold' : 'text-slate-500'}>
+                    <span className={tier.ready ? 'text-[#c98a2c] font-extrabold' : 'text-[#8e948f]'}>
                       {tier.ready ? 'READY' : `${Math.min(hud.localStreak, tier.kills)}/${tier.kills}`}
                     </span>
                   </div>
@@ -788,10 +919,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               );
             })}
 
-            <div className="flex items-center justify-between px-1 pt-0.5 text-[9px] font-mono-num text-slate-400">
+            <div className="flex items-center justify-between px-1 pt-0.5 text-[9px] font-mono-num text-[#8e948f]">
               <span>STREAK: {hud.localStreak}</span>
-              <span className={ks.nextReadyId ? 'text-amber-300 font-bold' : ''}>
-                {device === 'kbm' ? '[4] CALL' : 'D-PAD →'}
+              <span className={ks.nextReadyId ? 'text-[#c98a2c] font-bold' : ''}>
+                {device === 'kbm' ? `[${formatKeyCode(keybinds.killstreak)}] CALL` : 'D-PAD →'}
               </span>
             </div>
           </div>
@@ -803,45 +934,43 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         <>
           {hud.deathCam ? (
             <div className="fixed inset-0 pointer-events-none flex flex-col justify-between" data-testid="hud-killcam">
-              {/* Top letterbox bar */}
-              <div className="w-full h-14 bg-[#06080d]/92 border-b border-red-500/35 flex items-center justify-between px-6">
+              <div className="w-full h-14 bg-[#0b0d0e]/94 border-b border-[#b83a2d]/45 flex items-center justify-between px-6">
                 <div className="flex items-center gap-3">
-                  <span className="px-2 py-0.5 rounded bg-red-600 text-white font-display text-xs font-bold uppercase tracking-[0.2em]">
+                  <span className="px-2 py-0.5 rounded bg-[#b83a2d] text-[#e8e4da] font-display text-xs font-bold uppercase tracking-[0.2em]">
                     KILLCAM
                   </span>
-                  <span className="text-xs font-mono-num text-slate-300">
+                  <span className="text-xs font-mono-num text-[#c8b58a]">
                     Tracking Eliminator · {hud.deathCam.distanceM}m
                   </span>
                 </div>
-                <div className="font-mono-num text-xs text-amber-300 font-bold">
+                <div className="font-mono-num text-xs text-[#c98a2c] font-bold">
                   {hud.modeId === 'snd'
                     ? 'Spectating until next round'
                     : `RESPAWN IN ${hud.respawnTimer.toFixed(1)}s`}
                 </div>
               </div>
 
-              {/* Bottom killer card bar */}
-              <div className="w-full bg-[#06080d]/94 border-t border-red-500/35 px-6 py-3.5 flex flex-wrap items-center justify-center gap-6">
+              <div className="w-full bg-[#0b0d0e]/95 border-t border-[#b83a2d]/45 px-6 py-3.5 flex flex-wrap items-center justify-center gap-6">
                 <div className="flex items-center gap-3">
                   <div
                     className={`w-1.5 h-10 rounded-sm ${
-                      hud.deathCam.killerTeam === 'alpha' ? 'bg-sky-400' : 'bg-orange-400'
+                      hud.deathCam.killerTeam === 'alpha' ? 'bg-[#8ca478]' : 'bg-[#b83a2d]'
                     }`}
                   />
                   <div>
-                    <div className="text-[10px] font-mono-num uppercase tracking-widest text-slate-400">
+                    <div className="text-[10px] font-mono-num uppercase tracking-widest text-[#8e948f]">
                       Eliminated By
                     </div>
                     <div className="flex items-center gap-2">
                       <span
                         className={`font-display text-2xl font-bold uppercase tracking-wider leading-none ${
-                          hud.deathCam.killerTeam === 'alpha' ? 'text-sky-300' : 'text-orange-300'
+                          hud.deathCam.killerTeam === 'alpha' ? 'text-[#8ca478]' : 'text-[#d46255]'
                         }`}
                       >
                         {hud.deathCam.killerName}
                       </span>
                       {hud.deathCam.headshot && (
-                        <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-[10px] font-mono-num font-bold text-amber-300">
+                        <span className="px-1.5 py-0.5 rounded bg-[#c98a2c]/20 border border-[#c98a2c]/55 text-[10px] font-mono-num font-bold text-[#c98a2c]">
                           HEADSHOT
                         </span>
                       )}
@@ -849,25 +978,25 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   </div>
                 </div>
 
-                <div className="h-8 w-px bg-white/10 hidden sm:block" />
+                <div className="h-8 w-px bg-[rgba(214,205,184,0.14)] hidden sm:block" />
 
                 <div className="font-mono-num">
-                  <div className="text-[10px] uppercase text-slate-400">Weapon</div>
-                  <div className="text-sm font-bold text-white">{hud.deathCam.weaponName}</div>
+                  <div className="text-[10px] uppercase text-[#8e948f]">Weapon</div>
+                  <div className="text-sm font-bold text-[#e8e4da]">{hud.deathCam.weaponName}</div>
                 </div>
 
-                <div className="h-8 w-px bg-white/10 hidden sm:block" />
+                <div className="h-8 w-px bg-[rgba(214,205,184,0.14)] hidden sm:block" />
 
                 <div className="min-w-[140px]">
-                  <div className="flex items-center justify-between text-[10px] font-mono-num text-slate-400 mb-1">
+                  <div className="flex items-center justify-between text-[10px] font-mono-num text-[#8e948f] mb-1">
                     <span>KILLER HP</span>
-                    <span className="text-white font-bold">
+                    <span className="text-[#e8e4da] font-bold">
                       {hud.deathCam.killerHealth} / {hud.deathCam.killerMaxHealth}
                     </span>
                   </div>
-                  <div className="h-2 bg-white/10 rounded-sm overflow-hidden">
+                  <div className="h-2 bg-[#1a1e1b] rounded-sm overflow-hidden">
                     <div
-                      className="h-full bg-red-400"
+                      className="h-full bg-[#b83a2d]"
                       style={{
                         width: `${Math.max(
                           0,
@@ -884,11 +1013,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </div>
             </div>
           ) : (
-            <div className="fixed bottom-28 left-1/2 -translate-x-1/2 px-5 py-2.5 bg-[#0b0e14]/92 border border-red-500/40 rounded text-center">
-              <div className="font-display text-xl font-bold uppercase tracking-wider text-red-400">
+            <div className="fixed bottom-28 left-1/2 -translate-x-1/2 px-5 py-2.5 bg-[#0b0d0e]/94 border border-[#b83a2d]/50 rounded text-center">
+              <div className="font-display text-xl font-bold uppercase tracking-wider text-[#d46255]">
                 Eliminated
               </div>
-              <div className="text-xs text-slate-300 font-mono-num">
+              <div className="text-xs text-[#c8b58a] font-mono-num">
                 {hud.modeId === 'snd'
                   ? 'Spectating until next round'
                   : `Respawning in ${hud.respawnTimer.toFixed(1)}s`}
@@ -898,28 +1027,28 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </>
       )}
 
-      {/* CENTER-LOWER: Interactive Prompts (Pointer Lock / S&D Bomb Hold / Inspect / Reload) */}
+      {/* CENTER-LOWER: Interactive Prompts */}
       <div className="fixed bottom-28 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2">
         {hud.isInspecting && hud.alive && !isPaused && !hud.matchOver && (
           <div
             data-testid="hud-inspect-badge"
-            className="px-3.5 py-1 bg-[#0b0f17]/92 border border-amber-400/45 rounded flex items-center gap-2 text-[11px] font-mono-num uppercase tracking-wider text-amber-200"
+            className="px-3.5 py-1 bg-[#0b0d0e]/94 border border-[#c98a2c]/50 rounded flex items-center gap-2 text-[11px] font-mono-num uppercase tracking-wider text-[#c8b58a]"
           >
-            <Eye className="w-3.5 h-3.5 text-amber-400" />
+            <Eye className="w-3.5 h-3.5 text-[#c98a2c]" />
             <span>Inspecting {hud.weaponName}</span>
           </div>
         )}
 
         {hud.interactPrompt && (
-          <div className="px-4 py-2 bg-[#0b0e14]/92 border border-amber-400/50 rounded text-xs font-semibold text-amber-300 flex flex-col items-center gap-1.5">
+          <div className="px-4 py-2 bg-[#0b0d0e]/94 border border-[#c98a2c]/55 rounded text-xs font-semibold text-[#c8b58a] flex flex-col items-center gap-1.5">
             <div className="flex items-center gap-2">
-              <InputGlyph action="reload" device={device} layout={layout} />
+              <InputGlyph action="reload" device={device} layout={layout} keybinds={keybinds} />
               <span>{hud.interactPrompt}</span>
             </div>
             {hud.bomb.actionProgress > 0.02 && (
-              <div className="w-44 h-1.5 bg-white/15 rounded overflow-hidden">
+              <div className="w-44 h-1.5 bg-[#1a1e1b] rounded overflow-hidden">
                 <div
-                  className="h-full bg-amber-400"
+                  className="h-full bg-[#c98a2c]"
                   style={{ width: `${Math.round(hud.bomb.actionProgress * 100)}%` }}
                 />
               </div>
@@ -928,13 +1057,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         )}
 
         {hud.isReloading && (
-          <div className="px-4 py-1.5 bg-[#0b0e14]/92 border border-white/15 rounded flex flex-col items-center gap-1">
-            <span className="text-[11px] font-mono-num uppercase tracking-wider text-slate-200">
+          <div className="px-4 py-1.5 bg-[#0b0d0e]/94 border border-[rgba(214,205,184,0.18)] rounded flex flex-col items-center gap-1">
+            <span className="text-[11px] font-mono-num uppercase tracking-wider text-[#e8e4da]">
               Reloading
             </span>
-            <div className="w-32 h-1 bg-white/15 rounded overflow-hidden">
+            <div className="w-32 h-1 bg-[#1a1e1b] rounded overflow-hidden">
               <div
-                className="h-full bg-amber-400"
+                className="h-full bg-[#c98a2c]"
                 style={{ width: `${Math.round(hud.reloadProgress * 100)}%` }}
               />
             </div>
@@ -942,8 +1071,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         )}
 
         {!hud.isReloading && lowAmmo && hud.alive && hud.reserveAmmo > 0 && !isPaused && !hud.matchOver && (
-          <div className="px-3 py-1 bg-[#0b0e14]/88 border border-amber-400/45 rounded flex items-center gap-1.5 text-[11px] font-semibold text-amber-300">
-            <InputGlyph action="reload" device={device} layout={layout} />
+          <div className="px-3 py-1 bg-[#0b0d0e]/92 border border-[#c98a2c]/50 rounded flex items-center gap-1.5 text-[11px] font-semibold text-[#c98a2c]">
+            <InputGlyph action="reload" device={device} layout={layout} keybinds={keybinds} />
             <span>Reload</span>
           </div>
         )}
@@ -957,52 +1086,54 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             <button
               type="button"
               onClick={onRequestLock}
-              className="hidden sm:flex pointer-events-auto px-4 py-1.5 bg-[#0b0e14]/92 hover:bg-[#171d2a] border border-amber-400/40 rounded text-xs text-amber-200 cursor-pointer items-center gap-2"
+              className="hidden sm:flex pointer-events-auto px-4 py-1.5 bg-[#0b0d0e]/94 hover:bg-[#1a1e1b] border border-[#c98a2c]/45 rounded text-xs text-[#c8b58a] cursor-pointer items-center gap-2"
             >
               <span>Click arena to lock mouse aim</span>
-              <span className="text-slate-500">·</span>
+              <span className="text-[#8e948f]">·</span>
               <InputGlyph action="pause" device={device} layout={layout} />
               <span>Pause</span>
             </button>
           )}
       </div>
 
-      {/* BOTTOM-LEFT: Health Bar with Trailing Damage Ghost & Personal K/D (scaled to maxHealth) */}
+      {/* BOTTOM-LEFT: Health Bar with Trailing Damage Ghost & Personal K/D */}
       <div
         className={`fixed ${
           showTouchControls
             ? 'bottom-3 left-1/2 -translate-x-1/2 scale-90 origin-bottom'
             : 'bottom-3 left-3 sm:bottom-5 sm:left-5'
-        } flex flex-col gap-1 sm:gap-1.5 min-w-[146px] sm:min-w-[224px] bg-[#0b0f17]/92 border border-white/12 shadow-lg rounded px-2.5 sm:px-3.5 py-2 sm:py-2.5`}
+        } flex flex-col gap-1 sm:gap-1.5 min-w-[146px] sm:min-w-[224px] bg-[#0b0d0e]/92 border border-[rgba(214,205,184,0.16)] shadow-lg rounded px-2.5 sm:px-3.5 py-2 sm:py-2.5`}
       >
         <div className="flex items-baseline justify-between gap-2">
           <div className="flex items-baseline gap-1 sm:gap-1.5">
-            <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-400">HP</span>
+            <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-[#8e948f]">
+              HP
+            </span>
             <span
               className={`font-mono-num text-2xl sm:text-3xl font-bold leading-none ${
-                isCriticalHp ? 'text-red-400' : 'text-white'
+                isCriticalHp ? 'text-[#d46255]' : 'text-[#e8e4da]'
               }`}
               data-testid="hud-health"
             >
               {hud.health}
             </span>
             {maxHp !== 100 && (
-              <span className="font-mono-num text-xs text-slate-400">/{maxHp}</span>
+              <span className="font-mono-num text-xs text-[#8e948f]">/{maxHp}</span>
             )}
           </div>
-          <span className="text-[11px] sm:text-xs font-mono-num text-slate-400">
+          <span className="text-[11px] sm:text-xs font-mono-num text-[#8e948f]">
             {hud.localKills}K / {hud.localDeaths}D
             {hud.localAssists > 0 ? ` / ${hud.localAssists}A` : ''}
           </span>
         </div>
-        <div className="relative h-2 sm:h-2.5 bg-[#070a10] border border-white/15 rounded-sm overflow-hidden">
+        <div className="relative h-2 sm:h-2.5 bg-[#141716] border border-[rgba(214,205,184,0.16)] rounded-sm overflow-hidden">
           <div
-            className="absolute inset-y-0 left-0 bg-red-500/75 transition-all duration-300"
+            className="absolute inset-y-0 left-0 bg-[#b83a2d]/75 transition-all duration-300"
             style={{ width: `${ghostHpPct}%` }}
           />
           <div
             className={`absolute inset-y-0 left-0 transition-all duration-75 ${
-              isCriticalHp ? 'bg-red-400' : 'bg-emerald-400'
+              isCriticalHp ? 'bg-[#d46255]' : 'bg-[#8ca478]'
             }`}
             style={{ width: `${hpPct}%` }}
           />
@@ -1011,45 +1142,45 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
       {/* BOTTOM-RIGHT: Weapon, Ammo Counter & Lethal/Tactical Equipment */}
       {!showTouchControls && (
-        <div className="fixed bottom-3 right-3 sm:bottom-5 sm:right-5 flex flex-col items-end gap-1 sm:gap-1.5 bg-[#0b0f17]/92 border border-white/12 shadow-lg rounded px-3 sm:px-4 py-2 sm:py-3">
+        <div className="fixed bottom-3 right-3 sm:bottom-5 sm:right-5 flex flex-col items-end gap-1 sm:gap-1.5 bg-[#0b0d0e]/92 border border-[rgba(214,205,184,0.16)] shadow-lg rounded px-3 sm:px-4 py-2 sm:py-3">
           <div className="flex items-baseline gap-1.5 sm:gap-2">
             <span
               className={`font-mono-num text-2xl sm:text-3xl font-bold leading-none ${
-                lowAmmo ? 'text-amber-400' : 'text-white'
+                lowAmmo ? 'text-[#c98a2c]' : 'text-[#e8e4da]'
               }`}
               data-testid="hud-ammo"
             >
               {hud.ammoInMag}
             </span>
-            <span className="font-mono-num text-xs sm:text-sm text-slate-400">/ {hud.reserveAmmo}</span>
+            <span className="font-mono-num text-xs sm:text-sm text-[#8e948f]">/ {hud.reserveAmmo}</span>
           </div>
-          <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-semibold text-slate-200">
+          <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-semibold text-[#e8e4da]">
             <span className="hidden sm:inline-flex">
-              <InputGlyph action="swap" device={device} layout={layout} />
+              <InputGlyph action="swap" device={device} layout={layout} keybinds={keybinds} />
             </span>
             <span className="truncate max-w-[120px] sm:max-w-none">{hud.weaponName}</span>
-            <span className="hidden sm:inline text-[10px] font-mono-num text-slate-400">
+            <span className="hidden sm:inline text-[10px] font-mono-num text-[#8e948f]">
               ({hud.slotIndex === 0 ? 'PRI' : 'SEC'})
             </span>
           </div>
-          <div className="hidden sm:flex items-center gap-3 text-[11px] text-slate-400 pt-1.5 border-t border-white/10">
+          <div className="hidden sm:flex items-center gap-3 text-[11px] text-[#8e948f] pt-1.5 border-t border-[rgba(214,205,184,0.12)]">
             <span
               className={`inline-flex items-center gap-1.5 ${
-                hud.lethalCount > 0 ? 'text-slate-200' : 'text-slate-500'
+                hud.lethalCount > 0 ? 'text-[#c8b58a]' : 'text-[#8e948f]/50'
               }`}
             >
-              <InputGlyph action="lethal" device={device} layout={layout} />
+              <InputGlyph action="lethal" device={device} layout={layout} keybinds={keybinds} />
               <span>
                 {hud.lethalName} ×{hud.lethalCount}
               </span>
             </span>
-            <span className="text-slate-600">·</span>
+            <span className="text-[rgba(214,205,184,0.2)]">·</span>
             <span
               className={`inline-flex items-center gap-1.5 ${
-                hud.tacticalCount > 0 ? 'text-slate-200' : 'text-slate-500'
+                hud.tacticalCount > 0 ? 'text-[#c8b58a]' : 'text-[#8e948f]/50'
               }`}
             >
-              <InputGlyph action="tactical" device={device} layout={layout} />
+              <InputGlyph action="tactical" device={device} layout={layout} keybinds={keybinds} />
               <span>
                 {hud.tacticalName} ×{hud.tacticalCount}
               </span>
@@ -1070,7 +1201,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
       {/* TAB / GAMEPAD VIEW SCOREBOARD OVERLAY */}
       {scoreboardVisible && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/65 p-6">
+        <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/70 p-6">
           <ScoreboardTable
             hud={hud}
             profile={profile}
@@ -1083,56 +1214,61 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* PAUSE MODAL */}
       {isPaused && !hud.matchOver && (
         <div
-          className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4 pointer-events-auto"
+          className="fixed inset-0 z-40 flex items-center justify-center bg-black/78 p-4 pointer-events-auto"
           role="dialog"
           aria-modal="true"
           aria-label="Match Paused"
+          data-testid="pause-modal"
         >
-          <div className="tac-panel w-full max-w-md rounded-md p-6 flex flex-col gap-4">
+          <div className="tac-panel w-full max-w-md rounded p-6 flex flex-col gap-4 max-h-[92vh] overflow-y-auto">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 className="font-display text-3xl font-bold uppercase tracking-wider text-white">
-                  Match Paused
+                <h2 className="font-display text-3xl font-bold uppercase tracking-wider text-[#e8e4da]">
+                  {campaign ? 'Mission Paused' : 'Match Paused'}
                 </h2>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  {hud.mapName} · {modeDef?.name}
+                <p className="text-xs text-[#8e948f] mt-0.5 font-mono-num">
+                  {campaign
+                    ? `${campaign.missionCode} · ${campaign.missionTitle} (${hud.mapName})`
+                    : `${hud.mapName} · ${modeDef?.name}`}
                 </p>
               </div>
               <InputGlyph action="pause" device={device} layout={layout} />
             </div>
 
-            {/* Quick Loadout Switch */}
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="pause-loadout" className="text-xs font-semibold text-slate-300">
-                Active Loadout
-              </label>
-              <select
-                id="pause-loadout"
-                value={activeLoadoutIndex}
-                onChange={(e) => onSwitchLoadout(Number(e.target.value))}
-                className="bg-[#151c29] border border-white/15 rounded px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
-              >
-                {loadouts.map((l, i) => (
-                  <option key={l.id} value={i}>
-                    {i + 1}. {l.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {/* Quick Loadout Switch (Multiplayer / Private Match) */}
+            {!campaign && (
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="pause-loadout" className="text-xs font-semibold text-[#c8b58a]">
+                  Active Loadout
+                </label>
+                <select
+                  id="pause-loadout"
+                  value={activeLoadoutIndex}
+                  onChange={(e) => onSwitchLoadout(Number(e.target.value))}
+                  className="bg-[#0b0d0e] border border-[rgba(214,205,184,0.18)] rounded px-3 py-2 text-xs text-[#e8e4da] focus:outline-none focus:border-[#c98a2c]"
+                >
+                  {loadouts.map((l, i) => (
+                    <option key={l.id} value={i}>
+                      {i + 1}. {l.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
-            {/* Quick Tactical Keybinds Reminder */}
-            <div className="px-3 py-2 rounded bg-[#0c1018] border border-white/8 text-[11px] font-mono-num text-slate-400 flex flex-wrap items-center justify-between gap-2">
-              <span>[I] / Hold D-Pad ← Inspect</span>
-              <span>[4] / D-Pad → Killstreak</span>
+            <div className="px-3 py-2 rounded bg-[#0b0d0e] border border-[rgba(214,205,184,0.12)] text-[11px] font-mono-num text-[#8e948f] flex flex-wrap items-center justify-between gap-2">
+              <span>[{formatKeyCode(keybinds.inspect)}] / Hold D-Pad ← Inspect</span>
+              <span>[{formatKeyCode(keybinds.killstreak)}] / D-Pad → Killstreak</span>
             </div>
 
             <div className="flex flex-col gap-2.5 pt-1">
               <button
                 type="button"
+                data-testid="pause-resume-btn"
                 onClick={onResume}
-                className="w-full py-3 bg-amber-500 hover:bg-amber-400 text-[#0b0d10] font-display text-xl font-bold uppercase tracking-wider rounded transition-colors cursor-pointer"
+                className="w-full py-3 bg-[#c98a2c] hover:bg-[#d89b3c] text-[#0b0d0e] font-display text-xl font-bold uppercase tracking-wider rounded transition-colors cursor-pointer"
               >
-                Resume Match
+                {campaign ? 'Resume Mission' : 'Resume Match'}
               </button>
               {onInspectWeapon && (
                 <button
@@ -1141,32 +1277,42 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     onResume();
                     window.setTimeout(() => onInspectWeapon(), 80);
                   }}
-                  className="w-full py-2 bg-[#171d29] hover:bg-[#202838] border border-white/12 text-slate-200 text-xs font-semibold rounded flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  className="w-full py-2 bg-[#1a1e1b] hover:bg-[#232924] border border-[rgba(214,205,184,0.16)] text-[#e8e4da] text-xs font-semibold rounded flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
-                  <Eye className="w-3.5 h-3.5 text-amber-400" />
+                  <Eye className="w-3.5 h-3.5 text-[#c98a2c]" />
                   Inspect Weapon
                 </button>
               )}
               <button
                 type="button"
                 onClick={onOpenSettings}
-                className="w-full py-2.5 bg-[#171d29] hover:bg-[#202838] border border-white/12 text-slate-100 text-xs font-semibold rounded flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                className="w-full py-2.5 bg-[#1a1e1b] hover:bg-[#232924] border border-[rgba(214,205,184,0.16)] text-[#e8e4da] text-xs font-semibold rounded flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
-                <Settings className="w-3.5 h-3.5 text-amber-400" />
+                <Settings className="w-3.5 h-3.5 text-[#c98a2c]" />
                 Settings
               </button>
               <button
                 type="button"
-                onClick={onRestart}
-                className="w-full py-2.5 bg-[#171d29] hover:bg-[#202838] border border-white/12 text-slate-100 text-xs font-semibold rounded flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                onClick={campaign && onRetryCampaign ? onRetryCampaign : onRestart}
+                className="w-full py-2.5 bg-[#1a1e1b] hover:bg-[#232924] border border-[rgba(214,205,184,0.16)] text-[#e8e4da] text-xs font-semibold rounded flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
-                Restart Match
+                <RotateCcw className="w-3.5 h-3.5 text-[#c8b58a]" />
+                {campaign ? 'Restart Mission' : 'Restart Match'}
               </button>
+              {campaign && onOpenCampaignDossier && (
+                <button
+                  type="button"
+                  onClick={onOpenCampaignDossier}
+                  className="w-full py-2.5 bg-[#141716] hover:bg-[#1a1e1b] border border-[rgba(214,205,184,0.16)] text-[#c8b58a] text-xs font-semibold rounded flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  Campaign Dossier
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onExitToMenu}
-                className="w-full py-2.5 bg-transparent hover:bg-red-500/15 border border-red-500/35 text-red-300 text-xs font-semibold rounded transition-colors cursor-pointer"
+                className="w-full py-2.5 bg-transparent hover:bg-[#b83a2d]/15 border border-[#b83a2d]/45 text-[#d46255] text-xs font-semibold rounded transition-colors cursor-pointer"
               >
                 Leave to Main Menu
               </button>
@@ -1175,8 +1321,158 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       )}
 
-      {/* POST-MATCH PLAY OF THE GAME / MVP LEADERBOARD MODAL */}
-      {hud.matchOver && (
+      {/* CAMPAIGN MISSION ACCOMPLISHED OVERLAY */}
+      {hud.matchOver && campaign && campaign.status === 'accomplished' && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center bg-black/82 p-4 pointer-events-auto"
+          role="dialog"
+          aria-modal="true"
+          data-testid="campaign-accomplished-modal"
+        >
+          <div className="tac-panel w-full max-w-lg rounded p-6 flex flex-col gap-5 max-h-[92vh] overflow-y-auto">
+            <div className="flex flex-col items-center text-center gap-1.5 border-b border-[rgba(214,205,184,0.14)] pb-4">
+              <span className="text-[11px] font-mono-num uppercase tracking-[0.22em] text-[#8ca478] font-bold">
+                {campaign.missionCode} · Objective Complete
+              </span>
+              <h2 className="font-display text-4xl font-bold uppercase tracking-wider text-[#e8e4da]">
+                Mission Accomplished
+              </h2>
+              <div className="text-xs font-mono-num text-[#c8b58a]">{campaign.missionTitle}</div>
+
+              {/* 1–3 Star Rating */}
+              <div className="flex items-center gap-2 mt-2">
+                {[1, 2, 3].map((s) => (
+                  <Star
+                    key={s}
+                    className={`w-7 h-7 ${
+                      campaign.starsEarned >= s
+                        ? 'text-[#c98a2c] fill-[#c98a2c]'
+                        : 'text-[#8e948f]/30'
+                    }`}
+                  />
+                ))}
+              </div>
+              <div className="font-mono-num text-sm font-bold text-[#c98a2c] mt-1">
+                +{campaign.xpAwarded} Career XP Awarded
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5 text-center">
+              <div className="bg-[#0b0d0e] border border-[rgba(214,205,184,0.12)] rounded p-3">
+                <div className="text-[10px] font-mono-num uppercase text-[#8e948f]">Clear Time</div>
+                <div className="font-mono-num text-lg font-bold text-[#e8e4da] mt-0.5">
+                  {formatClock(campaign.clearTimeSec)}
+                </div>
+              </div>
+              <div className="bg-[#0b0d0e] border border-[rgba(214,205,184,0.12)] rounded p-3">
+                <div className="text-[10px] font-mono-num uppercase text-[#8e948f]">Accuracy</div>
+                <div className="font-mono-num text-lg font-bold text-[#c8b58a] mt-0.5">
+                  {campaign.accuracyPct}%
+                </div>
+              </div>
+              <div className="bg-[#0b0d0e] border border-[rgba(214,205,184,0.12)] rounded p-3">
+                <div className="text-[10px] font-mono-num uppercase text-[#8e948f]">Deaths</div>
+                <div className="font-mono-num text-lg font-bold text-[#e8e4da] mt-0.5">
+                  {campaign.deaths}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2.5">
+              {campaign.hasNextMission && onNextCampaignMission && (
+                <button
+                  type="button"
+                  data-testid="campaign-next-btn"
+                  onClick={onNextCampaignMission}
+                  className="w-full py-3 bg-[#c98a2c] hover:bg-[#d89b3c] text-[#0b0d0e] font-display text-xl font-bold uppercase tracking-wider rounded flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <span>Next Mission</span>
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+              )}
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={onRetryCampaign ?? onRestart}
+                  className="py-2.5 bg-[#1a1e1b] hover:bg-[#232924] border border-[rgba(214,205,184,0.16)] text-[#e8e4da] text-xs font-semibold rounded flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 text-[#c8b58a]" />
+                  Replay Mission
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenCampaignDossier ?? onExitToMenu}
+                  className="py-2.5 bg-[#1a1e1b] hover:bg-[#232924] border border-[rgba(214,205,184,0.16)] text-[#c8b58a] text-xs font-semibold rounded flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  Campaign Dossier
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={onExitToMenu}
+                className="w-full py-2 text-xs font-semibold text-[#8e948f] hover:text-[#e8e4da] transition-colors cursor-pointer"
+              >
+                Return to Main Menu
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CAMPAIGN MISSION FAILED OVERLAY */}
+      {hud.matchOver && campaign && campaign.status === 'failed' && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center bg-black/82 p-4 pointer-events-auto"
+          role="dialog"
+          aria-modal="true"
+          data-testid="campaign-failed-modal"
+        >
+          <div className="tac-panel w-full max-w-md rounded p-6 flex flex-col gap-5 border-[#b83a2d]/50">
+            <div className="flex flex-col items-center text-center gap-2 border-b border-[rgba(214,205,184,0.14)] pb-4">
+              <ShieldAlert className="w-9 h-9 text-[#d46255]" />
+              <span className="text-[11px] font-mono-num uppercase tracking-[0.22em] text-[#d46255] font-bold">
+                {campaign.missionCode} · {campaign.missionTitle}
+              </span>
+              <h2 className="font-display text-4xl font-bold uppercase tracking-wider text-[#e8e4da]">
+                Mission Failed
+              </h2>
+              <p className="text-xs text-[#c8b58a]">
+                {campaign.failReason || 'Objective was not completed in time.'}
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-2.5">
+              <button
+                type="button"
+                data-testid="campaign-retry-btn"
+                onClick={onRetryCampaign ?? onRestart}
+                className="w-full py-3 bg-[#c98a2c] hover:bg-[#d89b3c] text-[#0b0d0e] font-display text-xl font-bold uppercase tracking-wider rounded flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4" />
+                Retry Mission
+              </button>
+              <button
+                type="button"
+                onClick={onOpenCampaignDossier ?? onExitToMenu}
+                className="w-full py-2.5 bg-[#1a1e1b] hover:bg-[#232924] border border-[rgba(214,205,184,0.16)] text-[#c8b58a] text-xs font-semibold rounded transition-colors cursor-pointer"
+              >
+                Campaign Dossier
+              </button>
+              <button
+                type="button"
+                onClick={onExitToMenu}
+                className="w-full py-2 text-xs font-semibold text-[#8e948f] hover:text-[#e8e4da] transition-colors cursor-pointer"
+              >
+                Leave to Main Menu
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* POST-MATCH PLAY OF THE GAME / MVP LEADERBOARD MODAL (Multiplayer / Private) */}
+      {hud.matchOver && !campaign && (
         <GameOverModal
           hud={hud}
           profile={profile}
@@ -1193,7 +1489,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 };
 
 /* -------------------------------------------------------------------------- */
-/*  Tactical Mini-Map Canvas (Map Colliders, FOV Cone, Flags, UAV Sweep)      */
+/*  Tactical Mini-Map Canvas (Map Colliders, FOV Cone, Flags, Bosses, UAV)    */
 /* -------------------------------------------------------------------------- */
 const TacticalMinimap: React.FC<{ hud: HudSnapshot }> = ({ hud }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1214,12 +1510,12 @@ const TacticalMinimap: React.FC<{ hud: HudSnapshot }> = ({ hud }) => {
     ctx.save();
     ctx.scale(dpr, dpr);
 
-    // Dark tactical radar backdrop
-    ctx.fillStyle = '#090d14';
+    // Matte gunmetal radar backdrop
+    ctx.fillStyle = '#0b0d0e';
     ctx.fillRect(0, 0, size, size);
 
-    // Subtle radar grid
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.11)';
+    // Tactical sand radar grid
+    ctx.strokeStyle = 'rgba(200, 181, 138, 0.11)';
     ctx.lineWidth = 0.75;
     for (let g = 32; g < size; g += 32) {
       ctx.beginPath();
@@ -1230,7 +1526,6 @@ const TacticalMinimap: React.FC<{ hud: HudSnapshot }> = ({ hud }) => {
       ctx.stroke();
     }
 
-    // Preserve aspect ratio cleanly for both square (Ironbox/Shipment) and rectangular maps
     const pad = 10;
     const avail = size - pad * 2;
     const spanX = Math.max(1, hud.mapBounds.maxX - hud.mapBounds.minX);
@@ -1244,9 +1539,9 @@ const TacticalMinimap: React.FC<{ hud: HudSnapshot }> = ({ hud }) => {
     const toX = (wx: number) => offX + (wx - hud.mapBounds.minX) * scale;
     const toY = (wz: number) => offZ + (wz - hud.mapBounds.minZ) * scale;
 
-    // Playable arena perimeter box
-    ctx.fillStyle = 'rgba(20, 29, 44, 0.55)';
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+    // Playable arena perimeter
+    ctx.fillStyle = 'rgba(26, 30, 27, 0.65)';
+    ctx.strokeStyle = 'rgba(200, 181, 138, 0.28)';
     ctx.lineWidth = 1;
     ctx.fillRect(offX, offZ, drawW, drawH);
     ctx.strokeRect(offX, offZ, drawW, drawH);
@@ -1259,32 +1554,32 @@ const TacticalMinimap: React.FC<{ hud: HudSnapshot }> = ({ hud }) => {
         const rw = Math.max(2, c.w * scale);
         const rd = Math.max(2, c.d * scale);
 
-        let fill = 'rgba(100, 116, 139, 0.56)';
-        let stroke = 'rgba(203, 213, 225, 0.34)';
+        let fill = 'rgba(110, 114, 108, 0.52)';
+        let stroke = 'rgba(200, 181, 138, 0.3)';
         if (c.material === 'container_red') {
-          fill = 'rgba(185, 58, 42, 0.58)';
-          stroke = 'rgba(248, 113, 113, 0.45)';
+          fill = 'rgba(154, 52, 42, 0.58)';
+          stroke = 'rgba(212, 98, 85, 0.42)';
         } else if (c.material === 'container_blue') {
-          fill = 'rgba(37, 99, 175, 0.58)';
-          stroke = 'rgba(96, 165, 250, 0.45)';
+          fill = 'rgba(72, 86, 94, 0.58)';
+          stroke = 'rgba(154, 170, 178, 0.38)';
         } else if (c.material === 'container_olive') {
-          fill = 'rgba(77, 108, 62, 0.58)';
-          stroke = 'rgba(163, 210, 132, 0.42)';
+          fill = 'rgba(90, 107, 76, 0.62)';
+          stroke = 'rgba(140, 164, 120, 0.42)';
         } else if (c.material === 'container_yellow') {
-          fill = 'rgba(180, 122, 18, 0.58)';
-          stroke = 'rgba(251, 191, 36, 0.48)';
+          fill = 'rgba(164, 122, 46, 0.56)';
+          stroke = 'rgba(201, 138, 44, 0.45)';
         } else if (c.material === 'wood' || c.material === 'crate') {
-          fill = 'rgba(146, 108, 62, 0.5)';
-          stroke = 'rgba(214, 180, 130, 0.34)';
+          fill = 'rgba(130, 102, 66, 0.5)';
+          stroke = 'rgba(200, 181, 138, 0.32)';
         } else if (c.material === 'metal') {
-          fill = 'rgba(71, 85, 105, 0.64)';
-          stroke = 'rgba(148, 163, 184, 0.44)';
+          fill = 'rgba(78, 84, 80, 0.64)';
+          stroke = 'rgba(152, 160, 154, 0.4)';
         } else if (c.material === 'sandstone' || c.material === 'stucco') {
-          fill = 'rgba(161, 132, 88, 0.48)';
-          stroke = 'rgba(217, 194, 145, 0.32)';
+          fill = 'rgba(152, 130, 94, 0.48)';
+          stroke = 'rgba(200, 181, 138, 0.32)';
         } else if (c.material === 'snow') {
-          fill = 'rgba(186, 206, 224, 0.45)';
-          stroke = 'rgba(226, 232, 240, 0.35)';
+          fill = 'rgba(176, 182, 178, 0.45)';
+          stroke = 'rgba(232, 228, 218, 0.34)';
         }
 
         ctx.save();
@@ -1306,11 +1601,11 @@ const TacticalMinimap: React.FC<{ hud: HudSnapshot }> = ({ hud }) => {
       const sweepPhase = (now * 0.55) % 1;
       const sweepX = offX + sweepPhase * drawW;
       const grad = ctx.createLinearGradient(sweepX - 24, 0, sweepX, 0);
-      grad.addColorStop(0, 'rgba(52, 211, 153, 0)');
-      grad.addColorStop(1, 'rgba(52, 211, 153, 0.22)');
+      grad.addColorStop(0, 'rgba(140, 164, 120, 0)');
+      grad.addColorStop(1, 'rgba(140, 164, 120, 0.24)');
       ctx.fillStyle = grad;
       ctx.fillRect(Math.max(offX, sweepX - 24), offZ, Math.min(24, sweepX - offX), drawH);
-      ctx.strokeStyle = 'rgba(52, 211, 153, 0.65)';
+      ctx.strokeStyle = 'rgba(140, 164, 120, 0.7)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(sweepX, offZ);
@@ -1318,61 +1613,58 @@ const TacticalMinimap: React.FC<{ hud: HudSnapshot }> = ({ hud }) => {
       ctx.stroke();
     }
 
-    // Objective Icons: Domination A/B/C Flags, Hardpoint Zones, S&D Bomb Sites
+    // Objective Icons: Domination Flags, Hardpoint Zones, S&D Bomb Sites
     for (const z of hud.zones) {
       if (!z.active) continue;
       const zx = toX(z.x);
       const zy = toY(z.z);
       const col =
-        z.owner === 'alpha' ? '#38bdf8' : z.owner === 'bravo' ? '#fb923c' : '#f59e0b';
+        z.owner === 'alpha' ? '#8ca478' : z.owner === 'bravo' ? '#d46255' : '#c98a2c';
 
-      // Zone ring
       ctx.beginPath();
       ctx.arc(zx, zy, 8, 0, Math.PI * 2);
       ctx.fillStyle =
         z.owner === 'alpha'
-          ? 'rgba(56, 189, 248, 0.24)'
+          ? 'rgba(90, 107, 76, 0.35)'
           : z.owner === 'bravo'
-          ? 'rgba(251, 146, 60, 0.24)'
-          : 'rgba(245, 158, 11, 0.24)';
+          ? 'rgba(184, 58, 45, 0.35)'
+          : 'rgba(201, 138, 44, 0.28)';
       ctx.fill();
       ctx.strokeStyle = col;
       ctx.lineWidth = 1.25;
       ctx.stroke();
 
-      // Flag / Objective Label
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = '#e8e4da';
       ctx.font = 'bold 8px monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(z.id.replace('HP', ''), zx, zy + 0.5);
     }
 
-    // S&D planted bomb marker
-    if (hud.modeId === 'snd' && hud.bomb.status === 'planted' && hud.bomb.plantPos) {
+    // Planted bomb / campaign warhead marker
+    if (hud.bomb.status === 'planted' && hud.bomb.plantPos) {
       const bx = toX(hud.bomb.plantPos.x);
       const by = toY(hud.bomb.plantPos.z);
       ctx.beginPath();
       ctx.arc(bx, by, 5.5, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(239, 68, 68, 0.85)';
+      ctx.fillStyle = 'rgba(184, 58, 45, 0.9)';
       ctx.fill();
-      ctx.strokeStyle = '#fef08a';
+      ctx.strokeStyle = '#c8b58a';
       ctx.lineWidth = 1.2;
       ctx.stroke();
     }
 
-    // Player FOV cone (drawn beneath blips)
+    // Player FOV cone
     const localBlip = hud.minimapBlips.find((b) => b.isLocal && b.alive);
     if (localBlip) {
       const lx = toX(localBlip.x);
       const ly = toY(localBlip.z);
-      // Camera yaw = 0 faces -Z (up on radar = -Math.PI/2 in canvas coords); yaw+ turns left (CCW)
       const lookAngle = -Math.PI / 2 - localBlip.yaw;
-      const halfCone = 0.54; // ~62 deg total cone
+      const halfCone = 0.54;
       const coneLen = 28;
       const coneGrad = ctx.createRadialGradient(lx, ly, 2, lx, ly, coneLen);
-      coneGrad.addColorStop(0, 'rgba(251, 191, 36, 0.34)');
-      coneGrad.addColorStop(1, 'rgba(251, 191, 36, 0.02)');
+      coneGrad.addColorStop(0, 'rgba(201, 138, 44, 0.34)');
+      coneGrad.addColorStop(1, 'rgba(201, 138, 44, 0.02)');
       ctx.beginPath();
       ctx.moveTo(lx, ly);
       ctx.arc(lx, ly, coneLen, lookAngle - halfCone, lookAngle + halfCone);
@@ -1381,7 +1673,7 @@ const TacticalMinimap: React.FC<{ hud: HudSnapshot }> = ({ hud }) => {
       ctx.fill();
     }
 
-    // Operator blips (teammates, live-firing / UAV-revealed enemies, and local player arrow)
+    // Operator & Boss blips
     for (const b of hud.minimapBlips) {
       if (!b.alive) continue;
       const bx = toX(b.x);
@@ -1397,11 +1689,25 @@ const TacticalMinimap: React.FC<{ hud: HudSnapshot }> = ({ hud }) => {
         ctx.lineTo(0, 2);
         ctx.lineTo(-4.5, 4.5);
         ctx.closePath();
-        ctx.fillStyle = '#fbbf24';
+        ctx.fillStyle = '#c98a2c';
         ctx.fill();
-        ctx.strokeStyle = '#090d14';
+        ctx.strokeStyle = '#0b0d0e';
         ctx.lineWidth = 1;
         ctx.stroke();
+        ctx.restore();
+        continue;
+      }
+
+      if (b.isBoss) {
+        ctx.save();
+        ctx.translate(bx, by);
+        ctx.rotate(Math.PI / 4);
+        const s = b.isBoss === 'juggernaut' ? 5.5 : 4.6;
+        ctx.fillStyle = '#b83a2d';
+        ctx.strokeStyle = '#c98a2c';
+        ctx.lineWidth = 1.4;
+        ctx.fillRect(-s, -s, s * 2, s * 2);
+        ctx.strokeRect(-s, -s, s * 2, s * 2);
         ctx.restore();
         continue;
       }
@@ -1412,16 +1718,16 @@ const TacticalMinimap: React.FC<{ hud: HudSnapshot }> = ({ hud }) => {
       if (!isFriendly && b.isFiring) {
         ctx.beginPath();
         ctx.arc(bx, by, 6.2, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(239, 68, 68, 0.55)';
+        ctx.strokeStyle = 'rgba(184, 58, 45, 0.6)';
         ctx.lineWidth = 1.2;
         ctx.stroke();
       }
 
       ctx.beginPath();
       ctx.arc(bx, by, isFriendly ? 3.2 : 3.5, 0, Math.PI * 2);
-      ctx.fillStyle = isFriendly ? '#38bdf8' : '#ef4444';
+      ctx.fillStyle = isFriendly ? '#8ca478' : '#b83a2d';
       ctx.fill();
-      ctx.strokeStyle = '#090d14';
+      ctx.strokeStyle = '#0b0d0e';
       ctx.lineWidth = 0.8;
       ctx.stroke();
     }
@@ -1433,18 +1739,18 @@ const TacticalMinimap: React.FC<{ hud: HudSnapshot }> = ({ hud }) => {
 
   return (
     <div
-      className={`w-24 h-24 sm:w-40 sm:h-40 bg-[#090d14]/92 rounded border ${
-        uavActive ? 'border-emerald-400/60' : 'border-white/14'
+      className={`w-24 h-24 sm:w-40 sm:h-40 bg-[#0b0d0e]/94 rounded border ${
+        uavActive ? 'border-[#8ca478]/65' : 'border-[rgba(214,205,184,0.18)]'
       } shadow-lg relative overflow-hidden`}
       data-testid="hud-minimap"
     >
       <canvas ref={canvasRef} className="w-full h-full block" />
       <div className="absolute bottom-1 inset-x-1 sm:inset-x-1.5 flex items-center justify-between text-[8px] sm:text-[9px] font-mono-num pointer-events-none">
-        <span className="text-slate-300 bg-[#090d14]/80 px-1 rounded truncate max-w-[74px] sm:max-w-[104px]">
+        <span className="text-[#c8b58a] bg-[#0b0d0e]/85 px-1 rounded truncate max-w-[74px] sm:max-w-[104px]">
           {hud.mapName}
         </span>
         {uavActive && (
-          <span className="text-emerald-300 font-bold bg-[#090d14]/85 px-1 rounded">UAV</span>
+          <span className="text-[#8ca478] font-bold bg-[#0b0d0e]/90 px-1 rounded">UAV</span>
         )}
       </div>
     </div>
@@ -1452,23 +1758,22 @@ const TacticalMinimap: React.FC<{ hud: HudSnapshot }> = ({ hud }) => {
 };
 
 /* -------------------------------------------------------------------------- */
-/*  Bespoke SVG Medal Emblems                                                 */
+/*  Bespoke SVG Medal Emblems (Military Brass / Olive / Crimson Palette)      */
 /* -------------------------------------------------------------------------- */
 const MedalEmblemSvg: React.FC<{ medal: MedalId }> = ({ medal }) => {
   const palette: Record<MedalId, { outer: string; inner: string; accent: string }> = {
-    headshot: { outer: '#f59e0b', inner: '#78350f', accent: '#fef08a' },
-    double_kill: { outer: '#38bdf8', inner: '#0c4a6e', accent: '#bae6fd' },
-    triple_kill: { outer: '#a855f7', inner: '#4c1d95', accent: '#e9d5ff' },
-    bloodthirsty: { outer: '#ef4444', inner: '#7f1d1d', accent: '#fecaca' },
-    one_shot: { outer: '#f97316', inner: '#7c2d12', accent: '#fed7aa' },
-    longshot: { outer: '#10b981', inner: '#064e3b', accent: '#a7f3d0' },
-    revenge: { outer: '#f43f5e', inner: '#881337', accent: '#fecdd3' },
+    headshot: { outer: '#c98a2c', inner: '#3d2a0f', accent: '#e8e4da' },
+    double_kill: { outer: '#c8b58a', inner: '#2c2920', accent: '#e8e4da' },
+    triple_kill: { outer: '#c98a2c', inner: '#3a2210', accent: '#c8b58a' },
+    bloodthirsty: { outer: '#b83a2d', inner: '#3f1512', accent: '#e8e4da' },
+    one_shot: { outer: '#c98a2c', inner: '#362312', accent: '#e8e4da' },
+    longshot: { outer: '#8ca478', inner: '#212b1b', accent: '#e8e4da' },
+    revenge: { outer: '#d46255', inner: '#3e1714', accent: '#e8e4da' },
   };
   const c = palette[medal];
 
   return (
     <svg viewBox="0 0 44 44" className="w-10 h-10 shrink-0" aria-hidden="true">
-      {/* Hexagonal tactical medal frame */}
       <polygon
         points="22,2 40,12 40,32 22,42 4,32 4,12"
         fill={c.inner}
@@ -1480,7 +1785,7 @@ const MedalEmblemSvg: React.FC<{ medal: MedalId }> = ({ medal }) => {
         fill="none"
         stroke={c.accent}
         strokeWidth="0.9"
-        strokeOpacity="0.6"
+        strokeOpacity="0.55"
       />
       {medal === 'headshot' && (
         <g stroke={c.accent} strokeWidth="1.8" fill="none">
@@ -1584,7 +1889,7 @@ const TouchControlsOverlay: React.FC<{
     }
     setStickOffset({ x: dx, y: dy });
     const nx = dx / maxRadius;
-    const ny = -dy / maxRadius; // upward = forward (+1)
+    const ny = -dy / maxRadius;
     const sprint = ny > 0.82 && Math.abs(nx) < 0.55;
     onTouchInput({ moveX: nx, moveY: ny, sprint });
   };
@@ -1630,7 +1935,6 @@ const TouchControlsOverlay: React.FC<{
       className="fixed inset-0 pointer-events-none select-none touch-none"
       data-testid="touch-fps-controls"
     >
-      {/* Right-half invisible smooth look drag pad */}
       <div
         onPointerDown={handleLookDown}
         onPointerMove={handleLookMove}
@@ -1640,36 +1944,32 @@ const TouchControlsOverlay: React.FC<{
         aria-label="Look Area"
       />
 
-      {/* Left Virtual Movement Joystick */}
       <div
         onPointerDown={handleStickDown}
         onPointerMove={handleStickMove}
         onPointerUp={handleStickUp}
         onPointerCancel={handleStickUp}
-        className="fixed bottom-8 left-6 w-32 h-32 rounded-full bg-white/[0.08] border-2 border-white/25 pointer-events-auto touch-none flex items-center justify-center"
+        className="fixed bottom-8 left-6 w-32 h-32 rounded-full bg-[#0b0d0e]/45 border-2 border-[rgba(214,205,184,0.28)] pointer-events-auto touch-none flex items-center justify-center"
         aria-label="Move Joystick"
       >
         <div
-          className="w-12 h-12 rounded-full bg-amber-400/75 border-2 border-white/80 shadow-lg"
+          className="w-12 h-12 rounded-full bg-[#c98a2c]/75 border-2 border-[#e8e4da]/80 shadow-lg"
           style={{
             transform: `translate(${stickOffset.x}px, ${stickOffset.y}px)`,
           }}
         />
-        <span className="absolute -top-5 text-[9px] font-mono-num uppercase tracking-wider text-white/60">
+        <span className="absolute -top-5 text-[9px] font-mono-num uppercase tracking-wider text-[#c8b58a]/80">
           Move / Push Up Sprint
         </span>
       </div>
 
-      {/* Right-side Dedicated Action Buttons */}
       <div className="fixed bottom-6 right-5 flex flex-col items-end gap-2.5 pointer-events-none">
-        {/* Compact ammo readout above touch buttons */}
-        <div className="px-2.5 py-1 rounded bg-[#0b0f17]/88 border border-white/15 font-mono-num text-xs text-white flex items-center gap-2">
-          <span className="font-bold text-amber-300">{hud.ammoInMag}</span>
-          <span className="text-slate-400">/ {hud.reserveAmmo}</span>
-          <span className="text-[10px] text-slate-300 truncate max-w-[90px]">{hud.weaponName}</span>
+        <div className="px-2.5 py-1 rounded bg-[#0b0d0e]/90 border border-[rgba(214,205,184,0.18)] font-mono-num text-xs text-[#e8e4da] flex items-center gap-2">
+          <span className="font-bold text-[#c98a2c]">{hud.ammoInMag}</span>
+          <span className="text-[#8e948f]">/ {hud.reserveAmmo}</span>
+          <span className="text-[10px] text-[#c8b58a] truncate max-w-[90px]">{hud.weaponName}</span>
         </div>
 
-        {/* Upper Utility Row: Killstreak, Swap, Reload */}
         <div className="flex items-center gap-2 pointer-events-auto">
           {ksReady && (
             <button
@@ -1678,7 +1978,7 @@ const TouchControlsOverlay: React.FC<{
                 e.stopPropagation();
                 onTouchAction('killstreak');
               }}
-              className="w-12 h-12 rounded-full bg-amber-500/85 border-2 border-amber-200 text-[#0b0d10] font-display text-[10px] font-extrabold uppercase flex items-center justify-center shadow-lg"
+              className="w-12 h-12 rounded-full bg-[#c98a2c]/90 border-2 border-[#e8e4da] text-[#0b0d0e] font-display text-[10px] font-extrabold uppercase flex items-center justify-center shadow-lg"
             >
               STREAK
             </button>
@@ -1689,7 +1989,7 @@ const TouchControlsOverlay: React.FC<{
               e.stopPropagation();
               onTouchAction('swap');
             }}
-            className="w-12 h-12 rounded-full bg-[#0d121c]/80 border border-white/25 text-slate-100 font-mono-num text-[10px] font-bold uppercase flex items-center justify-center"
+            className="w-12 h-12 rounded-full bg-[#141716]/85 border border-[rgba(214,205,184,0.28)] text-[#e8e4da] font-mono-num text-[10px] font-bold uppercase flex items-center justify-center"
           >
             SWAP
           </button>
@@ -1699,13 +1999,12 @@ const TouchControlsOverlay: React.FC<{
               e.stopPropagation();
               onTouchAction('reload');
             }}
-            className="w-12 h-12 rounded-full bg-[#0d121c]/80 border border-white/25 text-amber-300 font-mono-num text-[10px] font-bold uppercase flex items-center justify-center"
+            className="w-12 h-12 rounded-full bg-[#141716]/85 border border-[rgba(214,205,184,0.28)] text-[#c98a2c] font-mono-num text-[10px] font-bold uppercase flex items-center justify-center"
           >
             RLD
           </button>
         </div>
 
-        {/* Lower Combat Cluster: ADS, Crouch/Slide, Jump, FIRE */}
         <div className="flex items-end gap-2.5 pointer-events-auto">
           <div className="flex flex-col gap-2">
             <button
@@ -1718,8 +2017,8 @@ const TouchControlsOverlay: React.FC<{
               }}
               className={`w-14 h-14 rounded-full border-2 font-mono-num text-[11px] font-bold uppercase flex flex-col items-center justify-center ${
                 adsActive
-                  ? 'bg-amber-500/45 border-amber-300 text-amber-100'
-                  : 'bg-[#0d121c]/78 border-white/25 text-white'
+                  ? 'bg-[#c98a2c]/45 border-[#c98a2c] text-[#e8e4da]'
+                  : 'bg-[#141716]/85 border-[rgba(214,205,184,0.28)] text-[#e8e4da]'
               }`}
             >
               <Crosshair className="w-4 h-4" />
@@ -1731,7 +2030,7 @@ const TouchControlsOverlay: React.FC<{
                 e.stopPropagation();
                 onTouchAction('crouch');
               }}
-              className="w-14 h-12 rounded-full bg-[#0d121c]/78 border border-white/25 text-slate-100 font-mono-num text-[10px] font-bold uppercase flex items-center justify-center"
+              className="w-14 h-12 rounded-full bg-[#141716]/85 border border-[rgba(214,205,184,0.28)] text-[#e8e4da] font-mono-num text-[10px] font-bold uppercase flex items-center justify-center"
             >
               SLIDE
             </button>
@@ -1744,7 +2043,7 @@ const TouchControlsOverlay: React.FC<{
                 e.stopPropagation();
                 onTouchAction('jump');
               }}
-              className="w-14 h-12 rounded-full bg-[#0d121c]/78 border border-white/25 text-slate-100 font-mono-num text-[10px] font-bold uppercase flex items-center justify-center"
+              className="w-14 h-12 rounded-full bg-[#141716]/85 border border-[rgba(214,205,184,0.28)] text-[#e8e4da] font-mono-num text-[10px] font-bold uppercase flex items-center justify-center"
             >
               JUMP
             </button>
@@ -1767,8 +2066,8 @@ const TouchControlsOverlay: React.FC<{
               }}
               className={`w-20 h-20 rounded-full border-2 font-display text-lg font-extrabold uppercase tracking-wider flex items-center justify-center shadow-xl ${
                 fireActive
-                  ? 'bg-red-500/90 border-red-200 text-white scale-95'
-                  : 'bg-amber-500/75 border-amber-200/90 text-[#0b0d10]'
+                  ? 'bg-[#b83a2d] border-[#e8e4da] text-[#e8e4da] scale-95'
+                  : 'bg-[#c98a2c]/85 border-[#e8e4da]/90 text-[#0b0d0e]'
               }`}
             >
               FIRE
@@ -1793,19 +2092,19 @@ const ScoreboardTable: React.FC<{
   const sorted = [...hud.scoreboard].sort((a, b) => b.kills - a.kills || b.score - a.score);
   return (
     <div
-      className={`w-full ${compact ? '' : 'max-w-2xl'} bg-[#0f141e] border border-white/12 rounded overflow-hidden`}
+      className={`w-full ${compact ? '' : 'max-w-2xl'} bg-[#141716] border border-[rgba(214,205,184,0.16)] rounded overflow-hidden`}
     >
-      <div className="px-4 py-2.5 bg-[#0b0e15] border-b border-white/10 flex items-center justify-between text-xs">
-        <span className="font-display text-base font-bold uppercase tracking-wider text-white">
+      <div className="px-4 py-2.5 bg-[#0b0d0e] border-b border-[rgba(214,205,184,0.14)] flex items-center justify-between text-xs">
+        <span className="font-display text-base font-bold uppercase tracking-wider text-[#e8e4da]">
           Scoreboard · {hud.mapName}
         </span>
-        <span className="font-mono-num text-slate-400">
+        <span className="font-mono-num text-[#c8b58a]">
           Alpha {hud.alphaScore} — Bravo {hud.bravoScore}
         </span>
       </div>
-      <div className="max-h-56 overflow-y-auto">
+      <div className="max-h-[65vh] overflow-y-auto">
         <table className="w-full text-left text-xs">
-          <thead className="text-[11px] text-slate-400 border-b border-white/10">
+          <thead className="text-[11px] text-[#8e948f] border-b border-[rgba(214,205,184,0.12)]">
             <tr>
               <th className="px-4 py-2">Operator</th>
               <th className="px-3 py-2">Squad</th>
@@ -1815,13 +2114,13 @@ const ScoreboardTable: React.FC<{
               <th className="px-4 py-2 text-right">Score</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-white/5 font-mono-num">
+          <tbody className="divide-y divide-[rgba(214,205,184,0.06)] font-mono-num">
             {sorted.map((p) => {
               const isLocal = !p.isBot && p.name === callsign;
               const pPrestige = isLocal ? profile.prestige : p.prestige ?? 0;
               const pLevel = isLocal ? profile.level : p.level ?? 1;
               return (
-                <tr key={p.id} className={isLocal ? 'bg-amber-500/8 text-white' : 'text-slate-200'}>
+                <tr key={p.id} className={isLocal ? 'bg-[#c98a2c]/12 text-[#e8e4da]' : 'text-[#e8e4da]/90'}>
                   <td className="px-4 py-2 font-sans font-medium">
                     <div className="flex items-center gap-2">
                       {showPrestige && !p.isBot && (
@@ -1834,15 +2133,15 @@ const ScoreboardTable: React.FC<{
                   </td>
                   <td
                     className={`px-3 py-2 font-bold uppercase ${
-                      p.team === 'alpha' ? 'text-sky-400' : 'text-orange-400'
+                      p.team === 'alpha' ? 'text-[#8ca478]' : 'text-[#d46255]'
                     }`}
                   >
                     {p.team}
                   </td>
                   <td className="px-3 py-2 text-right">{p.kills}</td>
-                  <td className="px-3 py-2 text-right text-slate-400">{p.assists}</td>
+                  <td className="px-3 py-2 text-right text-[#8e948f]">{p.assists}</td>
                   <td className="px-3 py-2 text-right">{p.deaths}</td>
-                  <td className="px-4 py-2 text-right text-amber-300">{p.score}</td>
+                  <td className="px-4 py-2 text-right text-[#c98a2c]">{p.score}</td>
                 </tr>
               );
             })}

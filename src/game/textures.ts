@@ -280,18 +280,32 @@ function generateConcrete(aniso: number, repeat = 1): PbrTextureSet {
     drawBranchingCrack(bctx, sx, sy, 10, rSeed2, '#222222', 2.0);
   }
 
-  // Bottom splash dirt band
-  const bottomGrad = ctx.createLinearGradient(0, size - 70, 0, size);
-  bottomGrad.addColorStop(0, 'rgba(42,39,34,0)');
-  bottomGrad.addColorStop(1, 'rgba(42,39,34,0.34)');
+  // Bottom splash dirt & damp moss-grime skirting band
+  const bottomGrad = ctx.createLinearGradient(0, size - 92, 0, size);
+  bottomGrad.addColorStop(0, 'rgba(38,40,32,0)');
+  bottomGrad.addColorStop(0.55, 'rgba(40,42,33,0.22)');
+  bottomGrad.addColorStop(1, 'rgba(28,32,25,0.48)');
   ctx.fillStyle = bottomGrad;
-  ctx.fillRect(0, size - 70, size, 70);
+  ctx.fillRect(0, size - 92, size, 92);
 
-  addSpeckleNoise(ctx, size, 6000, rand, 0.11, 2.5);
-  addSpeckleNoise(bctx, size, 6500, rand, 0.22, 2.5);
-  addSpeckleNoise(rctx, size, 3500, rand, 0.18, 3.0);
+  // Subtle oxidized rust streaks near upper seam
+  for (let i = 0; i < 10; i++) {
+    const rx = rand() * size;
+    const rh = 34 + rand() * 72;
+    const rGrad = ctx.createLinearGradient(rx, 0, rx, rh);
+    rGrad.addColorStop(0, 'rgba(116,58,32,0.34)');
+    rGrad.addColorStop(1, 'rgba(116,58,32,0)');
+    ctx.fillStyle = rGrad;
+    ctx.fillRect(rx - 2, 0, 4 + rand() * 4, rh);
+    rctx.fillStyle = 'rgba(235,235,235,0.45)';
+    rctx.fillRect(rx - 2, 0, 5, rh * 0.7);
+  }
 
-  return makePbrSet(c, b, r, aniso, repeat, repeat, 2.5);
+  addSpeckleNoise(ctx, size, 6500, rand, 0.12, 2.5);
+  addSpeckleNoise(bctx, size, 7200, rand, 0.25, 2.5);
+  addSpeckleNoise(rctx, size, 4200, rand, 0.22, 3.0);
+
+  return makePbrSet(c, b, r, aniso, repeat, repeat, 2.75);
 }
 
 function generateAsphalt(aniso: number, repeat = 12): PbrTextureSet {
@@ -679,25 +693,51 @@ function generateStucco(aniso: number): PbrTextureSet {
   addGrimeBlotches(ctx, size, 30, rand, '145,132,112', 0.22, 28, 92);
   addGrimeBlotches(ctx, size, 18, rand, '245,240,228', 0.16, 20, 72);
 
-  // Subtle grime gradient near bottom baseboard
-  const baseGrad = ctx.createLinearGradient(0, size - 85, 0, size);
-  baseGrad.addColorStop(0, 'rgba(65,58,48,0)');
-  baseGrad.addColorStop(1, 'rgba(65,58,48,0.34)');
-  ctx.fillStyle = baseGrad;
-  ctx.fillRect(0, size - 85, size, 85);
+  // Chipped plaster spalling patches revealing weathered dark masonry underneath
+  for (let i = 0; i < 7; i++) {
+    const px = 30 + rand() * (size - 60);
+    const py = 40 + rand() * (size - 80);
+    const pw = 18 + rand() * 34;
+    const ph = 14 + rand() * 24;
+    ctx.fillStyle = 'rgba(104,78,62,0.52)';
+    ctx.beginPath();
+    ctx.ellipse(px, py, pw * 0.5, ph * 0.5, (rand() - 0.5) * 0.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(244,238,226,0.36)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
 
-  // Hairline plaster cracks
-  for (let i = 0; i < 4; i++) {
-    const sx = rand() * size;
-    const sy = rand() * size;
-    drawBranchingCrack(ctx, sx, sy, 8, mulberry32(550 + i * 23), 'rgba(72,64,54,0.34)', 1.2);
-    drawBranchingCrack(bctx, sx, sy, 8, mulberry32(550 + i * 23), '#303030', 1.8);
+    bctx.fillStyle = '#383838';
+    bctx.beginPath();
+    bctx.ellipse(px, py, pw * 0.48, ph * 0.48, 0, 0, Math.PI * 2);
+    bctx.fill();
+
+    rctx.fillStyle = '#f4f4f4';
+    rctx.beginPath();
+    rctx.ellipse(px, py, pw * 0.5, ph * 0.5, 0, 0, Math.PI * 2);
+    rctx.fill();
   }
 
-  addSpeckleNoise(ctx, size, 7500, rand, 0.09, 2.4);
-  addSpeckleNoise(bctx, size, 8500, rand, 0.26, 2.4);
+  // Subtle grime & rain-wash gradient near bottom baseboard
+  const baseGrad = ctx.createLinearGradient(0, size - 95, 0, size);
+  baseGrad.addColorStop(0, 'rgba(62,56,46,0)');
+  baseGrad.addColorStop(1, 'rgba(54,48,38,0.44)');
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(0, size - 95, size, 95);
 
-  return makePbrSet(c, b, r, aniso, 1, 1, 2.0);
+  // Hairline plaster cracks
+  for (let i = 0; i < 6; i++) {
+    const sx = rand() * size;
+    const sy = rand() * size;
+    drawBranchingCrack(ctx, sx, sy, 9, mulberry32(550 + i * 23), 'rgba(70,62,52,0.38)', 1.25);
+    drawBranchingCrack(bctx, sx, sy, 9, mulberry32(550 + i * 23), '#2b2b2b', 1.9);
+  }
+
+  addSpeckleNoise(ctx, size, 8000, rand, 0.1, 2.4);
+  addSpeckleNoise(bctx, size, 9000, rand, 0.28, 2.4);
+  addSpeckleNoise(rctx, size, 4000, rand, 0.22, 3.0);
+
+  return makePbrSet(c, b, r, aniso, 1, 1, 2.35);
 }
 
 function generateSnow(aniso: number): PbrTextureSet {
@@ -850,6 +890,40 @@ function generateChainLinkFence(aniso: number): THREE.CanvasTexture {
   return makeTexture(c, aniso, true, 6, 2);
 }
 
+function generateHazardStripe(aniso: number): PbrTextureSet {
+  const size = 256;
+  const rand = mulberry32(857);
+  const [c, ctx] = createCanvas(size);
+  const [b, bctx] = createCanvas(size);
+  const [r, rctx] = createCanvas(size);
+
+  ctx.fillStyle = '#c48f24';
+  ctx.fillRect(0, 0, size, size);
+  bctx.fillStyle = '#848484';
+  bctx.fillRect(0, 0, size, size);
+  rctx.fillStyle = '#a8a8a8';
+  rctx.fillRect(0, 0, size, size);
+
+  ctx.fillStyle = '#181a1d';
+  for (let x = -size; x < size * 2; x += 64) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + 32, 0);
+    ctx.lineTo(x + 32 - size, size);
+    ctx.lineTo(x - size, size);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Scuffs & grime over paint
+  addGrimeBlotches(ctx, size, 16, rand, '28,24,20', 0.34, 10, 42);
+  addSpeckleNoise(ctx, size, 2200, rand, 0.12, 2.0);
+  addSpeckleNoise(bctx, size, 2200, rand, 0.2, 2.0);
+  addSpeckleNoise(rctx, size, 2000, rand, 0.24, 2.5);
+
+  return makePbrSet(c, b, r, aniso, 4, 1, 2.0);
+}
+
 /**
  * Shared cached micro-grain textures for weapon viewmodels (brushed gunmetal & stippled polymer).
  */
@@ -859,6 +933,7 @@ let cachedWeaponTex: {
   brushedRough: THREE.CanvasTexture;
   polymerBump: THREE.CanvasTexture;
   polymerNormal: THREE.CanvasTexture;
+  polymerRough: THREE.CanvasTexture;
   muzzleStar: THREE.CanvasTexture;
   smokePuff: THREE.CanvasTexture;
   bulletDecal: THREE.CanvasTexture;
@@ -869,35 +944,42 @@ export function getSharedCombatTextures() {
 
   const rand = mulberry32(9911);
 
-  // 1. Brushed anodized gunmetal bump, Sobel normal & roughness
+  // 1. High-detail CNC brushed anodized gunmetal bump, Sobel normal & edge-wear roughness
   const [mb, mbCtx] = createCanvas(256);
   const [mr, mrCtx] = createCanvas(256);
   mbCtx.fillStyle = '#808080';
   mbCtx.fillRect(0, 0, 256, 256);
-  mrCtx.fillStyle = '#585858';
+  mrCtx.fillStyle = '#626262';
   mrCtx.fillRect(0, 0, 256, 256);
   for (let y = 0; y < 256; y++) {
-    const shade = 110 + Math.floor(rand() * 38);
+    const shade = 104 + Math.floor(rand() * 48);
     mbCtx.fillStyle = `rgb(${shade},${shade},${shade})`;
     mbCtx.fillRect(0, y, 256, 1);
-    const rShade = 58 + Math.floor(rand() * 48);
+    const rShade = 52 + Math.floor(rand() * 62);
     mrCtx.fillStyle = `rgb(${rShade},${rShade},${rShade})`;
     mrCtx.fillRect(0, y, 256, 1);
   }
-  // Fine edge wear scratches
-  for (let i = 0; i < 48; i++) {
+  // Subtle machined edge-wear bands (glossy bright metal ridges in roughness map)
+  for (const edgeY of [8, 126, 246]) {
+    mrCtx.fillStyle = 'rgba(30,30,30,0.62)';
+    mrCtx.fillRect(0, edgeY, 256, 4);
+    mbCtx.fillStyle = 'rgba(182,182,182,0.45)';
+    mbCtx.fillRect(0, edgeY, 256, 3);
+  }
+  // Fine field-use micro-scratches & oil-rub sheen patches
+  for (let i = 0; i < 72; i++) {
     const x = rand() * 256;
     const y = rand() * 256;
-    const len = 8 + rand() * 26;
-    const dy = (rand() - 0.5) * 3;
-    mrCtx.strokeStyle = '#222222';
+    const len = 8 + rand() * 30;
+    const dy = (rand() - 0.5) * 4;
+    mrCtx.strokeStyle = i % 3 === 0 ? '#181818' : '#2a2a2a';
     mrCtx.lineWidth = 1;
     mrCtx.beginPath();
     mrCtx.moveTo(x, y);
     mrCtx.lineTo(x + len, y + dy);
     mrCtx.stroke();
 
-    mbCtx.strokeStyle = '#5c5c5c';
+    mbCtx.strokeStyle = i % 2 === 0 ? '#505050' : '#a6a6a6';
     mbCtx.lineWidth = 1;
     mbCtx.beginPath();
     mbCtx.moveTo(x, y);
@@ -905,16 +987,41 @@ export function getSharedCombatTextures() {
     mbCtx.stroke();
   }
   const brushedBump = makeTexture(mb, 4, false, 2, 2);
-  const brushedNormal = makeTexture(bumpCanvasToNormalCanvas(mb, 1.9), 4, false, 2, 2);
+  const brushedNormal = makeTexture(bumpCanvasToNormalCanvas(mb, 1.35), 4, false, 2, 2);
   const brushedRough = makeTexture(mr, 4, false, 2, 2);
 
-  // 2. Stippled tactical polymer bump & Sobel normal
+  // 2. Subtle diamond-checkered & stippled matte tactical polymer bump, Sobel normal & roughness
   const [pb, pbCtx] = createCanvas(256);
-  pbCtx.fillStyle = '#7e7e7e';
+  const [pr, prCtx] = createCanvas(256);
+  pbCtx.fillStyle = '#808080';
   pbCtx.fillRect(0, 0, 256, 256);
-  addSpeckleNoise(pbCtx, 256, 9500, rand, 0.42, 2.0);
-  const polymerBump = makeTexture(pb, 4, false, 3, 3);
-  const polymerNormal = makeTexture(bumpCanvasToNormalCanvas(pb, 2.3), 4, false, 3, 3);
+  prCtx.fillStyle = '#d4d4d4'; // satin matte rubberized/polymer grip
+  prCtx.fillRect(0, 0, 256, 256);
+
+  // Micro diamond-stipple grid for clean tactile grip texture without shimmer
+  const cell = 12;
+  for (let y = 0; y < 256; y += cell) {
+    for (let x = 0; x < 256; x += cell) {
+      const cx = x + cell * 0.5;
+      const cy = y + cell * 0.5;
+      pbCtx.fillStyle = '#9a9a9a';
+      pbCtx.beginPath();
+      pbCtx.moveTo(cx, y + 1.5);
+      pbCtx.lineTo(x + cell - 1.5, cy);
+      pbCtx.lineTo(cx, y + cell - 1.5);
+      pbCtx.lineTo(x + 1.5, cy);
+      pbCtx.closePath();
+      pbCtx.fill();
+
+      prCtx.fillStyle = '#c4c4c4';
+      prCtx.fillRect(x + 3, y + 3, cell - 6, cell - 6);
+    }
+  }
+  addSpeckleNoise(pbCtx, 256, 4500, rand, 0.16, 1.8);
+  addSpeckleNoise(prCtx, 256, 2800, rand, 0.08, 2.0);
+  const polymerBump = makeTexture(pb, 4, false, 2, 2);
+  const polymerNormal = makeTexture(bumpCanvasToNormalCanvas(pb, 1.4), 4, false, 2, 2);
+  const polymerRough = makeTexture(pr, 4, false, 2, 2);
 
   // 3. Sharp multi-ray tactical muzzle flash star sprite
   const [mf, mfCtx] = createCanvas(256);
@@ -1038,6 +1145,7 @@ export function getSharedCombatTextures() {
     brushedRough,
     polymerBump,
     polymerNormal,
+    polymerRough,
     muzzleStar,
     smokePuff,
     bulletDecal,
@@ -1117,12 +1225,22 @@ export function createProceduralMaterials(maxAnisotropy: number): MaterialBundle
   const snow = register(generateSnow(aniso));
   const metal = register(generateIndustrialMetal(aniso));
   const sandbag = register(generateSandbagBurlap(aniso));
+  const hazardStripe = register(generateHazardStripe(aniso));
   const chainLink = generateChainLinkFence(aniso);
   textures.push(chainLink);
 
   // Keep material.color = 0xffffff whenever albedo map is bound so texture isn't darkened.
   // Every PBR surface uses true tangent-space normalMap + roughnessMap + albedo map.
   const materials: Record<string, THREE.MeshStandardMaterial> = {
+    hazard_stripe: new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: hazardStripe.map,
+      normalMap: hazardStripe.normal,
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      roughnessMap: hazardStripe.roughness,
+      roughness: 0.78,
+      metalness: 0.22,
+    }),
     concrete: new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: concrete.map,

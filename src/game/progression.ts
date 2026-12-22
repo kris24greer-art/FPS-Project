@@ -1,4 +1,15 @@
-import { CareerProfile, CareerStats, WeaponDef } from '../types/game';
+import {
+  BARREL_OPTIONS,
+  DEFAULT_ATTACHMENTS,
+  DEFAULT_SECONDARY_ATTACHMENTS,
+  GRIP_OPTIONS,
+  MAG_OPTIONS,
+  MUZZLE_OPTIONS,
+  OPTIC_OPTIONS,
+  REAR_GRIP_OPTIONS,
+  WEAPON_BY_ID,
+} from '../data/weapons';
+import { CareerProfile, CareerStats, LoadoutSlot, WeaponAttachments, WeaponDef } from '../types/game';
 
 export const MAX_LEVEL = 55;
 export const MAX_PRESTIGE = 10;
@@ -314,6 +325,82 @@ export function isAttachmentUnlocked(
   if (unlockAllPrivate) return true;
   if (!unlockLevel || unlockLevel <= 1) return true;
   return profile.level >= unlockLevel;
+}
+
+function sanitizeAttachmentsForProfile(
+  attachments: WeaponAttachments,
+  defaults: WeaponAttachments,
+  profile: CareerProfile,
+  unlockAll: boolean,
+): WeaponAttachments {
+  if (unlockAll) return { ...attachments };
+  const opticOpt = OPTIC_OPTIONS.find((o) => o.id === attachments.optic);
+  const barrelOpt = BARREL_OPTIONS.find((o) => o.id === attachments.barrel);
+  const muzzleOpt = MUZZLE_OPTIONS.find((o) => o.id === attachments.muzzle);
+  const gripOpt = GRIP_OPTIONS.find((o) => o.id === attachments.grip);
+  const magOpt = MAG_OPTIONS.find((o) => o.id === attachments.mag);
+  const rearGripOpt = REAR_GRIP_OPTIONS.find((o) => o.id === attachments.rearGrip);
+
+  return {
+    optic: isAttachmentUnlocked(opticOpt?.unlockLevel, profile, false)
+      ? attachments.optic
+      : defaults.optic,
+    barrel: isAttachmentUnlocked(barrelOpt?.unlockLevel, profile, false)
+      ? attachments.barrel
+      : defaults.barrel,
+    muzzle: isAttachmentUnlocked(muzzleOpt?.unlockLevel, profile, false)
+      ? attachments.muzzle
+      : defaults.muzzle,
+    grip: isAttachmentUnlocked(gripOpt?.unlockLevel, profile, false)
+      ? attachments.grip
+      : defaults.grip,
+    mag: isAttachmentUnlocked(magOpt?.unlockLevel, profile, false)
+      ? attachments.mag
+      : defaults.mag,
+    rearGrip: isAttachmentUnlocked(rearGripOpt?.unlockLevel, profile, false)
+      ? attachments.rearGrip
+      : defaults.rearGrip,
+    camo: attachments.camo,
+  };
+}
+
+/**
+ * Enforces Career progression locks for Quick Play matches.
+ * If a player equipped a high-level weapon or attachment while Private Match "Unlock All"
+ * was enabled, Quick Play automatically falls back to starter weapons (`ar_vx4` / `hg_m1911`)
+ * and unlocked stock attachments while keeping the saved loadout intact.
+ */
+export function enforceProgressionLoadout(
+  loadout: LoadoutSlot,
+  profile: CareerProfile,
+  unlockAll: boolean,
+): LoadoutSlot {
+  if (unlockAll) return loadout;
+
+  const primaryDef = WEAPON_BY_ID[loadout.primaryId];
+  const primaryAllowed = Boolean(primaryDef && isWeaponUnlocked(primaryDef, profile, false));
+  const safePrimaryId = primaryAllowed ? loadout.primaryId : 'ar_vx4';
+
+  const secondaryDef = WEAPON_BY_ID[loadout.secondaryId];
+  const secondaryAllowed = Boolean(secondaryDef && isWeaponUnlocked(secondaryDef, profile, false));
+  const safeSecondaryId = secondaryAllowed ? loadout.secondaryId : 'hg_m1911';
+
+  const primaryDefaults: WeaponAttachments = {
+    ...DEFAULT_ATTACHMENTS,
+    optic: WEAPON_BY_ID[safePrimaryId]?.weaponClass === 'Sniper' ? 'sniper_8x' : 'iron',
+  };
+
+  return {
+    ...loadout,
+    primaryId: safePrimaryId,
+    primaryAttachments: primaryAllowed
+      ? sanitizeAttachmentsForProfile(loadout.primaryAttachments, primaryDefaults, profile, false)
+      : primaryDefaults,
+    secondaryId: safeSecondaryId,
+    secondaryAttachments: secondaryAllowed
+      ? sanitizeAttachmentsForProfile(loadout.secondaryAttachments, DEFAULT_SECONDARY_ATTACHMENTS, profile, false)
+      : { ...DEFAULT_SECONDARY_ATTACHMENTS },
+  };
 }
 
 export interface CareerDerivedStats {

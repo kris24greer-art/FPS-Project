@@ -4,6 +4,7 @@ import {
   AudioSettings,
   BarrelId,
   CamoId,
+  CampaignSaveData,
   CareerProfile,
   CareerStats,
   ControllerLayout,
@@ -13,6 +14,8 @@ import {
   GraphicsSettings,
   GripId,
   InputToggleMode,
+  KeybindAction,
+  KeybindMap,
   LethalId,
   LoadoutSlot,
   MagId,
@@ -95,12 +98,142 @@ export const DEFAULT_GAMEPLAY_SETTINGS: GameplaySettings = {
   botDifficulty: 'regular',
 };
 
+export const DEFAULT_KEYBINDS: KeybindMap = {
+  moveForward: 'KeyW',
+  moveBack: 'KeyS',
+  moveLeft: 'KeyA',
+  moveRight: 'KeyD',
+  jump: 'Space',
+  crouchSlide: 'KeyC',
+  sprint: 'ShiftLeft',
+  reload: 'KeyR',
+  swapWeapon: 'KeyQ',
+  melee: 'KeyV',
+  lethal: 'KeyG',
+  tactical: 'KeyE',
+  killstreak: 'Digit4',
+  inspect: 'KeyI',
+  interact: 'KeyF',
+  scoreboard: 'Tab',
+};
+
+export interface KeybindActionMeta {
+  action: KeybindAction;
+  label: string;
+  category: 'Movement' | 'Combat' | 'Equipment & Tactical';
+}
+
+export const KEYBIND_ACTION_META: KeybindActionMeta[] = [
+  { action: 'moveForward', label: 'Move Forward', category: 'Movement' },
+  { action: 'moveBack', label: 'Move Backward', category: 'Movement' },
+  { action: 'moveLeft', label: 'Strafe Left', category: 'Movement' },
+  { action: 'moveRight', label: 'Strafe Right', category: 'Movement' },
+  { action: 'jump', label: 'Jump', category: 'Movement' },
+  { action: 'crouchSlide', label: 'Crouch / Tactical Slide', category: 'Movement' },
+  { action: 'sprint', label: 'Sprint', category: 'Movement' },
+  { action: 'reload', label: 'Reload Weapon', category: 'Combat' },
+  { action: 'swapWeapon', label: 'Swap Weapon', category: 'Combat' },
+  { action: 'melee', label: 'Quick Melee', category: 'Combat' },
+  { action: 'inspect', label: 'Inspect Weapon', category: 'Combat' },
+  { action: 'lethal', label: 'Lethal Equipment', category: 'Equipment & Tactical' },
+  { action: 'tactical', label: 'Tactical Equipment', category: 'Equipment & Tactical' },
+  { action: 'killstreak', label: 'Call Killstreak', category: 'Equipment & Tactical' },
+  { action: 'interact', label: 'Interact / Plant / Defuse', category: 'Equipment & Tactical' },
+  { action: 'scoreboard', label: 'Scoreboard', category: 'Equipment & Tactical' },
+];
+
+const SPECIAL_KEY_LABELS: Record<string, string> = {
+  Space: 'SPACE',
+  ShiftLeft: 'L-SHIFT',
+  ShiftRight: 'R-SHIFT',
+  ControlLeft: 'L-CTRL',
+  ControlRight: 'R-CTRL',
+  AltLeft: 'L-ALT',
+  AltRight: 'R-ALT',
+  Tab: 'TAB',
+  CapsLock: 'CAPS',
+  Enter: 'ENTER',
+  Backspace: 'BKSP',
+  Escape: 'ESC',
+  ArrowUp: 'UP',
+  ArrowDown: 'DOWN',
+  ArrowLeft: 'LEFT',
+  ArrowRight: 'RIGHT',
+  Backquote: '`',
+  Minus: '-',
+  Equal: '=',
+  BracketLeft: '[',
+  BracketRight: ']',
+  Backslash: '\\',
+  Semicolon: ';',
+  Quote: "'",
+  Comma: ',',
+  Period: '.',
+  Slash: '/',
+  Insert: 'INS',
+  Delete: 'DEL',
+  Home: 'HOME',
+  End: 'END',
+  PageUp: 'PGUP',
+  PageDown: 'PGDN',
+};
+
+export function formatKeyCode(code: string): string {
+  if (!code) return '---';
+  if (SPECIAL_KEY_LABELS[code]) return SPECIAL_KEY_LABELS[code];
+  if (code.startsWith('Key') && code.length === 4) return code.slice(3).toUpperCase();
+  if (code.startsWith('Digit') && code.length === 6) return code.slice(5);
+  if (code.startsWith('Numpad')) return `NUM ${code.slice(6).toUpperCase()}`;
+  if (/^F\d{1,2}$/.test(code)) return code.toUpperCase();
+  return code.toUpperCase();
+}
+
+export function rebindKeyAction(
+  current: KeybindMap,
+  action: KeybindAction,
+  newCode: string,
+): { keybinds: KeybindMap; swappedWith: KeybindAction | null } {
+  const cleaned = typeof newCode === 'string' ? newCode.trim() : '';
+  if (!cleaned || cleaned === 'Escape') {
+    return { keybinds: { ...current }, swappedWith: null };
+  }
+
+  const next: KeybindMap = { ...current };
+  if (next[action] === cleaned) {
+    return { keybinds: next, swappedWith: null };
+  }
+
+  let swappedWith: KeybindAction | null = null;
+  for (const key of Object.keys(DEFAULT_KEYBINDS) as KeybindAction[]) {
+    if (key !== action && next[key] === cleaned) {
+      swappedWith = key;
+      next[key] = current[action];
+      break;
+    }
+  }
+  next[action] = cleaned;
+  return { keybinds: next, swappedWith };
+}
+
+export function sanitizeKeybinds(raw: unknown): KeybindMap {
+  const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const result: KeybindMap = { ...DEFAULT_KEYBINDS };
+  for (const action of Object.keys(DEFAULT_KEYBINDS) as KeybindAction[]) {
+    const val = src[action];
+    if (typeof val === 'string' && val.trim().length > 0 && val.length <= 24 && val !== 'Escape') {
+      result[action] = val.trim();
+    }
+  }
+  return result;
+}
+
 export const DEFAULT_SETTINGS: GameSettings = {
   ...DEFAULT_GRAPHICS_SETTINGS,
   ...DEFAULT_AUDIO_SETTINGS,
   ...DEFAULT_MOUSE_SETTINGS,
   ...DEFAULT_CONTROLLER_SETTINGS,
   ...DEFAULT_GAMEPLAY_SETTINGS,
+  keybinds: { ...DEFAULT_KEYBINDS },
 };
 
 export const DEFAULT_CAREER_STATS: CareerStats = {
@@ -152,6 +285,10 @@ const VALID_MAGS = new Set<MagId>(['standard', 'extended', 'fast_mag', 'drum']);
 const VALID_REAR_GRIPS = new Set<RearGripId>(['standard', 'stippled', 'rubberized', 'skeleton']);
 const VALID_CAMOS = new Set<CamoId>([
   'factory',
+  'bo1_gold',
+  'dark_matter',
+  'diamond_mastery',
+  'dark_aether',
   'matte_obsidian',
   'desert_tan',
   'olive_drab',
@@ -268,9 +405,11 @@ export function saveActiveLoadoutIndex(idx: number): void {
 export function loadSettings(): GameSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return { ...DEFAULT_SETTINGS };
+    if (!raw) return { ...DEFAULT_SETTINGS, keybinds: { ...DEFAULT_KEYBINDS } };
     const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_SETTINGS };
+    if (!parsed || typeof parsed !== 'object') {
+      return { ...DEFAULT_SETTINGS, keybinds: { ...DEFAULT_KEYBINDS } };
+    }
 
     const shadowQuality: ShadowQuality = VALID_SHADOW_QUALITIES.has(parsed.shadowQuality as ShadowQuality)
       ? (parsed.shadowQuality as ShadowQuality)
@@ -369,9 +508,10 @@ export function loadSettings(): GameSettings {
         parsed.botDifficulty === 'veteran'
           ? parsed.botDifficulty
           : DEFAULT_GAMEPLAY_SETTINGS.botDifficulty,
+      keybinds: sanitizeKeybinds(parsed.keybinds),
     };
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    return { ...DEFAULT_SETTINGS, keybinds: { ...DEFAULT_KEYBINDS } };
   }
 }
 
@@ -380,6 +520,7 @@ export function saveSettings(settings: GameSettings): void {
     const normalized: GameSettings = {
       ...settings,
       shadows: settings.shadowQuality !== 'off',
+      keybinds: sanitizeKeybinds(settings.keybinds),
     };
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(normalized));
   } catch {
@@ -473,10 +614,92 @@ export function loadUnlockAllPrivate(): boolean {
   }
 }
 
+const CAMPAIGN_KEY = 'vanguard_zero_campaign_v1';
+
 export function saveUnlockAllPrivate(v: boolean): void {
   try {
     localStorage.setItem(UNLOCK_ALL_PRIVATE_KEY, v ? 'true' : 'false');
   } catch {
     // ignore
   }
+}
+
+export function createDefaultCampaignSave(): CampaignSaveData {
+  return {
+    unlockedMissionIndex: 0,
+    unlockAllMissions: false,
+    missions: {},
+  };
+}
+
+export function loadCampaignProgress(): CampaignSaveData {
+  try {
+    const raw = localStorage.getItem(CAMPAIGN_KEY);
+    if (!raw) return createDefaultCampaignSave();
+    const parsed = JSON.parse(raw) as Partial<CampaignSaveData>;
+    const missions: CampaignSaveData['missions'] = {};
+    if (parsed.missions && typeof parsed.missions === 'object') {
+      for (const [id, entry] of Object.entries(parsed.missions)) {
+        if (!entry || typeof entry !== 'object') continue;
+        const starsRaw = Math.floor(Number(entry.stars) || 0);
+        const stars = Math.max(0, Math.min(3, starsRaw)) as 0 | 1 | 2 | 3;
+        missions[id] = {
+          completed: Boolean(entry.completed),
+          stars,
+          bestTimeSec:
+            typeof entry.bestTimeSec === 'number' && Number.isFinite(entry.bestTimeSec) && entry.bestTimeSec > 0
+              ? entry.bestTimeSec
+              : null,
+        };
+      }
+    }
+    return {
+      unlockedMissionIndex: Math.max(
+        0,
+        Math.min(9, Math.floor(Number(parsed.unlockedMissionIndex) || 0)),
+      ),
+      unlockAllMissions: Boolean(parsed.unlockAllMissions),
+      missions,
+    };
+  } catch {
+    return createDefaultCampaignSave();
+  }
+}
+
+export function saveCampaignProgress(data: CampaignSaveData): void {
+  try {
+    localStorage.setItem(CAMPAIGN_KEY, JSON.stringify(data));
+  } catch {
+    // ignore
+  }
+}
+
+export function recordCampaignMissionComplete(
+  prev: CampaignSaveData,
+  missionId: string,
+  missionNumber: number,
+  stars: 1 | 2 | 3,
+  clearTimeSec: number,
+): CampaignSaveData {
+  const existing = prev.missions[missionId];
+  const bestStars = Math.max(existing?.stars ?? 0, stars) as 0 | 1 | 2 | 3;
+  const bestTimeSec =
+    existing?.bestTimeSec != null
+      ? Math.min(existing.bestTimeSec, clearTimeSec)
+      : clearTimeSec;
+  const nextUnlocked = Math.min(9, Math.max(prev.unlockedMissionIndex, missionNumber));
+  const next: CampaignSaveData = {
+    ...prev,
+    unlockedMissionIndex: nextUnlocked,
+    missions: {
+      ...prev.missions,
+      [missionId]: {
+        completed: true,
+        stars: bestStars,
+        bestTimeSec,
+      },
+    },
+  };
+  saveCampaignProgress(next);
+  return next;
 }

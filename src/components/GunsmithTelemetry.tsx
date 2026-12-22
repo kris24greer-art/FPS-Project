@@ -67,15 +67,15 @@ function getStockAttachmentsForWeapon(weapon: WeaponDef): WeaponAttachments {
 function severityBadgeClass(sev: ImpactSeverity, isPro: boolean): string {
   if (sev === 'Major') {
     return isPro
-      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
-      : 'bg-rose-500/20 text-rose-300 border-rose-400/40';
+      ? 'bg-[#5a6b4c]/25 text-[#8ca478] border-[#5a6b4c]/60'
+      : 'bg-[#b83a2d]/20 text-[#d46255] border-[#b83a2d]/50';
   }
   if (sev === 'Moderate') {
     return isPro
-      ? 'bg-teal-500/15 text-teal-300 border-teal-400/35'
-      : 'bg-amber-500/20 text-amber-300 border-amber-400/40';
+      ? 'bg-[#5a6b4c]/18 text-[#c8b58a] border-[#5a6b4c]/45'
+      : 'bg-[#c98a2c]/20 text-[#c98a2c] border-[#c98a2c]/45';
   }
-  return 'bg-slate-500/15 text-slate-300 border-white/15';
+  return 'bg-[#1a1e1b] text-[#8e948f] border-[rgba(214,205,184,0.14)]';
 }
 
 // ============================================================================
@@ -161,27 +161,26 @@ export const TtkDistanceChart: React.FC<TtkDistanceChartProps> = ({
   const areaGradId = `ttk-area-${uid}`;
 
   return (
-    <div className="flex flex-col gap-2 bg-[#0d1119]/92 border border-white/12 rounded-md p-3">
+    <div className="flex flex-col gap-2 bg-[#141716] border border-[rgba(214,205,184,0.14)] rounded-sm p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-200">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#e8e4da]">
             TTK vs Distance
           </span>
-          <span className="text-[10px] font-mono-num text-slate-400">0m–80m</span>
+          <span className="text-[10px] font-mono-num text-[#8e948f]">0m–80m</span>
         </div>
 
         <div className="flex items-center gap-2">
-          {/* Legend */}
-          <div className="hidden sm:flex items-center gap-2.5 text-[10px] font-mono-num text-slate-400 mr-1">
+          <div className="hidden sm:flex items-center gap-2.5 text-[10px] font-mono-num text-[#8e948f] mr-1">
             <span className="flex items-center gap-1">
-              <span className="w-2.5 h-0.5 bg-amber-400 inline-block" />
+              <span className="w-2.5 h-0.5 bg-[#c98a2c] inline-block" />
               {primaryLabel}
             </span>
             {overlayCurve && (
-              <span className="flex items-center gap-1 text-sky-300">
+              <span className="flex items-center gap-1 text-[#c8b58a]">
                 <span
                   className={`w-2.5 h-0.5 inline-block ${
-                    overlayDashed ? 'border-t border-dashed border-sky-400' : 'bg-sky-400'
+                    overlayDashed ? 'border-t border-dashed border-[#c8b58a]' : 'bg-[#8ca478]'
                   }`}
                 />
                 {overlayLabel}
@@ -189,19 +188,18 @@ export const TtkDistanceChart: React.FC<TtkDistanceChartProps> = ({
             )}
           </div>
 
-          {/* Body / Headshot Toggle Pill */}
           <div
             role="group"
             aria-label="TTK hit zone"
-            className="inline-flex items-center bg-[#090d14] border border-white/12 rounded p-0.5"
+            className="inline-flex items-center bg-[#0b0d0e] border border-[rgba(214,205,184,0.14)] rounded-sm p-0.5"
           >
             <button
               type="button"
               onClick={() => setHitZone('body')}
-              className={`px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded transition-colors cursor-pointer ${
+              className={`px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded-sm transition-colors cursor-pointer ${
                 hitZone === 'body'
-                  ? 'bg-amber-500 text-[#090d14]'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-[#c98a2c] text-[#0b0d0e]'
+                  : 'text-[#8e948f] hover:text-[#e8e4da]'
               }`}
             >
               Body
@@ -209,10 +207,10 @@ export const TtkDistanceChart: React.FC<TtkDistanceChartProps> = ({
             <button
               type="button"
               onClick={() => setHitZone('head')}
-              className={`px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded transition-colors cursor-pointer ${
+              className={`px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded-sm transition-colors cursor-pointer ${
                 hitZone === 'head'
-                  ? 'bg-amber-500 text-[#090d14]'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-[#c98a2c] text-[#0b0d0e]'
+                  : 'text-[#8e948f] hover:text-[#e8e4da]'
               }`}
             >
               Headshot
@@ -221,7 +219,6 @@ export const TtkDistanceChart: React.FC<TtkDistanceChartProps> = ({
         </div>
       </div>
 
-      {/* Interactive SVG Plot */}
       <div className="relative w-full" style={{ height }}>
         <svg
           viewBox={`0 0 ${W} ${H}`}
@@ -234,8 +231,8 @@ export const TtkDistanceChart: React.FC<TtkDistanceChartProps> = ({
         >
           <defs>
             <linearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#f59e0b" stopOpacity="0.22" />
-              <stop offset="100%" stopColor="#f59e0b" stopOpacity="0.01" />
+              <stop offset="0%" stopColor="#c98a2c" stopOpacity="0.22" />
+              <stop offset="100%" stopColor="#c98a2c" stopOpacity="0.01" />
             </linearGradient>
           </defs>
 
@@ -296,24 +293,22 @@ export const TtkDistanceChart: React.FC<TtkDistanceChartProps> = ({
           {/* Area Fill Under Primary Curve */}
           {primaryArea && <polygon points={primaryArea} fill={`url(#${areaGradId})`} />}
 
-          {/* Primary Curve */}
           {primaryLine && (
             <polyline
               points={primaryLine}
               fill="none"
-              stroke="#f59e0b"
+              stroke="#c98a2c"
               strokeWidth="2.1"
               strokeLinejoin="round"
               strokeLinecap="round"
             />
           )}
 
-          {/* Overlay Curve (Hover Preview or Compare Weapon B) */}
           {overlayLine && (
             <polyline
               points={overlayLine}
               fill="none"
-              stroke="#38bdf8"
+              stroke="#8ca478"
               strokeWidth="2"
               strokeDasharray={overlayDashed ? '5 3' : undefined}
               strokeLinejoin="round"
@@ -321,7 +316,6 @@ export const TtkDistanceChart: React.FC<TtkDistanceChartProps> = ({
             />
           )}
 
-          {/* Hover Vertical Crosshair + Active Nodes */}
           {activePt && (
             <g>
               <line
@@ -329,7 +323,7 @@ export const TtkDistanceChart: React.FC<TtkDistanceChartProps> = ({
                 y1={padT}
                 x2={xForDist(activePt.dist)}
                 y2={padT + plotH}
-                stroke="rgba(248,250,252,0.35)"
+                stroke="rgba(232,228,218,0.35)"
                 strokeWidth="1"
                 strokeDasharray="2 2"
               />
@@ -337,8 +331,8 @@ export const TtkDistanceChart: React.FC<TtkDistanceChartProps> = ({
                 cx={xForDist(activePt.dist)}
                 cy={yForMs(getMs(activePt))}
                 r="3.8"
-                fill="#f59e0b"
-                stroke="#090d14"
+                fill="#c98a2c"
+                stroke="#0b0d0e"
                 strokeWidth="1.5"
               />
               {activeOverlayPt && (
@@ -346,8 +340,8 @@ export const TtkDistanceChart: React.FC<TtkDistanceChartProps> = ({
                   cx={xForDist(activeOverlayPt.dist)}
                   cy={yForMs(getMs(activeOverlayPt))}
                   r="3.5"
-                  fill="#38bdf8"
-                  stroke="#090d14"
+                  fill="#8ca478"
+                  stroke="#0b0d0e"
                   strokeWidth="1.5"
                 />
               )}
@@ -355,33 +349,32 @@ export const TtkDistanceChart: React.FC<TtkDistanceChartProps> = ({
           )}
         </svg>
 
-        {/* Crisp Floating Hover Tooltip */}
         {activePt && (
           <div
-            className="absolute top-1.5 pointer-events-none z-10 px-2.5 py-1.5 rounded bg-[#080c14]/95 border border-white/15 backdrop-blur-md text-[11px] font-mono-num shadow-lg"
+            className="absolute top-1.5 pointer-events-none z-10 px-2.5 py-1.5 rounded-sm bg-[#0b0d0e]/95 border border-[rgba(214,205,184,0.18)] text-[11px] font-mono-num shadow-lg"
             style={{
               left: activePt.dist > 50 ? '12%' : 'auto',
               right: activePt.dist > 50 ? 'auto' : '4%',
             }}
           >
-            <div className="text-[10px] text-slate-400 uppercase tracking-wider mb-0.5">
+            <div className="text-[10px] text-[#8e948f] uppercase tracking-wider mb-0.5">
               Range {activePt.dist}m · {hitZone === 'body' ? 'Chest' : 'Head'}
             </div>
-            <div className="flex items-center justify-between gap-3 text-amber-300">
+            <div className="flex items-center justify-between gap-3 text-[#c98a2c]">
               <span>{primaryLabel}</span>
               <span className="font-semibold">
                 {getMs(activePt)}ms ({getDmg(activePt)} dmg)
               </span>
             </div>
             {activeOverlayPt && (
-              <div className="flex items-center justify-between gap-3 text-sky-300 mt-0.5">
+              <div className="flex items-center justify-between gap-3 text-[#8ca478] mt-0.5">
                 <span>{overlayLabel}</span>
                 <span className="font-semibold">
                   {getMs(activeOverlayPt)}ms{' '}
                   {getMs(activeOverlayPt) !== getMs(activePt) && (
                     <span
                       className={
-                        getMs(activeOverlayPt) < getMs(activePt) ? 'text-emerald-400' : 'text-rose-400'
+                        getMs(activeOverlayPt) < getMs(activePt) ? 'text-[#8ca478]' : 'text-[#d46255]'
                       }
                     >
                       ({getMs(activeOverlayPt) - getMs(activePt) > 0 ? '+' : ''}
@@ -460,19 +453,19 @@ export const RecoilPlotChart: React.FC<RecoilPlotChartProps> = ({
   const originY = toSvgY(0);
 
   return (
-    <div className="flex flex-col gap-2 bg-[#0d1119]/92 border border-white/12 rounded-md p-3">
+    <div className="flex flex-col gap-2 bg-[#141716] border border-[rgba(214,205,184,0.14)] rounded-sm p-3">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-200">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-[#e8e4da]">
           2D Recoil Plot
         </span>
         {primaryStats ? (
-          <div className="flex items-center gap-2 text-[10px] font-mono-num text-slate-400">
+          <div className="flex items-center gap-2 text-[10px] font-mono-num text-[#8e948f]">
             <span>
               V {primaryStats.vert.toFixed(2)}°
               {overlayStats && Math.abs(overlayStats.vert - primaryStats.vert) >= 0.01 && (
                 <span
                   className={
-                    overlayStats.vert < primaryStats.vert ? 'text-emerald-400 ml-0.5' : 'text-rose-400 ml-0.5'
+                    overlayStats.vert < primaryStats.vert ? 'text-[#8ca478] ml-0.5' : 'text-[#d46255] ml-0.5'
                   }
                 >
                   →{overlayStats.vert.toFixed(2)}°
@@ -485,7 +478,7 @@ export const RecoilPlotChart: React.FC<RecoilPlotChartProps> = ({
               {overlayStats && Math.abs(overlayStats.horiz - primaryStats.horiz) >= 0.01 && (
                 <span
                   className={
-                    overlayStats.horiz < primaryStats.horiz ? 'text-emerald-400 ml-0.5' : 'text-rose-400 ml-0.5'
+                    overlayStats.horiz < primaryStats.horiz ? 'text-[#8ca478] ml-0.5' : 'text-[#d46255] ml-0.5'
                   }
                 >
                   →{overlayStats.horiz.toFixed(2)}°
@@ -494,7 +487,7 @@ export const RecoilPlotChart: React.FC<RecoilPlotChartProps> = ({
             </span>
           </div>
         ) : (
-          <span className="text-[10px] font-mono-num text-slate-400">Shots 1–20</span>
+          <span className="text-[10px] font-mono-num text-[#8e948f]">Shots 1–20</span>
         )}
       </div>
 
@@ -540,7 +533,7 @@ export const RecoilPlotChart: React.FC<RecoilPlotChartProps> = ({
           />
 
           {/* Shot #1 Anchor Crosshair */}
-          <g stroke="rgba(245,158,11,0.55)" strokeWidth="0.9">
+          <g stroke="rgba(201,138,44,0.55)" strokeWidth="0.9">
             <line x1={originX - 7} y1={originY} x2={originX + 7} y2={originY} />
             <line x1={originX} y1={originY - 7} x2={originX} y2={originY + 7} />
           </g>
@@ -551,7 +544,7 @@ export const RecoilPlotChart: React.FC<RecoilPlotChartProps> = ({
               <polyline
                 points={overlayLine}
                 fill="none"
-                stroke="#38bdf8"
+                stroke="#8ca478"
                 strokeWidth="1.5"
                 strokeDasharray="4 2.5"
               />
@@ -561,7 +554,7 @@ export const RecoilPlotChart: React.FC<RecoilPlotChartProps> = ({
                   cx={toSvgX(pt.x)}
                   cy={toSvgY(pt.y)}
                   r={pt.shot === 1 ? 2.8 : 2.1}
-                  fill="#38bdf8"
+                  fill="#8ca478"
                   fillOpacity="0.65"
                 />
               ))}
@@ -573,7 +566,7 @@ export const RecoilPlotChart: React.FC<RecoilPlotChartProps> = ({
             <polyline
               points={primaryLine}
               fill="none"
-              stroke="#f59e0b"
+              stroke="#c98a2c"
               strokeWidth="1.75"
               strokeOpacity="0.85"
             />
@@ -584,7 +577,7 @@ export const RecoilPlotChart: React.FC<RecoilPlotChartProps> = ({
             const cx = toSvgX(pt.x);
             const cy = toSvgY(pt.y);
             const t = idx / Math.max(1, primaryPattern.length - 1);
-            const fill = pt.shot === 1 ? '#fef08a' : t > 0.65 ? '#f97316' : '#f59e0b';
+            const fill = pt.shot === 1 ? '#e8e4da' : t > 0.65 ? '#b83a2d' : '#c98a2c';
             const showNum = pt.shot === 1 || pt.shot === 5 || pt.shot === 10 || pt.shot === 15 || pt.shot === 20;
             const isHovered = hoveredShot?.shot === pt.shot;
             return (
@@ -599,7 +592,7 @@ export const RecoilPlotChart: React.FC<RecoilPlotChartProps> = ({
                   cy={cy}
                   r={isHovered ? 4.4 : pt.shot === 1 ? 3.4 : 2.4}
                   fill={fill}
-                  stroke="#090d14"
+                  stroke="#0b0d0e"
                   strokeWidth="0.9"
                 />
                 {showNum && (
@@ -609,7 +602,7 @@ export const RecoilPlotChart: React.FC<RecoilPlotChartProps> = ({
                     textAnchor={pt.x >= 0 ? 'start' : 'end'}
                     fontFamily="JetBrains Mono, ui-monospace, monospace"
                     fontSize="7"
-                    fill="rgba(226,232,240,0.72)"
+                    fill="rgba(232,228,218,0.75)"
                   >
                     {pt.shot}
                   </text>
@@ -624,7 +617,7 @@ export const RecoilPlotChart: React.FC<RecoilPlotChartProps> = ({
             textAnchor="middle"
             fontFamily="JetBrains Mono, ui-monospace, monospace"
             fontSize="7.5"
-            fill="rgba(148,163,184,0.75)"
+            fill="rgba(142,148,143,0.85)"
           >
             SHOT #1 ANCHOR · {primaryLabel.toUpperCase()}
             {overlayPattern ? ` vs ${overlayLabel.toUpperCase()}` : ''}
@@ -632,7 +625,7 @@ export const RecoilPlotChart: React.FC<RecoilPlotChartProps> = ({
         </svg>
 
         {hoveredShot && (
-          <div className="absolute top-1.5 right-2 pointer-events-none px-2 py-1 rounded bg-[#080c14]/95 border border-white/15 text-[10px] font-mono-num text-amber-300">
+          <div className="absolute top-1.5 right-2 pointer-events-none px-2 py-1 rounded-sm bg-[#0b0d0e]/95 border border-[rgba(214,205,184,0.18)] text-[10px] font-mono-num text-[#c98a2c]">
             Shot #{hoveredShot.shot} · X {hoveredShot.x >= 0 ? '+' : ''}
             {hoveredShot.x.toFixed(2)}° · Y +{hoveredShot.y.toFixed(2)}°
           </div>
@@ -806,21 +799,20 @@ export const GunsmithTelemetry: React.FC<GunsmithTelemetryProps> = ({
 
   return (
     <div className="flex flex-col gap-3">
-      {/* Telemetry Action Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-300 flex items-center gap-1.5">
-            <Crosshair className="w-3.5 h-3.5 text-amber-400" />
+          <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#c8b58a] flex items-center gap-1.5">
+            <Crosshair className="w-3.5 h-3.5 text-[#c98a2c]" />
             Ballistic Telemetry
           </span>
           {(isPreviewing ? previewStats.suppressed : baseStats.suppressed) && (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-500/15 border border-sky-400/35 text-[10px] font-mono-num uppercase text-sky-300">
+            <span className="inline-flex items-center gap-1 text-[10px] font-mono-num uppercase text-[#8ca478]">
               <VolumeX className="w-3 h-3" />
               Suppressed
             </span>
           )}
           {buildStackingWarning && (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 border border-amber-400/45 text-[10px] font-mono-num font-semibold text-amber-300">
+            <span className="inline-flex items-center gap-1 text-[10px] font-mono-num font-semibold text-[#c98a2c]">
               <AlertTriangle className="w-3 h-3 shrink-0" />
               {buildStackingWarning}
             </span>
@@ -831,31 +823,30 @@ export const GunsmithTelemetry: React.FC<GunsmithTelemetryProps> = ({
           type="button"
           onClick={onOpenCompare}
           disabled={allWeapons.length < 2}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#141b28] hover:bg-[#1c2638] border border-sky-400/35 hover:border-sky-400/70 text-[11px] font-semibold text-sky-200 transition-colors cursor-pointer disabled:opacity-40"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm bg-[#141716] hover:bg-[#1a1e1b] border border-[#c8b58a]/35 hover:border-[#c98a2c] text-[11px] font-semibold text-[#c8b58a] transition-colors cursor-pointer disabled:opacity-40"
         >
-          <ArrowLeftRight className="w-3.5 h-3.5 text-sky-400" />
+          <ArrowLeftRight className="w-3.5 h-3.5 text-[#c98a2c]" />
           Compare Weapon
         </button>
       </div>
 
-      {/* Exact 10-Spec Numeric Grid */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
         {specs.map((spec) => (
           <div
             key={spec.label}
-            className="flex flex-col justify-between bg-[#0d1119]/92 border border-white/10 rounded px-2.5 py-2"
+            className="flex flex-col justify-between bg-[#141716] border border-[rgba(214,205,184,0.12)] rounded-sm px-2.5 py-2"
           >
-            <span className="text-[10px] uppercase tracking-wider text-slate-400 truncate">
+            <span className="text-[10px] uppercase tracking-wider text-[#8e948f] truncate">
               {spec.label}
             </span>
             <div className="mt-1 flex items-baseline justify-between gap-1">
-              <span className="font-mono-num text-xs font-semibold text-slate-100 whitespace-nowrap">
+              <span className="font-mono-num text-xs font-semibold text-[#e8e4da] whitespace-nowrap">
                 {spec.valueText}
               </span>
               {spec.deltaText && (
                 <span
                   className={`font-mono-num text-[10px] font-bold whitespace-nowrap ${
-                    spec.deltaGood ? 'text-emerald-400' : 'text-rose-400'
+                    spec.deltaGood ? 'text-[#8ca478]' : 'text-[#d46255]'
                   }`}
                 >
                   {spec.deltaText}
@@ -863,7 +854,7 @@ export const GunsmithTelemetry: React.FC<GunsmithTelemetryProps> = ({
               )}
             </div>
             {spec.subText && !spec.deltaText && (
-              <span className="font-mono-num text-[9px] text-slate-500 truncate mt-0.5">
+              <span className="font-mono-num text-[9px] text-[#8e948f] truncate mt-0.5">
                 {spec.subText}
               </span>
             )}
@@ -942,17 +933,17 @@ export const SmartAttachmentCard: React.FC<SmartAttachmentCardProps> = ({
     >
       <div className="flex items-center gap-1.5 min-w-0">
         {item.isPro ? (
-          <TrendingUp className="w-3 h-3 text-emerald-400 shrink-0" />
+          <TrendingUp className="w-3 h-3 text-[#8ca478] shrink-0" />
         ) : (
-          <TrendingDown className="w-3 h-3 text-rose-400 shrink-0" />
+          <TrendingDown className="w-3 h-3 text-[#d46255] shrink-0" />
         )}
-        <span className={item.isPro ? 'text-emerald-200 truncate' : 'text-rose-200 truncate'}>
+        <span className={item.isPro ? 'text-[#c8b58a] truncate' : 'text-[#d46255] truncate'}>
           <span className="font-mono-num font-semibold">{item.pctText}</span> {item.label}{' '}
-          <span className="font-mono-num text-slate-400">({item.rawText})</span>
+          <span className="font-mono-num text-[#8e948f]">({item.rawText})</span>
         </span>
       </div>
       <span
-        className={`px-1.5 py-0.5 rounded border text-[9px] font-mono-num uppercase tracking-wider shrink-0 ${severityBadgeClass(
+        className={`px-1.5 py-0.5 rounded-sm border text-[9px] font-mono-num uppercase tracking-wider shrink-0 ${severityBadgeClass(
           item.severity,
           item.isPro,
         )}`}
@@ -963,66 +954,64 @@ export const SmartAttachmentCard: React.FC<SmartAttachmentCardProps> = ({
   );
 
   return (
-    <div className="bg-[#0d1119]/95 border border-white/14 rounded-md p-3 flex flex-col gap-2.5">
+    <div className="bg-[#0b0d0e] border border-[rgba(214,205,184,0.14)] rounded-sm p-3 flex flex-col gap-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-white truncate">{optionName}</span>
+            <span className="text-xs font-bold text-[#e8e4da] truncate">{optionName}</span>
             {isEquipped && (
-              <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-[9px] font-mono-num uppercase text-amber-300">
-                Equipped
+              <span className="text-[10px] font-mono-num uppercase text-[#c98a2c]">
+                · Equipped
               </span>
             )}
             {isLocked && unlockLevel && (
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-400/35 text-[9px] font-mono-num uppercase text-rose-300">
+              <span className="inline-flex items-center gap-1 text-[10px] font-mono-num uppercase text-[#d46255]">
                 <Lock className="w-2.5 h-2.5" />
                 LVL {unlockLevel}
               </span>
             )}
           </div>
-          {optionDesc && <p className="text-[11px] text-slate-400 mt-0.5">{optionDesc}</p>}
+          {optionDesc && <p className="text-[11px] text-[#8e948f] mt-0.5">{optionDesc}</p>}
         </div>
 
         {analysis.stackingWarning && (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/45 text-[10px] font-mono-num font-semibold text-amber-300">
+          <span className="inline-flex items-center gap-1 text-[10px] font-mono-num font-semibold text-[#c98a2c]">
             <AlertTriangle className="w-3 h-3 shrink-0" />
             {analysis.stackingWarning}
           </span>
         )}
       </div>
 
-      {/* Pros / Cons Columns */}
       {(analysis.pros.length > 0 || analysis.cons.length > 0) && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-white/8">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-[rgba(214,205,184,0.1)]">
           <div className="flex flex-col gap-0.5">
-            <span className="text-[10px] font-mono-num uppercase tracking-wider text-emerald-400/90 mb-0.5">
+            <span className="text-[10px] font-mono-num uppercase tracking-wider text-[#8ca478] mb-0.5">
               Pros
             </span>
             {analysis.pros.length > 0 ? (
               analysis.pros.map(renderDeltaRow)
             ) : (
-              <span className="text-[11px] text-slate-500 italic">No stat gains</span>
+              <span className="text-[11px] text-[#8e948f] italic">No stat gains</span>
             )}
           </div>
 
           <div className="flex flex-col gap-0.5">
-            <span className="text-[10px] font-mono-num uppercase tracking-wider text-rose-400/90 mb-0.5">
+            <span className="text-[10px] font-mono-num uppercase tracking-wider text-[#d46255] mb-0.5">
               Cons
             </span>
             {analysis.cons.length > 0 ? (
               analysis.cons.map(renderDeltaRow)
             ) : (
-              <span className="text-[11px] text-slate-500 italic">No stat penalties</span>
+              <span className="text-[11px] text-[#8e948f] italic">No stat penalties</span>
             )}
           </div>
         </div>
       )}
 
-      {/* One-Line Smart Verdict */}
-      <div className="flex items-start gap-2 px-2.5 py-1.5 rounded bg-[#131926] border-l-2 border-amber-400 text-[11px] text-slate-200">
-        <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+      <div className="flex items-start gap-2 px-2.5 py-1.5 rounded-sm bg-[#141716] border-l-2 border-[#c98a2c] text-[11px] text-[#e8e4da]">
+        <Sparkles className="w-3.5 h-3.5 text-[#c98a2c] shrink-0 mt-0.5" />
         <span>
-          <strong className="text-amber-300 font-semibold">Verdict:</strong> {analysis.verdict}
+          <strong className="text-[#c98a2c] font-semibold">Verdict:</strong> {analysis.verdict}
         </span>
       </div>
     </div>
@@ -1064,11 +1053,11 @@ export const AttachmentSlotPanel: React.FC<AttachmentSlotPanelProps> = ({
   return (
     <div className="flex flex-col gap-2.5">
       <div className="flex items-center justify-between">
-        <span className="text-xs font-semibold uppercase tracking-wider text-slate-200">
+        <span className="text-xs font-semibold uppercase tracking-wider text-[#e8e4da]">
           {slotLabel} Options
         </span>
-        <span className="text-[10px] font-mono-num text-slate-400">
-          Hover any module for live 3D &amp; ballistic delta
+        <span className="text-[10px] font-mono-num text-[#8e948f]">
+          Hover for live 3D &amp; ballistic delta
         </span>
       </div>
 
@@ -1089,28 +1078,28 @@ export const AttachmentSlotPanel: React.FC<AttachmentSlotPanelProps> = ({
                 if (unlocked) onSelect(opt.id);
               }}
               aria-disabled={!unlocked}
-              className={`text-left px-3 py-2.5 rounded border transition-all flex flex-col justify-between gap-1 ${
+              className={`text-left px-3 py-2 rounded-sm border transition-all flex flex-col justify-between gap-1 ${
                 isEquipped
-                  ? 'bg-[#1a2233] border-amber-400 text-white shadow-[0_0_12px_rgba(245,158,11,0.14)]'
+                  ? 'bg-[#1a1e1b] border-[#c98a2c] text-[#e8e4da]'
                   : isHovered
-                  ? 'bg-[#161e2e] border-sky-400/70 text-white'
+                  ? 'bg-[#1a1e1b] border-[#c8b58a] text-[#e8e4da]'
                   : unlocked
-                  ? 'bg-[#0f141e] border-white/10 text-slate-200 hover:border-white/25'
-                  : 'bg-[#0b0f17] border-white/8 text-slate-400 opacity-75'
+                  ? 'bg-[#0b0d0e] border-[rgba(214,205,184,0.12)] text-[#e8e4da] hover:border-[rgba(214,205,184,0.28)]'
+                  : 'bg-[#0b0d0e] border-[rgba(214,205,184,0.08)] text-[#8e948f] opacity-75'
               } ${unlocked ? 'cursor-pointer' : 'cursor-not-allowed'}`}
             >
               <div className="flex items-center justify-between gap-1.5">
                 <span className="text-xs font-semibold truncate">{opt.name}</span>
                 {isEquipped ? (
-                  <Check className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <Check className="w-3.5 h-3.5 text-[#c98a2c] shrink-0" />
                 ) : !unlocked && opt.unlockLevel ? (
-                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-400/30 text-[9px] font-mono-num text-rose-300 shrink-0">
+                  <span className="inline-flex items-center gap-0.5 text-[9px] font-mono-num text-[#d46255] shrink-0">
                     <Lock className="w-2.5 h-2.5" />
                     LVL {opt.unlockLevel}
                   </span>
                 ) : null}
               </div>
-              <span className="text-[10px] text-slate-400 line-clamp-2 leading-snug">
+              <span className="text-[10px] text-[#8e948f] line-clamp-2 leading-snug">
                 {opt.desc}
               </span>
             </button>
@@ -1265,20 +1254,19 @@ export const WeaponCompareModal: React.FC<WeaponCompareModalProps> = ({
       ref={dialogRef}
       aria-labelledby={titleId}
       {...({ closedby: 'any' } as Record<string, string>)}
-      className="m-auto w-[min(96vw,1120px)] max-h-[92vh] bg-[#0b0f17] text-slate-100 border border-white/15 rounded-lg p-0 shadow-2xl backdrop:bg-black/75 backdrop:backdrop-blur-sm open:flex open:flex-col overflow-hidden"
+      className="m-auto w-[min(96vw,1120px)] max-h-[92vh] bg-[#0b0d0e] text-[#e8e4da] border border-[rgba(214,205,184,0.18)] rounded-sm p-0 shadow-2xl open:flex open:flex-col overflow-hidden"
     >
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-white/12 bg-[#090d14] shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-[rgba(214,205,184,0.14)] bg-[#141716] shrink-0">
         <div>
           <h1
             id={titleId}
-            className="font-display text-2xl font-bold tracking-[0.1em] uppercase text-white leading-none"
+            className="font-display text-2xl font-bold tracking-[0.1em] uppercase text-[#e8e4da] leading-none"
           >
             Weapon Ballistic Comparison
           </h1>
-          <p className="text-xs text-slate-400 mt-1">
-            Side-by-side comparison · Your custom <span className="text-amber-300 font-semibold">{weaponA.name}</span>{' '}
-            vs any weapon in the 40-gun roster
+          <p className="text-xs text-[#8e948f] mt-1">
+            Side-by-side comparison · Custom <span className="text-[#c98a2c] font-semibold">{weaponA.name}</span>{' '}
+            vs any weapon in the roster
           </p>
         </div>
 
@@ -1287,40 +1275,38 @@ export const WeaponCompareModal: React.FC<WeaponCompareModalProps> = ({
           autoFocus
           onClick={() => dialogRef.current?.close()}
           aria-label="Close weapon comparison dialog"
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#151c29] hover:bg-[#1e283b] border border-white/15 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm bg-[#1a1e1b] hover:bg-[#242a25] border border-[rgba(214,205,184,0.16)] text-xs font-semibold text-[#e8e4da] transition-colors cursor-pointer"
         >
           <X className="w-4 h-4" />
           Close
         </button>
       </div>
 
-      {/* Scrollable Body */}
       <div className="flex-1 min-h-0 overflow-y-auto p-5 flex flex-col gap-4">
-        {/* Opponent Picker Bar */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-[#101622] border border-white/12 rounded-md p-3.5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-[#141716] border border-[rgba(214,205,184,0.14)] rounded-sm p-3.5">
           <div className="flex items-center gap-4">
             <div className="flex flex-col">
-              <span className="text-[10px] font-mono-num uppercase tracking-wider text-amber-400">
+              <span className="text-[10px] font-mono-num uppercase tracking-wider text-[#c98a2c]">
                 Build A · Custom
               </span>
-              <span className="font-display text-xl font-bold uppercase text-white leading-tight">
+              <span className="font-display text-xl font-bold uppercase text-[#e8e4da] leading-tight">
                 {weaponA.name}
               </span>
-              <span className="text-[11px] text-slate-400">
+              <span className="text-[11px] text-[#8e948f]">
                 {weaponA.weaponClass} · {comparison.winsA} stat wins
               </span>
             </div>
 
-            <span className="font-display text-lg font-bold text-slate-500 uppercase px-2">VS</span>
+            <span className="font-display text-lg font-bold text-[#8e948f] uppercase px-2">VS</span>
 
             <div className="flex flex-col">
-              <span className="text-[10px] font-mono-num uppercase tracking-wider text-sky-400">
+              <span className="text-[10px] font-mono-num uppercase tracking-wider text-[#8ca478]">
                 Build B · Comparison
               </span>
-              <span className="font-display text-xl font-bold uppercase text-white leading-tight">
+              <span className="font-display text-xl font-bold uppercase text-[#e8e4da] leading-tight">
                 {weaponB.name}
               </span>
-              <span className="text-[11px] text-slate-400">
+              <span className="text-[11px] text-[#8e948f]">
                 {weaponB.weaponClass} · {comparison.winsB} stat wins
               </span>
             </div>
@@ -1341,10 +1327,10 @@ export const WeaponCompareModal: React.FC<WeaponCompareModalProps> = ({
                       if (nextInClass) setWeaponBId(nextInClass.id);
                     }
                   }}
-                  className={`px-2 py-1 text-[10px] font-semibold rounded border transition-colors cursor-pointer ${
+                  className={`px-2 py-1 text-[10px] font-semibold rounded-sm border transition-colors cursor-pointer ${
                     classFilter === cls
-                      ? 'bg-sky-500 text-[#090d14] border-sky-400'
-                      : 'bg-[#0b0f17] text-slate-300 border-white/10 hover:border-white/25'
+                      ? 'bg-[#c98a2c] text-[#0b0d0e] border-[#c98a2c]'
+                      : 'bg-[#0b0d0e] text-[#c8b58a] border-[rgba(214,205,184,0.14)] hover:border-[rgba(214,205,184,0.3)]'
                   }`}
                 >
                   {cls}
@@ -1356,7 +1342,7 @@ export const WeaponCompareModal: React.FC<WeaponCompareModalProps> = ({
               aria-label="Select weapon to compare against"
               value={weaponB.id}
               onChange={(e) => setWeaponBId(e.target.value)}
-              className="bg-[#0b0f17] border border-sky-400/40 rounded px-3 py-1.5 text-xs font-semibold text-white focus:outline-none focus:border-sky-400 cursor-pointer min-w-48"
+              className="bg-[#0b0d0e] border border-[rgba(214,205,184,0.2)] rounded-sm px-3 py-1.5 text-xs font-semibold text-[#e8e4da] focus:outline-none focus:border-[#c98a2c] cursor-pointer min-w-48"
             >
               {filteredRivals.map((w) => (
                 <option key={w.id} value={w.id}>
@@ -1367,7 +1353,6 @@ export const WeaponCompareModal: React.FC<WeaponCompareModalProps> = ({
           </div>
         </div>
 
-        {/* Overlaid TTK Curves + Overlaid 2D Recoil Plots */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           <div className="lg:col-span-7">
             <TtkDistanceChart
@@ -1398,24 +1383,23 @@ export const WeaponCompareModal: React.FC<WeaponCompareModalProps> = ({
           </div>
         </div>
 
-        {/* Exact Numeric Spec Comparison Table */}
-        <div className="bg-[#0d1119]/95 border border-white/12 rounded-md overflow-hidden">
+        <div className="bg-[#141716] border border-[rgba(214,205,184,0.14)] rounded-sm overflow-hidden">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="border-b border-white/10 bg-[#121825] text-[10px] font-mono-num uppercase tracking-wider text-slate-400">
+              <tr className="border-b border-[rgba(214,205,184,0.12)] bg-[#1a1e1b] text-[10px] font-mono-num uppercase tracking-wider text-[#8e948f]">
                 <th className="py-2.5 px-3.5">Metric</th>
-                <th className="py-2.5 px-3.5 text-right text-amber-300">{weaponA.name}</th>
+                <th className="py-2.5 px-3.5 text-right text-[#c98a2c]">{weaponA.name}</th>
                 <th className="py-2.5 px-3.5 text-center">Delta (A vs B)</th>
-                <th className="py-2.5 px-3.5 text-right text-sky-300">{weaponB.name}</th>
+                <th className="py-2.5 px-3.5 text-right text-[#8ca478]">{weaponB.name}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/6 font-mono-num">
+            <tbody className="divide-y divide-[rgba(214,205,184,0.08)] font-mono-num">
               {comparison.rows.map((row) => (
-                <tr key={row.statKey} className="hover:bg-white/[0.025]">
-                  <td className="py-2 px-3.5 font-sans text-slate-300 font-medium">{row.label}</td>
+                <tr key={row.statKey} className="hover:bg-[#e8e4da]/[0.03]">
+                  <td className="py-2 px-3.5 font-sans text-[#c8b58a] font-medium">{row.label}</td>
                   <td
                     className={`py-2 px-3.5 text-right font-semibold ${
-                      row.winner === 'A' ? 'text-emerald-400 bg-emerald-500/[0.06]' : 'text-slate-200'
+                      row.winner === 'A' ? 'text-[#8ca478] bg-[#5a6b4c]/15' : 'text-[#e8e4da]'
                     }`}
                   >
                     {row.displayA}
@@ -1423,17 +1407,17 @@ export const WeaponCompareModal: React.FC<WeaponCompareModalProps> = ({
                   <td
                     className={`py-2 px-3.5 text-center text-[11px] ${
                       row.winner === 'A'
-                        ? 'text-emerald-400'
+                        ? 'text-[#8ca478]'
                         : row.winner === 'B'
-                        ? 'text-rose-400'
-                        : 'text-slate-500'
+                        ? 'text-[#d46255]'
+                        : 'text-[#8e948f]'
                     }`}
                   >
                     {row.deltaText}
                   </td>
                   <td
                     className={`py-2 px-3.5 text-right font-semibold ${
-                      row.winner === 'B' ? 'text-sky-300 bg-sky-500/[0.06]' : 'text-slate-300'
+                      row.winner === 'B' ? 'text-[#c98a2c] bg-[#c98a2c]/10' : 'text-[#c8b58a]'
                     }`}
                   >
                     {row.displayB}

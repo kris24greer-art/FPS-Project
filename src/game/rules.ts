@@ -824,3 +824,79 @@ export function resetSndRound(state: MatchModeState): void {
     plantPos: null,
   };
 }
+
+export const MAX_TOTAL_BOTS = 11;
+export const MIN_ENEMY_BOTS = 1;
+export const MAX_FRIENDLY_BOTS = MAX_TOTAL_BOTS - MIN_ENEMY_BOTS;
+
+export interface BotTeamAllocation {
+  friendlyBots: number;
+  enemyBots: number;
+  totalBots: number;
+}
+
+/**
+ * Clamps Friendly (0..10) and Enemy (1..11) bot counts so that:
+ * - At least 1 enemy bot is always active
+ * - Total bots across both teams never exceed 11
+ * - Adjusting one slider automatically clamps the other when the sum would exceed 11
+ */
+export function clampBotTeamAllocation(
+  friendly: number,
+  enemy: number,
+  priority: 'friendly' | 'enemy' = 'enemy',
+): BotTeamAllocation {
+  let f = Number.isFinite(friendly) ? Math.floor(friendly) : 0;
+  let e = Number.isFinite(enemy) ? Math.floor(enemy) : MIN_ENEMY_BOTS;
+
+  if (priority === 'friendly') {
+    f = Math.max(0, Math.min(MAX_FRIENDLY_BOTS, f));
+    e = Math.max(MIN_ENEMY_BOTS, Math.min(MAX_TOTAL_BOTS - f, e));
+  } else {
+    e = Math.max(MIN_ENEMY_BOTS, Math.min(MAX_TOTAL_BOTS, e));
+    f = Math.max(0, Math.min(MAX_TOTAL_BOTS - e, f));
+  }
+
+  return {
+    friendlyBots: f,
+    enemyBots: e,
+    totalBots: f + e,
+  };
+}
+
+/**
+ * Determines which team a newly joining human peer is assigned to.
+ * When lockPartySameTeam is ON (default), friends always join the Host's team.
+ */
+export function resolveJoiningPeerTeam(
+  players: Pick<LobbyPlayer, 'team' | 'isHost' | 'isBot'>[],
+  lockPartySameTeam: boolean,
+): TeamId {
+  if (lockPartySameTeam) {
+    const host = players.find((p) => p.isHost);
+    return host?.team ?? 'alpha';
+  }
+  const alphaCount = players.filter((p) => p.team === 'alpha').length;
+  const bravoCount = players.filter((p) => p.team === 'bravo').length;
+  return alphaCount <= bravoCount ? 'alpha' : 'bravo';
+}
+
+/**
+ * Moves the Host (and all human party members when lockPartySameTeam is ON) to targetTeam.
+ */
+export function applyHostTeamSwitch<T extends Pick<LobbyPlayer, 'id' | 'team' | 'isBot'>>(
+  players: T[],
+  hostId: string,
+  targetTeam: TeamId,
+  lockPartySameTeam: boolean,
+): T[] {
+  return players.map((p) => {
+    if (lockPartySameTeam && !p.isBot) {
+      return { ...p, team: targetTeam };
+    }
+    if (p.id === hostId) {
+      return { ...p, team: targetTeam };
+    }
+    return p;
+  });
+}

@@ -1,20 +1,35 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArmoryView } from './components/ArmoryView';
 import { BarracksView } from './components/BarracksView';
+import { CampaignView } from './components/CampaignView';
 import { GameHUD } from './components/GameHUD';
 import { LobbyView } from './components/LobbyView';
 import { MainMenu } from './components/MainMenu';
 import { SettingsModal } from './components/SettingsModal';
+import { CAMPAIGN_MISSIONS, CAMPAIGN_MISSION_BY_ID } from './data/campaign';
 import { MAP_REGISTRY } from './data/maps';
 import { DEFAULT_LOADOUTS } from './data/weapons';
 import { soundEngine } from './game/audio';
-import { CareerMatchEvent, MatchCareerDelta, VanguardFPSEngine } from './game/engine';
+import {
+  CampaignCompleteResult,
+  CareerMatchEvent,
+  MatchCareerDelta,
+  VanguardFPSEngine,
+} from './game/engine';
 import { gamepadManager } from './game/gamepad';
 import { multiplayerNet } from './game/network';
-import { applyXpGain, canEnterPrestige, enterPrestige } from './game/progression';
+import {
+  applyXpGain,
+  canEnterPrestige,
+  enforceProgressionLoadout,
+  enterPrestige,
+} from './game/progression';
+import { clampBotTeamAllocation } from './game/rules';
 import {
   AppScreen,
   BotDifficulty,
+  CampaignMissionDef,
+  CampaignSaveData,
   CareerProfile,
   GameModeId,
   GameSettings,
@@ -30,12 +45,15 @@ import { loadAssetManifest } from './utils/assetManifest';
 import {
   loadActiveLoadoutIndex,
   loadCallsign,
+  loadCampaignProgress,
   loadCareerProfile,
   loadLoadouts,
   loadSettings,
   loadUnlockAllPrivate,
+  recordCampaignMissionComplete,
   saveActiveLoadoutIndex,
   saveCallsign,
+  saveCampaignProgress,
   saveCareerProfile,
   saveLoadouts,
   saveSettings,
@@ -53,6 +71,9 @@ export default function App() {
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
   const [profile, setProfile] = useState<CareerProfile>(() => loadCareerProfile());
   const [unlockAllPrivate, setUnlockAllPrivate] = useState<boolean>(() => loadUnlockAllPrivate());
+  const [campaignProgress, setCampaignProgress] = useState<CampaignSaveData>(() =>
+    loadCampaignProgress(),
+  );
 
   // Navigation & Lobby state
   const [screen, setScreen] = useState<AppScreen>('title');
@@ -64,9 +85,17 @@ export default function App() {
   const [customTimeLimitMin, setCustomTimeLimitMin] = useState<number | null>(null);
   const [healthPreset, setHealthPreset] = useState<HealthPreset>(100);
   const [headshotsOnly, setHeadshotsOnly] = useState<boolean>(false);
-  const [botCount, setBotCount] = useState<number>(6);
+  const [friendlyBotCount, setFriendlyBotCount] = useState<number>(2);
+  const [enemyBotCount, setEnemyBotCount] = useState<number>(4);
+  const [lockPartySameTeam, setLockPartySameTeam] = useState<boolean>(true);
   const [localTeam, setLocalTeam] = useState<TeamId>('alpha');
   const [isMuted, setIsMuted] = useState<boolean>(() => settings.muteAll);
+
+  // Story Campaign active session state
+  const [activeCampaignMissionId, setActiveCampaignMissionId] = useState<string>(
+    CAMPAIGN_MISSIONS[0].id,
+  );
+  const [campaignUseCustomLoadout, setCampaignUseCustomLoadout] = useState<boolean>(false);
 
   // Multiplayer room state
   const [roomCode, setRoomCode] = useState<string>('');
@@ -81,6 +110,9 @@ export default function App() {
   // Refs for stable callbacks inside engine & listeners
   const profileRef = useRef<CareerProfile>(profile);
   profileRef.current = profile;
+
+  const campaignProgressRef = useRef<CampaignSaveData>(campaignProgress);
+  campaignProgressRef.current = campaignProgress;
 
   const matchStartProgressRef = useRef<{ level: number; xp: number }>({
     level: profile.level,
@@ -97,12 +129,17 @@ export default function App() {
     customTimeLimitMin,
     healthPreset,
     headshotsOnly,
-    botCount,
+    friendlyBotCount,
+    enemyBotCount,
+    lockPartySameTeam,
     botDifficulty,
     localTeam,
     callsign,
     loadouts,
     activeLoadoutIndex,
+    unlockAllPrivate,
+    activeCampaignMissionId,
+    campaignUseCustomLoadout,
   });
   latestStateRef.current = {
     screen,
@@ -112,12 +149,17 @@ export default function App() {
     customTimeLimitMin,
     healthPreset,
     headshotsOnly,
-    botCount,
+    friendlyBotCount,
+    enemyBotCount,
+    lockPartySameTeam,
     botDifficulty,
     localTeam,
     callsign,
     loadouts,
     activeLoadoutIndex,
+    unlockAllPrivate,
+    activeCampaignMissionId,
+    campaignUseCustomLoadout,
   };
 
   // Load Colab asset manifest on mount (zero 404s when empty; activates assets automatically when present)
@@ -125,16 +167,20 @@ export default function App() {
     void loadAssetManifest();
   }, []);
 
-  // Unlock & resume Web Audio cleanly on any user gesture so menu music & gameplay SFX never stay suspended
+  // Unlock & resume Web Audio cleanly on any tap/click/key gesture so AudioContext never throws or stays suspended
   useEffect(() => {
     const ensureAudio = () => {
       soundEngine.unlock();
       soundEngine.setMenuMusicActive(latestStateRef.current.screen !== 'playing');
     };
     window.addEventListener('pointerdown', ensureAudio, { passive: true });
+    window.addEventListener('touchstart', ensureAudio, { passive: true });
+    window.addEventListener('click', ensureAudio, { passive: true });
     window.addEventListener('keydown', ensureAudio, { passive: true });
     return () => {
       window.removeEventListener('pointerdown', ensureAudio);
+      window.removeEventListener('touchstart', ensureAudio);
+      window.removeEventListener('click', ensureAudio);
       window.removeEventListener('keydown', ensureAudio);
     };
   }, []);
@@ -162,27 +208,34 @@ export default function App() {
       mapId?: string;
       modeId?: GameModeId;
       botCount?: number;
+      friendlyBotCount?: number;
+      enemyBotCount?: number;
       botDifficulty?: BotDifficulty;
       healthPreset?: HealthPreset;
       headshotsOnly?: boolean;
+      fromPrivateLobby?: boolean;
     }) => {
       const st = latestStateRef.current;
       const curProfile = profileRef.current;
       const mapId = override?.mapId ?? st.selectedMapId;
       const modeId = override?.modeId ?? st.selectedModeId;
-      const bots = override?.botCount ?? st.botCount;
+      const alloc = clampBotTeamAllocation(
+        override?.friendlyBotCount ?? st.friendlyBotCount,
+        override?.enemyBotCount ?? st.enemyBotCount,
+        'enemy',
+      );
       const difficulty = override?.botDifficulty ?? st.botDifficulty;
       const hpPreset = override?.healthPreset ?? st.healthPreset;
       const hsOnly = override?.headshotsOnly ?? st.headshotsOnly;
-      const activeLoadout = st.loadouts[st.activeLoadoutIndex] ?? st.loadouts[0];
+      const rawLoadout = st.loadouts[st.activeLoadoutIndex] ?? st.loadouts[0];
+      const allowUnlockAll = Boolean(override?.fromPrivateLobby && st.unlockAllPrivate);
+      const safeLoadout = enforceProgressionLoadout(rawLoadout, curProfile, allowUnlockAll);
 
-      // Record match start rank/XP for post-match XP summary fill bar
       matchStartProgressRef.current = {
         level: curProfile.level,
         xp: curProfile.xp,
       };
 
-      // Blur focused DOM button so Space/Enter don't re-trigger UI
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
@@ -196,7 +249,9 @@ export default function App() {
       engineRef.current?.startMatch({
         mapId,
         modeId,
-        botCount: bots,
+        botCount: alloc.totalBots,
+        friendlyBotCount: alloc.friendlyBots,
+        enemyBotCount: alloc.enemyBots,
         botDifficulty: difficulty,
         customScoreLimit: st.customScoreLimit ?? undefined,
         customTimeLimitSec: st.customTimeLimitMin ? st.customTimeLimitMin * 60 : undefined,
@@ -204,13 +259,55 @@ export default function App() {
         headshotsOnly: hsOnly,
         localTeam: st.localTeam,
         localName: st.callsign || 'OPERATOR',
-        loadout: activeLoadout,
+        loadout: safeLoadout,
         localLevel: curProfile.level,
         localPrestige: curProfile.prestige,
       });
     },
     [],
   );
+
+  const deployCampaignMission = useCallback(
+    (mission: CampaignMissionDef, useCustom: boolean) => {
+      const st = latestStateRef.current;
+      const curProfile = profileRef.current;
+      const rawLoadout = st.loadouts[st.activeLoadoutIndex] ?? st.loadouts[0];
+      const safeLoadout = enforceProgressionLoadout(rawLoadout, curProfile, false);
+
+      setActiveCampaignMissionId(mission.id);
+      setCampaignUseCustomLoadout(useCustom);
+      setSelectedMapId(mission.mapId);
+
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+
+      soundEngine.unlock();
+      soundEngine.setMenuMusicActive(false);
+
+      document.body.dataset.state = 'playing';
+      setScreen('playing');
+
+      engineRef.current?.startCampaignMission({
+        mission,
+        loadout: safeLoadout,
+        useCustomLoadout: useCustom,
+        localName: st.callsign || 'OPERATOR',
+        localLevel: curProfile.level,
+        localPrestige: curProfile.prestige,
+      });
+    },
+    [],
+  );
+
+  const handleResume = useCallback((lockPointer = true) => {
+    soundEngine.unlock();
+    engineRef.current?.setPaused(false);
+    setScreen('playing');
+    if (lockPointer) {
+      engineRef.current?.requestPointerLock();
+    }
+  }, []);
 
   // Mount Three.js FPS Engine ONCE (never torn down by React HUD updates)
   useEffect(() => {
@@ -289,6 +386,52 @@ export default function App() {
       engineRef.current?.setMatchXpSummary(breakdown);
     };
 
+    const handleCampaignComplete = (res: CampaignCompleteResult) => {
+      const nextCampaign = recordCampaignMissionComplete(
+        campaignProgressRef.current,
+        res.mission.id,
+        res.mission.number,
+        res.stars,
+        res.clearTimeSec,
+      );
+      campaignProgressRef.current = nextCampaign;
+      setCampaignProgress(nextCampaign);
+
+      const current = profileRef.current;
+      const xpResult = applyXpGain(current, res.xpAwarded);
+      const nextWeaponKills: Record<string, number> = { ...xpResult.profile.stats.weaponKills };
+      for (const [weaponId, count] of Object.entries(res.weaponKills)) {
+        if (count > 0) {
+          nextWeaponKills[weaponId] = (nextWeaponKills[weaponId] ?? 0) + count;
+        }
+      }
+
+      const mergedProfile: CareerProfile = {
+        ...xpResult.profile,
+        stats: {
+          ...xpResult.profile.stats,
+          kills: xpResult.profile.stats.kills + res.kills,
+          headshots: xpResult.profile.stats.headshots + res.headshots,
+          shotsFired: xpResult.profile.stats.shotsFired + res.shotsFired,
+          shotsHit: xpResult.profile.stats.shotsHit + res.shotsHit,
+          timePlayedSec: xpResult.profile.stats.timePlayedSec + Math.round(res.clearTimeSec),
+          wins: xpResult.profile.stats.wins + 1,
+          matchesPlayed: xpResult.profile.stats.matchesPlayed + 1,
+          weaponKills: nextWeaponKills,
+        },
+      };
+
+      profileRef.current = mergedProfile;
+      saveCareerProfile(mergedProfile);
+      setProfile(mergedProfile);
+      engineRef.current?.setLocalCareerMeta(mergedProfile.level, mergedProfile.prestige);
+
+      if (xpResult.levelsGained.length > 0) {
+        soundEngine.playLevelUpStinger();
+        soundEngine.playAnnouncerCallout('level_up');
+      }
+    };
+
     const engine = new VanguardFPSEngine(mount, 'canyon_killhouse', activeLoadout, settings, {
       onHudUpdate: (snapshot) => setHud(snapshot),
       onPauseRequested: () => {
@@ -297,8 +440,14 @@ export default function App() {
           setScreen('paused');
         }
       },
+      onResumeRequested: () => {
+        if (latestStateRef.current.screen === 'paused') {
+          handleResume();
+        }
+      },
       onCareerEvent: handleCareerEvent,
       onMatchSummary: handleMatchSummary,
+      onCampaignComplete: handleCampaignComplete,
       onMatchOver: (finalSnap) => {
         setHud(finalSnap);
         setScreen('gameover');
@@ -318,7 +467,14 @@ export default function App() {
         setRoomCode(sync.roomCode);
         setSelectedMapId(sync.mapId);
         setSelectedModeId(sync.modeId);
-        setBotCount(sync.botCount);
+        const alloc = clampBotTeamAllocation(
+          sync.friendlyBotCount ?? Math.floor(Math.max(0, sync.botCount - 1) / 2),
+          sync.enemyBotCount ?? Math.max(1, sync.botCount - Math.floor(Math.max(0, sync.botCount - 1) / 2)),
+          'enemy',
+        );
+        setFriendlyBotCount(alloc.friendlyBots);
+        setEnemyBotCount(alloc.enemyBots);
+        if (sync.lockPartySameTeam !== undefined) setLockPartySameTeam(sync.lockPartySameTeam);
         if (sync.healthPreset) setHealthPreset(sync.healthPreset);
         if (sync.headshotsOnly !== undefined) setHeadshotsOnly(sync.headshotsOnly);
         if (sync.customScoreLimit !== undefined) setCustomScoreLimit(sync.customScoreLimit);
@@ -344,9 +500,12 @@ export default function App() {
           mapId: cfg.mapId,
           modeId: cfg.modeId,
           botCount: cfg.botCount,
+          friendlyBotCount: cfg.friendlyBotCount,
+          enemyBotCount: cfg.enemyBotCount,
           botDifficulty: cfg.botDifficulty,
           healthPreset: cfg.healthPreset,
           headshotsOnly: cfg.headshotsOnly,
+          fromPrivateLobby: true,
         });
       },
       onRemoteState: (snap) => engineRef.current?.handleRemoteSnapshot(snap),
@@ -388,6 +547,19 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [deployMatch, settingsOpen]);
+
+  // Escape / P while paused cleanly resumes without trapping pointer lock
+  useEffect(() => {
+    if (screen !== 'paused' || settingsOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Escape' || e.code === 'KeyP') {
+        e.preventDefault();
+        handleResume(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [screen, settingsOpen, handleResume]);
 
   // Handlers
   const handleCallsignChange = (next: string) => {
@@ -448,6 +620,16 @@ export default function App() {
     saveUnlockAllPrivate(next);
   };
 
+  const handleToggleUnlockAllCampaign = (unlockAll: boolean) => {
+    const next: CampaignSaveData = {
+      ...campaignProgressRef.current,
+      unlockAllMissions: unlockAll,
+    };
+    campaignProgressRef.current = next;
+    setCampaignProgress(next);
+    saveCampaignProgress(next);
+  };
+
   const handleUpdateLoadout = (idx: number, updated: LoadoutSlot) => {
     const next = loadouts.map((l, i) => (i === idx ? updated : l));
     setLoadouts(next);
@@ -461,7 +643,14 @@ export default function App() {
     setActiveLoadoutIndex(idx);
     saveActiveLoadoutIndex(idx);
     const chosen = loadouts[idx];
-    if (chosen) engineRef.current?.switchLoadout(chosen);
+    if (chosen) {
+      const safe = enforceProgressionLoadout(
+        chosen,
+        profileRef.current,
+        previousScreen === 'lobby' && unlockAllPrivate,
+      );
+      engineRef.current?.switchLoadout(safe);
+    }
   };
 
   const handleAddLoadoutSlot = () => {
@@ -487,10 +676,12 @@ export default function App() {
       active.primaryId,
       selectedMapId,
       selectedModeId,
-      botCount,
+      friendlyBotCount,
+      enemyBotCount,
       botDifficulty,
       healthPreset,
       headshotsOnly,
+      lockPartySameTeam,
     );
     setRoomCode(code);
     setScreen('lobby');
@@ -506,11 +697,14 @@ export default function App() {
     multiplayerNet.joinRoom(code, callsign || 'OPERATOR', active.primaryId);
   };
 
-  const handleSelectMap = (mapId: string) => {
-    setSelectedMapId(mapId);
-    engineRef.current?.loadMap(mapId);
-    if (isHost) multiplayerNet.updateHostLobbyConfig({ mapId });
-  };
+  const handleSelectMap = useCallback(
+    (mapId: string) => {
+      setSelectedMapId(mapId);
+      engineRef.current?.loadMap(mapId);
+      if (isHost) multiplayerNet.updateHostLobbyConfig({ mapId });
+    },
+    [isHost],
+  );
 
   const handleSelectMode = (modeId: GameModeId) => {
     setSelectedModeId(modeId);
@@ -527,9 +721,35 @@ export default function App() {
     if (isHost) multiplayerNet.updateHostLobbyConfig({ headshotsOnly: next });
   };
 
-  const handleBotCountChange = (count: number) => {
-    setBotCount(count);
-    if (isHost) multiplayerNet.updateHostLobbyConfig({ botCount: count });
+  const handleToggleLockPartySameTeam = (next: boolean) => {
+    setLockPartySameTeam(next);
+    if (isHost) multiplayerNet.updateHostLobbyConfig({ lockPartySameTeam: next });
+  };
+
+  const handleFriendlyBotCountChange = (count: number) => {
+    const alloc = clampBotTeamAllocation(count, enemyBotCount, 'friendly');
+    setFriendlyBotCount(alloc.friendlyBots);
+    setEnemyBotCount(alloc.enemyBots);
+    if (isHost) {
+      multiplayerNet.updateHostLobbyConfig({
+        friendlyBotCount: alloc.friendlyBots,
+        enemyBotCount: alloc.enemyBots,
+        botCount: alloc.totalBots,
+      });
+    }
+  };
+
+  const handleEnemyBotCountChange = (count: number) => {
+    const alloc = clampBotTeamAllocation(friendlyBotCount, count, 'enemy');
+    setFriendlyBotCount(alloc.friendlyBots);
+    setEnemyBotCount(alloc.enemyBots);
+    if (isHost) {
+      multiplayerNet.updateHostLobbyConfig({
+        friendlyBotCount: alloc.friendlyBots,
+        enemyBotCount: alloc.enemyBots,
+        botCount: alloc.totalBots,
+      });
+    }
   };
 
   const handleBotDifficultyChange = (difficulty: BotDifficulty) => {
@@ -550,6 +770,33 @@ export default function App() {
     deployMatch({ mapId: nextMap.id });
   }, [deployMatch, isHost]);
 
+  const handleRetryCampaign = useCallback(() => {
+    const m =
+      CAMPAIGN_MISSION_BY_ID[latestStateRef.current.activeCampaignMissionId] ?? CAMPAIGN_MISSIONS[0];
+    deployCampaignMission(m, latestStateRef.current.campaignUseCustomLoadout);
+  }, [deployCampaignMission]);
+
+  const handleNextCampaignMission = useCallback(() => {
+    const cur =
+      CAMPAIGN_MISSION_BY_ID[latestStateRef.current.activeCampaignMissionId] ?? CAMPAIGN_MISSIONS[0];
+    const next = CAMPAIGN_MISSIONS[cur.number]; // cur.number is 1-based, so index = cur.number is next mission
+    if (next) {
+      deployCampaignMission(next, latestStateRef.current.campaignUseCustomLoadout);
+    } else {
+      engineRef.current?.setTourMode();
+      setHud(null);
+      setScreen('campaign');
+    }
+  }, [deployCampaignMission]);
+
+  const handleOpenCampaignDossier = useCallback(() => {
+    soundEngine.playUiClick();
+    engineRef.current?.setTourMode();
+    multiplayerNet.disconnect();
+    setHud(null);
+    setScreen('campaign');
+  }, []);
+
   const handleTouchInput = useCallback((patch: Partial<TouchControlState>) => {
     engineRef.current?.setTouchInput(patch);
   }, []);
@@ -559,7 +806,18 @@ export default function App() {
   }, []);
 
   const handleTouchAction = useCallback(
-    (action: 'jump' | 'crouch' | 'reload' | 'swap' | 'killstreak' | 'inspect' | 'melee' | 'lethal' | 'tactical') => {
+    (
+      action:
+        | 'jump'
+        | 'crouch'
+        | 'reload'
+        | 'swap'
+        | 'killstreak'
+        | 'inspect'
+        | 'melee'
+        | 'lethal'
+        | 'tactical',
+    ) => {
       engineRef.current?.triggerTouchAction(action);
     },
     [],
@@ -575,7 +833,7 @@ export default function App() {
     if (isHost) {
       multiplayerNet.triggerHostMatchStart();
     }
-    deployMatch();
+    deployMatch({ fromPrivateLobby: true });
   };
 
   const handleLeaveLobby = () => {
@@ -584,12 +842,6 @@ export default function App() {
     setRoomCode('');
     setScreen('title');
   };
-
-  const handleResume = useCallback(() => {
-    engineRef.current?.setPaused(false);
-    setScreen('playing');
-    engineRef.current?.requestPointerLock();
-  }, []);
 
   // Allow controller Start/Menu or A/Cross to resume cleanly while paused
   useEffect(() => {
@@ -638,7 +890,7 @@ export default function App() {
   const showPrestigeBadge = settings.showPrestigeBadge && profile.showPrestigeBadge;
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-[#0b0d10]">
+    <div className="relative w-screen h-screen overflow-hidden bg-[#0b0d0e]">
       {/* Dedicated isolated WebGL canvas mount — never re-mounted by HUD updates */}
       <div
         ref={canvasContainerRef}
@@ -657,11 +909,16 @@ export default function App() {
           onSelectMode={handleSelectMode}
           activeLoadout={activeLoadout}
           profile={profile}
+          campaignProgress={campaignProgress}
           controllerLayout={settings.controllerLayout}
-          unlockAllPrivate={false}
           onQuickPlay={() => {
             soundEngine.playUiClick();
             deployMatch();
+          }}
+          onOpenCampaign={() => {
+            soundEngine.unlock();
+            soundEngine.playUiClick();
+            setScreen('campaign');
           }}
           onHostLobby={handleHostLobby}
           onJoinRoom={handleJoinRoom}
@@ -678,6 +935,33 @@ export default function App() {
           onOpenSettings={() => {
             soundEngine.playUiClick();
             setSettingsOpen(true);
+          }}
+        />
+      )}
+
+      {/* STORY CAMPAIGN DOSSIER (OPERATION IRON VEIL — 10 MISSIONS) */}
+      {screen === 'campaign' && (
+        <CampaignView
+          progress={campaignProgress}
+          activeLoadout={activeLoadout}
+          useCustomLoadout={campaignUseCustomLoadout}
+          initialMissionId={activeCampaignMissionId}
+          onToggleCustomLoadout={setCampaignUseCustomLoadout}
+          onToggleUnlockAll={handleToggleUnlockAllCampaign}
+          onPreviewMap={handleSelectMap}
+          onDeployMission={(mission, useCustom) => {
+            soundEngine.unlock();
+            soundEngine.playUiClick();
+            deployCampaignMission(mission, useCustom);
+          }}
+          onOpenArmory={() => {
+            soundEngine.playUiClick();
+            setPreviousScreen('campaign');
+            setScreen('armory');
+          }}
+          onBack={() => {
+            soundEngine.playUiClick();
+            setScreen('title');
           }}
         />
       )}
@@ -714,25 +998,29 @@ export default function App() {
           }
           localId={multiplayerNet.getLocalId()}
           localTeam={localTeam}
+          lockPartySameTeam={lockPartySameTeam}
           selectedMapId={selectedMapId}
           selectedModeId={selectedModeId}
           customScoreLimit={customScoreLimit}
           customTimeLimitMin={customTimeLimitMin}
           healthPreset={healthPreset}
           headshotsOnly={headshotsOnly}
-          botCount={botCount}
+          friendlyBotCount={friendlyBotCount}
+          enemyBotCount={enemyBotCount}
           botDifficulty={botDifficulty}
           profile={profile}
           showPrestigeBadge={showPrestigeBadge}
           unlockAllPrivate={unlockAllPrivate}
           onToggleUnlockAllPrivate={handleToggleUnlockAllPrivate}
+          onToggleLockPartySameTeam={handleToggleLockPartySameTeam}
           onSelectMap={handleSelectMap}
           onSelectMode={handleSelectMode}
           onCustomScoreLimitChange={setCustomScoreLimit}
           onCustomTimeLimitMinChange={setCustomTimeLimitMin}
           onHealthPresetChange={handleHealthPresetChange}
           onHeadshotsOnlyChange={handleHeadshotsOnlyChange}
-          onBotCountChange={handleBotCountChange}
+          onFriendlyBotCountChange={handleFriendlyBotCountChange}
+          onEnemyBotCountChange={handleEnemyBotCountChange}
           onBotDifficultyChange={handleBotDifficultyChange}
           onSwitchTeam={handleSwitchTeam}
           onStartMatch={handleStartFromLobby}
@@ -745,7 +1033,7 @@ export default function App() {
         />
       )}
 
-      {/* CREATE-A-CLASS ARMORY & GUNSMITH (Quick Play locks guns to player progression; Private Lobby lets all guns in) */}
+      {/* CREATE-A-CLASS ARMORY & GUNSMITH */}
       {screen === 'armory' && (
         <ArmoryView
           loadouts={loadouts}
@@ -792,9 +1080,12 @@ export default function App() {
             engineRef.current?.setPaused(true);
             setScreen('paused');
           }}
-          onResume={handleResume}
+          onResume={() => handleResume(true)}
           onRestart={() => deployMatch()}
           onNextMap={handleNextMap}
+          onRetryCampaign={handleRetryCampaign}
+          onNextCampaignMission={handleNextCampaignMission}
+          onOpenCampaignDossier={handleOpenCampaignDossier}
           onOpenSettings={() => {
             soundEngine.playUiClick();
             setSettingsOpen(true);
@@ -815,7 +1106,7 @@ export default function App() {
         />
       )}
 
-      {/* NATIVE TOP-LAYER SETTINGS DIALOG (accessible from Main Menu OR in-match Pause) */}
+      {/* NATIVE TOP-LAYER SETTINGS DIALOG */}
       {settingsOpen && (
         <SettingsModal
           settings={settings}

@@ -41,8 +41,9 @@ function mulberry32(seed: number): () => number {
 }
 
 /**
- * Creates a procedural atmospheric gradient sky dome with smooth zenith -> horizon haze,
- * subtle sun halo glow, and wispy high-altitude cloud bands.
+ * Creates a realistic procedural atmospheric sky dome with Rayleigh/Mie horizon scattering,
+ * dual-layer sunlit wispy & cumulus cloud banks, directional solar halo/disc,
+ * and distant 360° mountain/city horizon ridge silhouettes blending smoothly into fog.
  */
 function buildGradientSkyDome(
   skyHex: string,
@@ -51,13 +52,15 @@ function buildGradientSkyDome(
   sunDir: THREE.Vector3,
   trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
   trackMat: <T extends THREE.Material>(m: T) => T,
+  biome: string = 'industrial',
 ): THREE.Mesh {
-  const zenithColor = new THREE.Color(skyHex).multiplyScalar(0.92);
-  const midSkyColor = new THREE.Color(skyHex).lerp(new THREE.Color(fogHex), 0.32);
+  const zenithColor = new THREE.Color(skyHex).multiplyScalar(0.84);
+  const midSkyColor = new THREE.Color(skyHex).lerp(new THREE.Color(fogHex), 0.34);
   const horizonColor = new THREE.Color(fogHex);
   const sunColor = new THREE.Color(sunHex);
+  const isUrbanSkyline = biome === 'urban' || biome === 'industrial' || biome === 'coastal' ? 1.0 : 0.0;
 
-  const skyGeo = trackGeo(new THREE.SphereGeometry(280, 28, 18));
+  const skyGeo = trackGeo(new THREE.SphereGeometry(290, 36, 22));
   const skyMat = trackMat(
     new THREE.ShaderMaterial({
       side: THREE.BackSide,
@@ -69,6 +72,7 @@ function buildGradientSkyDome(
         uHorizon: { value: horizonColor },
         uSunColor: { value: sunColor },
         uSunDir: { value: sunDir.clone().normalize() },
+        uUrbanSkyline: { value: isUrbanSkyline },
       },
       vertexShader: `
         varying vec3 vWorldDir;
@@ -84,10 +88,11 @@ function buildGradientSkyDome(
         uniform vec3 uHorizon;
         uniform vec3 uSunColor;
         uniform vec3 uSunDir;
+        uniform float uUrbanSkyline;
         varying vec3 vWorldDir;
 
         float hash(vec2 p) {
-          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
         }
         float noise(vec2 p) {
           vec2 i = floor(p);
@@ -99,32 +104,90 @@ function buildGradientSkyDome(
             u.y
           );
         }
+        float fbm(vec2 p) {
+          float v = 0.0;
+          float a = 0.52;
+          mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+          for (int i = 0; i < 4; i++) {
+            v += a * noise(p);
+            p = rot * p * 2.04 + vec2(1.7, 9.2);
+            a *= 0.48;
+          }
+          return v;
+        }
 
         void main() {
           vec3 dir = normalize(vWorldDir);
           float h = clamp(dir.y, 0.0, 1.0);
+          float sunDot = max(dot(dir, uSunDir), 0.0);
 
-          // Multi-band sky gradient seamlessly matching horizon fog
-          vec3 col = mix(uHorizon, uMidSky, smoothstep(0.0, 0.24, h));
-          col = mix(col, uZenith, smoothstep(0.18, 0.82, h));
+          // Rayleigh vertical atmospheric gradient + warm horizon scattering band
+          vec3 col = mix(uHorizon, uMidSky, smoothstep(0.0, 0.22, h));
+          col = mix(col, uZenith, smoothstep(0.16, 0.84, h));
 
-          // Soft high-altitude atmospheric clouds
-          if (dir.y > 0.05) {
-            vec2 cloudUv = dir.xz / (dir.y + 0.28) * 1.45;
-            float n = noise(cloudUv * 2.2) * 0.6 + noise(cloudUv * 5.0 + vec2(3.1, 1.7)) * 0.4;
-            float cloudMask = smoothstep(0.54, 0.84, n) * smoothstep(0.05, 0.28, dir.y) * (1.0 - smoothstep(0.65, 0.95, dir.y));
-            vec3 cloudCol = mix(uHorizon, vec3(1.0, 0.98, 0.95), 0.55);
-            col = mix(col, cloudCol, cloudMask * 0.34);
+          float rayleighHorizon = pow(1.0 - h, 4.2);
+          vec3 scatterTint = mix(uHorizon, uSunColor, 0.34);
+          col = mix(col, scatterTint, rayleighHorizon * (0.26 + 0.36 * pow(sunDot, 2.5)));
+
+          // Mie atmospheric sun halo & crisp solar disc
+          col += uSunColor * pow(sunDot, 6.0) * 0.16;
+          col += uSunColor * pow(sunDot, 28.0) * 0.28;
+          col += uSunColor * smoothstep(0.9965, 0.9994, sunDot) * 1.15;
+
+          // Dual-layer procedural clouds (high wispy cirrus + mid sunlit cumulus)
+          if (dir.y > 0.03) {
+            float horizonFade = smoothstep(0.03, 0.20, dir.y) * (1.0 - smoothstep(0.72, 0.97, dir.y));
+
+            // Layer 1: High-altitude wind-streaked cirrus
+            vec2 cirrusUv = dir.xz / (dir.y + 0.36) * vec2(1.15, 2.35);
+            float cirrusN = fbm(cirrusUv * 1.6 + vec2(2.4, -1.1));
+            float cirrusMask = smoothstep(0.56, 0.82, cirrusN) * horizonFade * 0.26;
+            vec3 cirrusCol = mix(uHorizon, vec3(0.98, 0.96, 0.92), 0.62);
+            col = mix(col, cirrusCol, cirrusMask);
+
+            // Layer 2: Sunlit mid-altitude cumulus banks with directional self-shadowing
+            vec2 cumUv = dir.xz / (dir.y + 0.22) * 1.25;
+            float baseC = fbm(cumUv * 1.9 + vec2(4.2, 2.7));
+            float litSample = fbm((cumUv + uSunDir.xz * 0.08) * 1.9 + vec2(4.2, 2.7));
+            float cumMask = smoothstep(0.50, 0.78, baseC) * horizonFade;
+            float shade = clamp((baseC - litSample) * 2.8 + 0.58, 0.0, 1.0);
+            vec3 cloudShadow = mix(uHorizon * 0.72, uMidSky * 0.82, 0.45);
+            vec3 cloudLit = mix(vec3(0.98, 0.95, 0.89), uSunColor, 0.35 + 0.35 * pow(sunDot, 3.0));
+            vec3 cumCol = mix(cloudShadow, cloudLit, shade);
+            // Silver lining near sun
+            cumCol += uSunColor * pow(sunDot, 10.0) * (1.0 - shade) * 0.32;
+            col = mix(col, cumCol, cumMask * 0.56);
           }
 
-          // Atmospheric sun halo & crisp solar disk
-          float sunDot = max(dot(dir, uSunDir), 0.0);
-          col += uSunColor * pow(sunDot, 12.0) * 0.22;
-          col += uSunColor * pow(sunDot, 180.0) * 0.75;
+          // Distant 360-degree horizon mountain ridge & optional urban skyline silhouettes
+          if (dir.y > -0.04 && dir.y < 0.16) {
+            float ang = atan(dir.z, dir.x);
+            float ridgeFar = 0.028 + 0.042 * noise(vec2(ang * 3.4 + 1.2, 0.5))
+                           + 0.020 * noise(vec2(ang * 8.6, 2.1));
+            float ridgeNear = 0.012 + 0.024 * noise(vec2(ang * 5.2 + 7.1, 3.3))
+                            + 0.011 * noise(vec2(ang * 14.0, 4.7));
+
+            // Stepped distant city towers / industrial stacks for urban & coastal biomes
+            float blockBucket = floor((ang + 3.14159) * 22.0);
+            float bHash = hash(vec2(blockBucket, 9.4));
+            float cityStep = step(0.52, bHash) * (0.014 + 0.034 * fract(bHash * 17.3));
+            float ridgeHeightFar = mix(ridgeFar, max(ridgeFar * 0.55, cityStep + 0.012), uUrbanSkyline);
+            float ridgeHeightNear = mix(ridgeNear, max(ridgeNear * 0.55, cityStep * 0.65 + 0.008), uUrbanSkyline);
+
+            float farMask = 1.0 - smoothstep(ridgeHeightFar - 0.004, ridgeHeightFar + 0.004, dir.y);
+            float nearMask = 1.0 - smoothstep(ridgeHeightNear - 0.003, ridgeHeightNear + 0.003, dir.y);
+
+            vec3 farCol = mix(uHorizon * 0.78, uMidSky * 0.65, 0.28);
+            vec3 nearCol = mix(uHorizon * 0.58, uHorizon * 0.72, 0.35);
+            // Blend bottom edge gently into horizon haze so it never leaves a harsh seam
+            float mistBlend = smoothstep(-0.01, 0.045, dir.y);
+            col = mix(col, mix(uHorizon, farCol, mistBlend), farMask * 0.72);
+            col = mix(col, mix(uHorizon, nearCol, mistBlend), nearMask * 0.85);
+          }
 
           // Ground hemisphere blends smoothly into horizon fog
           if (dir.y < 0.0) {
-            col = mix(uHorizon, uHorizon * 0.65, clamp(-dir.y * 4.0, 0.0, 1.0));
+            col = mix(uHorizon, uHorizon * 0.62, clamp(-dir.y * 4.2, 0.0, 1.0));
           }
 
           gl_FragColor = vec4(col, 1.0);
@@ -301,6 +364,7 @@ export function buildMap3D(
       new THREE.Vector3(28, 36, 22),
       trackGeo,
       trackMat,
+      preset.biome,
     );
     group.add(skyDomeMesh);
   }
@@ -495,7 +559,7 @@ export function buildMap3D(
     mesh.receiveShadow = enableShadows;
     group.add(mesh);
 
-    // Rich Architectural Dressing for Buildings & Tall Masonry
+    // Rich Architectural Dressing for Buildings, Tall Masonry, Perimeter & Cover Walls (zero plain walls)
     if (
       (box.material === 'stucco' || box.material === 'sandstone' || box.material === 'concrete') &&
       box.h >= 3.4 &&
@@ -506,32 +570,73 @@ export function buildMap3D(
         group,
         box,
         darkSteelMat,
+        galvSteelMat,
         sillConcreteMat,
         darkRecessMat,
         matBundle.materials.glass,
+        matBundle.materials.hazard_stripe,
+        preset.biome,
         trackGeo,
         enableShadows,
       );
     } else if (box.material === 'wood' && box.h >= 1.6 && Math.min(box.w, box.d) <= 1.0) {
       // Wooden fence posts & top cap rail
       addWoodenFenceDetail(group, box, darkSteelMat, matBundle.materials.wood, trackGeo);
-    } else if (box.material === 'concrete' && box.h >= 1.8 && Math.min(box.w, box.d) <= 1.2) {
-      // Concrete perimeter wall coping cap & vertical expansion buttresses
-      addPerimeterWallDetail(group, box, sillConcreteMat, darkSteelMat, trackGeo);
+    } else if (
+      (box.material === 'concrete' || box.material === 'stucco' || box.material === 'sandstone') &&
+      box.h >= 1.8 &&
+      Math.min(box.w, box.d) <= 1.4
+    ) {
+      // Perimeter & dividing wall coping cap, foundation plinth, vents, conduit & hazard bands
+      addPerimeterWallDetail(
+        group,
+        box,
+        sillConcreteMat,
+        darkSteelMat,
+        galvSteelMat,
+        darkRecessMat,
+        matBundle.materials.hazard_stripe,
+        preset.biome,
+        trackGeo,
+      );
     } else if (box.material === 'metal' && box.h >= 2.0) {
-      // Steel frame flanges on industrial beams/pillars
+      // Steel frame flanges & cross-brace collar on industrial beams/pillars
       const flangeTop = new THREE.Mesh(
         trackGeo(new THREE.BoxGeometry(box.w + 0.14, 0.14, box.d + 0.14)),
         darkSteelMat,
       );
       flangeTop.position.set(box.x, box.y + box.h - 0.07, box.z);
       group.add(flangeTop);
+      const flangeMid = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(box.w + 0.12, 0.1, box.d + 0.12)),
+        galvSteelMat,
+      );
+      flangeMid.position.set(box.x, box.y + box.h * 0.5, box.z);
+      group.add(flangeMid);
       const flangeBot = new THREE.Mesh(
         trackGeo(new THREE.BoxGeometry(box.w + 0.16, 0.16, box.d + 0.16)),
         darkSteelMat,
       );
       flangeBot.position.set(box.x, box.y + 0.08, box.z);
       group.add(flangeBot);
+    } else if (
+      (box.material === 'concrete' || box.material === 'stucco' || box.material === 'sandstone') &&
+      box.h >= 1.0 &&
+      Math.max(box.w, box.d) >= 1.6
+    ) {
+      // Medium/low cover wall coping cap & base skirting plinth so no wall block looks bare
+      const plinth = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(box.w + 0.14, 0.22, box.d + 0.14)),
+        sillConcreteMat,
+      );
+      plinth.position.set(box.x, box.y + 0.11, box.z);
+      group.add(plinth);
+      const cap = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(box.w + 0.12, 0.12, box.d + 0.12)),
+        sillConcreteMat,
+      );
+      cap.position.set(box.x, box.y + box.h + 0.05, box.z);
+      group.add(cap);
     }
   }
 
@@ -564,7 +669,7 @@ export function buildMap3D(
     group.add(ribInst);
   }
 
-  // 4. Tactical Micro-Props Dressing (Sandbag Stacks, Oil Drums, Pallets, Debris, Perimeter Chain-Link Fence & Cables)
+  // 4. Tactical Micro-Props Dressing (Sandbag Stacks, Oil Drums, Pallets, Cable Reels, Debris, Perimeter Chain-Link Fence)
   addTacticalMicroProps(
     group,
     layout,
@@ -575,6 +680,15 @@ export function buildMap3D(
     trackGeo,
     trackMat,
     enableShadows,
+    rand,
+  );
+
+  // 4b. Lightweight Instanced Biome Ground Dressing (Grass Tufts, Wall-Base Moss, Rocks/Pebbles & Subtle Wildflowers)
+  addBiomeGroundDressing(
+    group,
+    layout,
+    trackGeo,
+    trackMat,
     rand,
   );
 
@@ -1060,24 +1174,35 @@ function buildDetailedCrate(
 }
 
 /**
- * Architectural Building Detail: foundation baseboard plinth, overhanging roof parapet coping,
- * corner pilasters, multi-bay recessed glass windows with frames & concrete sills, doorway & rooftop HVAC.
+ * Architectural Building Detail: foundation baseboard plinth, mid-height trim ledge,
+ * overhanging roof parapet coping, corner pilasters, multi-bay recessed glass windows,
+ * louvered exhaust vents, vertical galvanized conduit pipes, doorway & rooftop HVAC.
  */
 function addBuildingArchitecture(
   group: THREE.Group,
   box: MapBoxCollider,
   darkSteelMat: THREE.Material,
+  galvSteelMat: THREE.Material,
   sillMat: THREE.Material,
   darkRecessMat: THREE.Material,
   glassMat: THREE.Material,
+  hazardMat: THREE.Material | undefined,
+  biome: string,
   trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
   enableShadows: boolean,
 ) {
   // 1. Stone/Concrete Foundation Baseboard Plinth
-  const plinth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(box.w + 0.16, 0.45, box.d + 0.16)), sillMat);
-  plinth.position.set(box.x, box.y + 0.225, box.z);
+  const plinth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(box.w + 0.18, 0.48, box.d + 0.18)), sillMat);
+  plinth.position.set(box.x, box.y + 0.24, box.z);
   plinth.receiveShadow = enableShadows;
   group.add(plinth);
+
+  // 1b. Horizontal Architectural Belt-Course Trim Ledge on taller facades
+  if (box.h >= 4.2) {
+    const beltLedge = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(box.w + 0.2, 0.14, box.d + 0.2)), sillMat);
+    beltLedge.position.set(box.x, box.y + box.h * 0.44, box.z);
+    group.add(beltLedge);
+  }
 
   // 2. Layered Roof Cornice & Parapet Coping Trim
   const cornice = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(box.w + 0.34, 0.22, box.d + 0.34)), sillMat);
@@ -1102,7 +1227,7 @@ function addBuildingArchitecture(
   const alongX = box.w >= box.d;
   const longLen = alongX ? box.w : box.d;
   const winCount = longLen >= 10 ? 3 : longLen >= 6.5 ? 2 : 1;
-  const winY = box.y + box.h * 0.62;
+  const winY = box.y + box.h * 0.64;
 
   const frameGeo = trackGeo(new THREE.BoxGeometry(alongX ? 1.56 : 0.14, 1.38, alongX ? 0.14 : 1.56));
   const backingGeo = trackGeo(new THREE.BoxGeometry(alongX ? 1.38 : 0.16, 1.2, alongX ? 0.16 : 1.38));
@@ -1137,9 +1262,47 @@ function addBuildingArchitecture(
       sill.position.set(wx, winY - 0.72, wz);
       group.add(sill);
     }
+
+    // 4b. Galvanized Vertical Electrical Conduit Pipe & Clamp Collars on Facade Corner
+    const conduitGeo = trackGeo(new THREE.CylinderGeometry(0.042, 0.042, box.h - 0.4, 8));
+    const clampGeo = trackGeo(new THREE.BoxGeometry(0.13, 0.06, 0.13));
+    const cOff = longLen * 0.36;
+    const cx = alongX ? box.x + side * cOff : box.x + side * (box.w * 0.5 + 0.065);
+    const cz = alongX ? box.z + side * (box.d * 0.5 + 0.065) : box.z + side * cOff;
+    const conduit = new THREE.Mesh(conduitGeo, galvSteelMat);
+    conduit.position.set(cx, box.y + box.h * 0.5, cz);
+    group.add(conduit);
+    for (const cy of [0.22, 0.52, 0.82]) {
+      const clamp = new THREE.Mesh(clampGeo, darkSteelMat);
+      clamp.position.set(cx, box.y + box.h * cy, cz);
+      group.add(clamp);
+    }
+
+    // 4c. Louvered Wall Exhaust Vent Box on Lower-Mid Wall
+    const ventFrame = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(alongX ? 0.96 : 0.14, 0.58, alongX ? 0.14 : 0.96)),
+      darkSteelMat,
+    );
+    const ventRecess = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(alongX ? 0.82 : 0.16, 0.44, alongX ? 0.16 : 0.82)),
+      darkRecessMat,
+    );
+    const vOff = -side * longLen * 0.3;
+    const vx = alongX ? box.x + vOff : box.x + side * (box.w * 0.5 + 0.03);
+    const vz = alongX ? box.z + side * (box.d * 0.5 + 0.03) : box.z + vOff;
+    const vy = box.y + Math.min(2.15, box.h * 0.38);
+    ventFrame.position.set(vx, vy, vz);
+    ventRecess.position.set(vx, vy, vz);
+    group.add(ventFrame, ventRecess);
+    const slatGeo = trackGeo(new THREE.BoxGeometry(alongX ? 0.8 : 0.18, 0.04, alongX ? 0.18 : 0.8));
+    for (let s = -1; s <= 1; s++) {
+      const slat = new THREE.Mesh(slatGeo, galvSteelMat);
+      slat.position.set(vx, vy + s * 0.12, vz);
+      group.add(slat);
+    }
   }
 
-  // 5. Recessed Tactical Steel Doorway on Ground Floor
+  // 5. Recessed Tactical Steel Doorway on Ground Floor (+ Industrial Hazard Strip where appropriate)
   if (box.h >= 4.2 && box.y < 0.2) {
     const doorSide = box.z >= 0 ? -1 : 1;
     const doorFrame = new THREE.Mesh(
@@ -1157,6 +1320,16 @@ function addBuildingArchitecture(
     );
     doorLeaf.position.set(dx, box.y + 1.11, dz);
     group.add(doorLeaf);
+
+    const isIndustrialBiome = biome === 'industrial' || biome === 'warehouse' || biome === 'urban' || biome === 'coastal';
+    if (isIndustrialBiome && hazardMat) {
+      const hazardBand = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(alongX ? 1.66 : 0.24, 0.16, alongX ? 0.24 : 1.66)),
+        hazardMat,
+      );
+      hazardBand.position.set(dx, box.y + 2.46, dz);
+      group.add(hazardBand);
+    }
   }
 
   // 6. Rooftop HVAC Unit & Vent Stack
@@ -1180,10 +1353,13 @@ function addWoodenFenceDetail(
 ) {
   const alongX = box.w >= box.d;
   const len = alongX ? box.w : box.d;
-  // Top wooden cap rail
+  // Top wooden cap rail & weathered lower kickboard
   const cap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(box.w + 0.08, 0.1, box.d + 0.08)), woodMat);
   cap.position.set(box.x, box.y + box.h + 0.04, box.z);
   group.add(cap);
+  const kick = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(box.w + 0.08, 0.18, box.d + 0.08)), darkSteelMat);
+  kick.position.set(box.x, box.y + 0.09, box.z);
+  group.add(kick);
 
   // Fence vertical posts every 3.2m
   const postGeo = trackGeo(new THREE.BoxGeometry(0.16, box.h + 0.16, 0.16));
@@ -1205,16 +1381,26 @@ function addPerimeterWallDetail(
   box: MapBoxCollider,
   sillMat: THREE.Material,
   darkSteelMat: THREE.Material,
+  galvSteelMat: THREE.Material,
+  darkRecessMat: THREE.Material,
+  hazardMat: THREE.Material | undefined,
+  biome: string,
   trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
 ) {
   const alongX = box.w >= box.d;
   const len = alongX ? box.w : box.d;
-  // Concrete coping cap
-  const cap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(box.w + 0.18, 0.18, box.d + 0.18)), sillMat);
+
+  // 1. Concrete foundation skirting plinth
+  const plinth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(box.w + 0.22, 0.34, box.d + 0.22)), sillMat);
+  plinth.position.set(box.x, box.y + 0.17, box.z);
+  group.add(plinth);
+
+  // 2. Concrete coping cap
+  const cap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(box.w + 0.2, 0.18, box.d + 0.2)), sillMat);
   cap.position.set(box.x, box.y + box.h + 0.09, box.z);
   group.add(cap);
 
-  // Structural buttress pillars along perimeter walls
+  // 3. Structural buttress pillars along walls
   const pilGeo = trackGeo(new THREE.BoxGeometry(alongX ? 0.45 : box.w + 0.24, box.h, alongX ? box.d + 0.24 : 0.45));
   const steps = Math.max(2, Math.floor(len / 7.5));
   for (let i = 0; i <= steps; i++) {
@@ -1227,11 +1413,61 @@ function addPerimeterWallDetail(
     );
     group.add(pil);
   }
+
+  // 4. Horizontal galvanized conduit pipe run + periodic wall intake vents (breaks up long flat spans)
+  if (len >= 5.0) {
+    const pipeLen = Math.max(2.0, len - 0.8);
+    const pipeGeo = trackGeo(new THREE.CylinderGeometry(0.036, 0.036, pipeLen, 6));
+    if (alongX) pipeGeo.rotateZ(Math.PI / 2);
+    else pipeGeo.rotateX(Math.PI / 2);
+
+    const inwardSide = alongX ? (box.z >= 0 ? -1 : 1) : (box.x >= 0 ? -1 : 1);
+    const px = alongX ? box.x : box.x + inwardSide * (box.w * 0.5 + 0.06);
+    const pz = alongX ? box.z + inwardSide * (box.d * 0.5 + 0.06) : box.z;
+    const pipeY = box.y + Math.min(box.h - 0.42, 2.25);
+
+    const pipe = new THREE.Mesh(pipeGeo, galvSteelMat);
+    pipe.position.set(px, pipeY, pz);
+    group.add(pipe);
+
+    // Louvered wall intake vents between buttresses
+    const ventCount = Math.min(4, Math.max(1, Math.floor(len / 10.5)));
+    const ventFrameGeo = trackGeo(new THREE.BoxGeometry(alongX ? 1.05 : 0.14, 0.48, alongX ? 0.14 : 1.05));
+    const ventBackGeo = trackGeo(new THREE.BoxGeometry(alongX ? 0.88 : 0.16, 0.34, alongX ? 0.16 : 0.88));
+    const ventY = box.y + Math.min(box.h * 0.54, 1.55);
+    for (let v = 0; v < ventCount; v++) {
+      const frac = ventCount === 1 ? 0 : (v / (ventCount - 1) - 0.5) * 0.68;
+      const off = frac * len;
+      const vx = alongX ? box.x + off : box.x + inwardSide * (box.w * 0.5 + 0.03);
+      const vz = alongX ? box.z + inwardSide * (box.d * 0.5 + 0.03) : box.z + off;
+      const vf = new THREE.Mesh(ventFrameGeo, darkSteelMat);
+      vf.position.set(vx, ventY, vz);
+      const vb = new THREE.Mesh(ventBackGeo, darkRecessMat);
+      vb.position.set(vx, ventY, vz);
+      group.add(vf, vb);
+    }
+
+    // Industrial/urban weathered hazard warning stripe along lower wall band
+    const isIndustrialBiome = biome === 'industrial' || biome === 'warehouse' || biome === 'urban' || biome === 'coastal';
+    if (isIndustrialBiome && hazardMat && len >= 7.0) {
+      const bandLen = Math.min(len * 0.42, 5.2);
+      const band = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(alongX ? bandLen : 0.05, 0.17, alongX ? 0.05 : bandLen)),
+        hazardMat,
+      );
+      band.position.set(
+        alongX ? box.x : box.x + inwardSide * (box.w * 0.5 + 0.035),
+        box.y + 0.58,
+        alongX ? box.z + inwardSide * (box.d * 0.5 + 0.035) : box.z,
+      );
+      group.add(band);
+    }
+  }
 }
 
 /**
  * Adds grounded tactical micro-props: sandbag fortifications, ribbed oil drums, stacked pallets,
- * instanced concrete rubble/debris chunks, and perimeter chain-link fencing with barbed wire outriggers.
+ * industrial cable reels, instanced concrete rubble/debris chunks, and perimeter chain-link fencing.
  */
 function addTacticalMicroProps(
   group: THREE.Group,
@@ -1317,6 +1553,58 @@ function addTacticalMicroProps(
     group.add(dg);
   };
 
+  // 2b. Stacked Wooden Shipping Pallets & Industrial Cable Reels (fill perimeter/corner gaps)
+  const palletStringerGeo = trackGeo(new THREE.BoxGeometry(1.18, 0.09, 0.09));
+  const palletSlatGeo = trackGeo(new THREE.BoxGeometry(0.14, 0.026, 0.96));
+  const addPalletStack = (x: number, z: number, yaw: number, layers: number) => {
+    const pg = new THREE.Group();
+    pg.position.set(x, 0, z);
+    pg.rotation.y = yaw;
+    for (let l = 0; l < layers; l++) {
+      const ly = l * 0.145;
+      const rotOff = l % 2 === 1 ? 0.06 : 0;
+      const layerGroup = new THREE.Group();
+      layerGroup.position.y = ly;
+      layerGroup.rotation.y = rotOff;
+      for (const sz of [-0.42, 0, 0.42]) {
+        const str = new THREE.Mesh(palletStringerGeo, mats.wood);
+        str.position.set(0, 0.045, sz);
+        layerGroup.add(str);
+      }
+      for (let s = -2; s <= 2; s++) {
+        const slat = new THREE.Mesh(palletSlatGeo, mats.wood);
+        slat.position.set(s * 0.24, 0.103, 0);
+        slat.receiveShadow = enableShadows;
+        layerGroup.add(slat);
+      }
+      pg.add(layerGroup);
+    }
+    group.add(pg);
+  };
+
+  const reelFlangeGeo = trackGeo(new THREE.CylinderGeometry(0.52, 0.52, 0.065, 16));
+  reelFlangeGeo.rotateZ(Math.PI / 2);
+  const reelCoreGeo = trackGeo(new THREE.CylinderGeometry(0.32, 0.32, 0.54, 14));
+  reelCoreGeo.rotateZ(Math.PI / 2);
+  const cableCoilMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x222628, roughness: 0.68, metalness: 0.24 }),
+  );
+  const addCableReel = (x: number, z: number, yaw: number) => {
+    const rg = new THREE.Group();
+    rg.position.set(x, 0.52, z);
+    rg.rotation.y = yaw;
+    const f1 = new THREE.Mesh(reelFlangeGeo, mats.wood);
+    f1.position.x = -0.28;
+    f1.castShadow = enableShadows;
+    const f2 = new THREE.Mesh(reelFlangeGeo, mats.wood);
+    f2.position.x = 0.28;
+    f2.castShadow = enableShadows;
+    const core = new THREE.Mesh(reelCoreGeo, cableCoilMat);
+    const axle = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.06, 0.06, 0.68, 8)).rotateZ(Math.PI / 2), galvSteelMat);
+    rg.add(f1, f2, core, axle);
+    group.add(rg);
+  };
+
   // 3. Pillowy Stacked Sandbags (instanced bag capsules grouped in tactical clusters!)
   const bagGeo = trackGeo(new THREE.CapsuleGeometry(0.14, 0.36, 4, 8));
   bagGeo.rotateZ(Math.PI / 2);
@@ -1337,9 +1625,9 @@ function addTacticalMicroProps(
     }
   };
 
-  // Place oil drum clusters & sandbag walls snugly against corners of large ground cover colliders
+  // Place oil drum clusters, stacked pallets, cable reels & sandbag walls snugly against cover corners
   let propClusters = 0;
-  for (let i = 0; i < colliders.length && propClusters < 10; i++) {
+  for (let i = 0; i < colliders.length && propClusters < 12; i++) {
     const c = colliders[i];
     if (c.y > 0.1 || c.h < 2.2) continue;
     // Skip perimeter walls right at map boundary
@@ -1347,24 +1635,34 @@ function addTacticalMicroProps(
 
     const cornerSignX = c.x >= 0 ? -1 : 1;
     const cornerSignZ = c.z >= 0 ? -1 : 1;
-    const px = c.x + cornerSignX * (c.w * 0.5 + 0.42);
+    const px = c.x + cornerSignX * (c.w * 0.5 + 0.45);
     const pz = c.z + cornerSignZ * (c.d * 0.5 - 0.55);
 
     // Keep clear of map edge
-    if (Math.abs(px) > maxX - 2 || Math.abs(pz) > maxZ - 2) continue;
+    if (Math.abs(px) > maxX - 2.2 || Math.abs(pz) > maxZ - 2.2) continue;
 
-    if (propClusters % 2 === 0) {
+    const variant = propClusters % 4;
+    if (variant === 0) {
       addOilDrum(px, pz, propClusters);
       addOilDrum(px, pz - cornerSignZ * 0.68, propClusters + 1);
-    } else {
+    } else if (variant === 1) {
       queueSandbagWall(px, pz, Math.PI / 2);
+    } else if (variant === 2) {
+      addPalletStack(px, pz, (rand() - 0.5) * 0.35, 2 + (propClusters % 2));
+    } else {
+      addCableReel(px, pz, rand() * Math.PI);
     }
     propClusters++;
   }
 
-  // Add corner sandbag emplacements near perimeter walls
+  // Add corner sandbag emplacements, pallet stacks & cable reels near perimeter walls so corners feel grounded
   queueSandbagWall(minX + 3.2, 0, Math.PI / 2);
   queueSandbagWall(maxX - 3.2, 0, Math.PI / 2);
+  addPalletStack(minX + 2.6, minZ + 2.6, 0.22, 3);
+  addCableReel(maxX - 2.7, maxZ - 2.7, 0.65);
+  addPalletStack(maxX - 2.8, minZ + 2.7, -0.18, 2);
+  addOilDrum(minX + 2.5, maxZ - 2.5, 0);
+  addOilDrum(minX + 3.2, maxZ - 2.6, 2);
 
   if (bagTransforms.length > 0) {
     const bagInst = new THREE.InstancedMesh(bagGeo, mats.sandbag, bagTransforms.length);
@@ -1384,13 +1682,12 @@ function addTacticalMicroProps(
   }
 
   // 4. Instanced Concrete Rubble & Ground Debris Chunks scattered near walls & cover bases (1 draw call)
-  const debrisCount = 46;
+  const debrisCount = 52;
   const debrisGeo = trackGeo(new THREE.DodecahedronGeometry(0.14, 0));
   const debrisInst = new THREE.InstancedMesh(debrisGeo, sillMat, debrisCount);
   const dummy = new THREE.Object3D();
   for (let i = 0; i < debrisCount; i++) {
-    // Cluster debris closer to edges/cover so center lanes stay crisp
-    const edgeBias = rand() > 0.4;
+    const edgeBias = rand() > 0.38;
     const rx = edgeBias
       ? (rand() > 0.5 ? 1 : -1) * (spanX * 0.34 + rand() * spanX * 0.14)
       : (rand() - 0.5) * spanX * 0.85;
@@ -1407,6 +1704,295 @@ function addTacticalMicroProps(
   debrisInst.instanceMatrix.needsUpdate = true;
   debrisInst.computeBoundingSphere();
   group.add(debrisInst);
+}
+
+/**
+ * Lightweight InstancedMesh natural ground dressing tuned per map biome (4 draw calls max):
+ * - Wall-base moss / weathered grime patches hugging structures & curbs
+ * - Scattered faceted rocks & pebbles along wall bases & perimeter edges
+ * - Biome-tinted grass tufts (outdoor maps only; skipped in indoor warehouse)
+ * - Subtle muted biome wildflowers (suburb, forest, coastal & sparse desert blooms)
+ */
+function addBiomeGroundDressing(
+  group: THREE.Group,
+  layout: MapLayoutData,
+  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
+  trackMat: <T extends THREE.Material>(m: T) => T,
+  rand: () => number,
+) {
+  const { preset, colliders } = layout;
+  const minX = preset.bounds.minX;
+  const maxX = preset.bounds.maxX;
+  const minZ = preset.bounds.minZ;
+  const maxZ = preset.bounds.maxZ;
+  const spanX = maxX - minX;
+  const spanZ = maxZ - minZ;
+
+  // Quick helper to ensure ground dressing never embeds inside solid ground-level colliders
+  const isInsideCollider = (x: number, z: number, pad = 0.18): boolean => {
+    for (let i = 0; i < colliders.length; i++) {
+      const c = colliders[i];
+      if (c.y > 0.25) continue;
+      if (
+        x >= c.x - c.w * 0.5 - pad &&
+        x <= c.x + c.w * 0.5 + pad &&
+        z >= c.z - c.d * 0.5 - pad &&
+        z <= c.z + c.d * 0.5 + pad
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // Pick a grounded point hugging either a ground-level structure edge or perimeter curb
+  const sampleEdgePoint = (hugCoverBias: number): { x: number; z: number } | null => {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      let x = 0;
+      let z = 0;
+      if (rand() < hugCoverBias && colliders.length > 0) {
+        const c = colliders[Math.floor(rand() * colliders.length)];
+        if (c.y > 0.25) continue;
+        const side = Math.floor(rand() * 4);
+        const jitter = 0.25 + rand() * 0.95;
+        if (side === 0) {
+          x = c.x + (rand() - 0.5) * (c.w + 0.5);
+          z = c.z + c.d * 0.5 + jitter;
+        } else if (side === 1) {
+          x = c.x + (rand() - 0.5) * (c.w + 0.5);
+          z = c.z - c.d * 0.5 - jitter;
+        } else if (side === 2) {
+          x = c.x + c.w * 0.5 + jitter;
+          z = c.z + (rand() - 0.5) * (c.d + 0.5);
+        } else {
+          x = c.x - c.w * 0.5 - jitter;
+          z = c.z + (rand() - 0.5) * (c.d + 0.5);
+        }
+      } else {
+        // Perimeter edge zone (outer 22% ring so central fire lanes stay crisp)
+        const onXEdge = rand() > 0.5;
+        if (onXEdge) {
+          x = (rand() > 0.5 ? 1 : -1) * (spanX * 0.36 + rand() * (spanX * 0.11));
+          z = (rand() - 0.5) * (spanZ - 3.2);
+        } else {
+          x = (rand() - 0.5) * (spanX - 3.2);
+          z = (rand() > 0.5 ? 1 : -1) * (spanZ * 0.36 + rand() * (spanZ * 0.11));
+        }
+      }
+
+      if (x < minX + 1.1 || x > maxX - 1.1 || z < minZ + 1.1 || z > maxZ - 1.1) continue;
+      if (!isInsideCollider(x, z, 0.12)) {
+        return { x, z };
+      }
+    }
+    return null;
+  };
+
+  const dummy = new THREE.Object3D();
+  const col = new THREE.Color();
+
+  // 1. Wall-Base Moss / Weathered Grime Patches (1 draw call)
+  const mossColorHex =
+    preset.biome === 'warehouse'
+      ? 0x262925
+      : preset.biome === 'desert'
+        ? 0x76694d
+        : preset.biome === 'industrial' || preset.biome === 'urban'
+          ? 0x3b4731
+          : 0x435733;
+  const mossGeo = trackGeo(new THREE.CircleGeometry(0.55, 7));
+  mossGeo.rotateX(-Math.PI / 2);
+  const mossMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.95,
+      metalness: 0.0,
+      transparent: true,
+      opacity: preset.biome === 'warehouse' ? 0.32 : 0.48,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    }),
+  );
+  const mossPoints: { x: number; z: number }[] = [];
+  for (let i = 0; i < 68; i++) {
+    const pt = sampleEdgePoint(0.78);
+    if (pt) mossPoints.push(pt);
+  }
+  if (mossPoints.length > 0) {
+    const mossInst = new THREE.InstancedMesh(mossGeo, mossMat, mossPoints.length);
+    for (let i = 0; i < mossPoints.length; i++) {
+      const p = mossPoints[i];
+      dummy.position.set(p.x, 0.014, p.z);
+      dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+      dummy.scale.set(0.65 + rand() * 1.35, 1, 0.55 + rand() * 1.15);
+      dummy.updateMatrix();
+      mossInst.setMatrixAt(i, dummy.matrix);
+      col.setHex(mossColorHex).offsetHSL((rand() - 0.5) * 0.03, (rand() - 0.5) * 0.06, (rand() - 0.5) * 0.08);
+      mossInst.setColorAt(i, col);
+    }
+    mossInst.instanceMatrix.needsUpdate = true;
+    if (mossInst.instanceColor) mossInst.instanceColor.needsUpdate = true;
+    mossInst.computeBoundingSphere();
+    group.add(mossInst);
+  }
+
+  // 2. Scattered Faceted Rocks & Pebbles (1 draw call)
+  const rockBaseHex =
+    preset.biome === 'desert'
+      ? 0x876749
+      : preset.biome === 'forest'
+        ? 0x565a54
+        : preset.biome === 'coastal'
+          ? 0x676d6e
+          : 0x5d605e;
+  const rockGeo = trackGeo(new THREE.DodecahedronGeometry(0.1, 0));
+  const rockMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.94,
+      metalness: 0.02,
+      flatShading: true,
+    }),
+  );
+  const rockPoints: { x: number; z: number }[] = [];
+  const rockTarget = preset.biome === 'warehouse' ? 40 : 92;
+  for (let i = 0; i < rockTarget; i++) {
+    const pt = sampleEdgePoint(0.66);
+    if (pt) rockPoints.push(pt);
+  }
+  if (rockPoints.length > 0) {
+    const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, rockPoints.length);
+    for (let i = 0; i < rockPoints.length; i++) {
+      const p = rockPoints[i];
+      const sx = 0.5 + rand() * 1.45;
+      const sy = 0.22 + rand() * 0.44;
+      const sz = 0.5 + rand() * 1.4;
+      dummy.position.set(p.x, sy * 0.045, p.z);
+      dummy.rotation.set(rand() * Math.PI, rand() * Math.PI, rand() * Math.PI);
+      dummy.scale.set(sx, sy, sz);
+      dummy.updateMatrix();
+      rockInst.setMatrixAt(i, dummy.matrix);
+      col.setHex(rockBaseHex).offsetHSL((rand() - 0.5) * 0.02, (rand() - 0.5) * 0.05, (rand() - 0.5) * 0.1);
+      rockInst.setColorAt(i, col);
+    }
+    rockInst.instanceMatrix.needsUpdate = true;
+    if (rockInst.instanceColor) rockInst.instanceColor.needsUpdate = true;
+    rockInst.computeBoundingSphere();
+    group.add(rockInst);
+  }
+
+  // 3. Biome-Tuned Slender Multi-Blade Grass & Scrub Tufts (outdoor maps only — 1 draw call)
+  if (preset.biome !== 'warehouse') {
+    // Build a natural 6-blade radiating tuft with thin organic blades leaning gently outward
+    const bladePositions: number[] = [];
+    const bladeNormals: number[] = [];
+    const bladeSpecs = [
+      { ang: 0.0, ox: 0.02, oz: 0.0, h: 0.24, lean: 0.09, hw: 0.026 },
+      { ang: 1.05, ox: -0.02, oz: 0.03, h: 0.29, lean: 0.11, hw: 0.024 },
+      { ang: 2.1, ox: 0.03, oz: -0.02, h: 0.21, lean: 0.08, hw: 0.025 },
+      { ang: 3.18, ox: -0.03, oz: -0.02, h: 0.27, lean: 0.1, hw: 0.024 },
+      { ang: 4.25, ox: 0.01, oz: 0.03, h: 0.18, lean: 0.07, hw: 0.022 },
+      { ang: 5.32, ox: -0.01, oz: -0.03, h: 0.25, lean: 0.1, hw: 0.023 },
+    ];
+    for (const b of bladeSpecs) {
+      const c = Math.cos(b.ang);
+      const s = Math.sin(b.ang);
+      const px = -s;
+      const pz = c;
+      bladePositions.push(
+        b.ox - b.hw * px, 0, b.oz - b.hw * pz,
+        b.ox + b.hw * px, 0, b.oz + b.hw * pz,
+        b.ox + b.lean * c, b.h, b.oz + b.lean * s,
+      );
+      bladeNormals.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+    }
+    const grassGeo = trackGeo(new THREE.BufferGeometry());
+    grassGeo.setAttribute('position', new THREE.Float32BufferAttribute(bladePositions, 3));
+    grassGeo.setAttribute('normal', new THREE.Float32BufferAttribute(bladeNormals, 3));
+
+    const grassBaseHex =
+      preset.biome === 'desert'
+        ? 0x9c8256
+        : preset.biome === 'urban' || preset.biome === 'industrial'
+          ? 0x526140
+          : preset.biome === 'coastal'
+            ? 0x5c7149
+            : 0x4f693c;
+    const grassMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.9,
+        metalness: 0.0,
+        side: THREE.DoubleSide,
+      }),
+    );
+
+    const grassTarget =
+      preset.biome === 'suburb' || preset.biome === 'forest'
+        ? 156
+        : preset.biome === 'coastal'
+          ? 124
+          : 92;
+    const grassPoints: { x: number; z: number }[] = [];
+    for (let i = 0; i < grassTarget; i++) {
+      const pt = sampleEdgePoint(0.68);
+      if (pt) grassPoints.push(pt);
+    }
+
+    if (grassPoints.length > 0) {
+      const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, grassPoints.length);
+      for (let i = 0; i < grassPoints.length; i++) {
+        const p = grassPoints[i];
+        const scaleXZ = 0.72 + rand() * 0.95;
+        const scaleY = 0.65 + rand() * 1.15;
+        dummy.position.set(p.x, 0.0, p.z);
+        dummy.rotation.set((rand() - 0.5) * 0.18, rand() * Math.PI * 2, (rand() - 0.5) * 0.18);
+        dummy.scale.set(scaleXZ, scaleY, scaleXZ);
+        dummy.updateMatrix();
+        grassInst.setMatrixAt(i, dummy.matrix);
+        col.setHex(grassBaseHex).offsetHSL((rand() - 0.5) * 0.04, (rand() - 0.5) * 0.08, (rand() - 0.5) * 0.1);
+        grassInst.setColorAt(i, col);
+      }
+      grassInst.instanceMatrix.needsUpdate = true;
+      if (grassInst.instanceColor) grassInst.instanceColor.needsUpdate = true;
+      grassInst.computeBoundingSphere();
+      group.add(grassInst);
+
+      // 4. Subtle Biome Wildflowers (muted realistic tones nestled among grass tufts — 1 draw call)
+      if (preset.biome === 'suburb' || preset.biome === 'forest' || preset.biome === 'coastal' || preset.biome === 'desert') {
+        const flowerPalette =
+          preset.biome === 'desert'
+            ? [0xc49c4e, 0xb8764a, 0xd4be82]
+            : [0xd9ccb0, 0xc9a84f, 0xa87464, 0x8fa3b0];
+        const flowerGeo = trackGeo(new THREE.OctahedronGeometry(0.048, 0));
+        const flowerMat = trackMat(
+          new THREE.MeshStandardMaterial({
+            color: 0xffffff,
+            roughness: 0.78,
+            metalness: 0.0,
+          }),
+        );
+        const flowerCount = Math.min(preset.biome === 'desert' ? 24 : 44, grassPoints.length);
+        const flowerInst = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerCount);
+        for (let i = 0; i < flowerCount; i++) {
+          const gp = grassPoints[Math.floor((i * grassPoints.length) / flowerCount)];
+          dummy.position.set(gp.x + (rand() - 0.5) * 0.18, 0.22 + rand() * 0.14, gp.z + (rand() - 0.5) * 0.18);
+          dummy.rotation.set(rand() * Math.PI, rand() * Math.PI, 0);
+          const s = 0.75 + rand() * 0.65;
+          dummy.scale.set(s, s * 0.72, s);
+          dummy.updateMatrix();
+          flowerInst.setMatrixAt(i, dummy.matrix);
+          col.setHex(flowerPalette[i % flowerPalette.length]);
+          flowerInst.setColorAt(i, col);
+        }
+        flowerInst.instanceMatrix.needsUpdate = true;
+        if (flowerInst.instanceColor) flowerInst.instanceColor.needsUpdate = true;
+        flowerInst.computeBoundingSphere();
+        group.add(flowerInst);
+      }
+    }
+  }
 }
 
 /**

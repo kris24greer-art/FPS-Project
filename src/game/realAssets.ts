@@ -15,6 +15,7 @@ import {
   hasWeaponModelAsset,
   loadAssetManifest,
 } from '../utils/assetManifest';
+import { getSharedCombatTextures } from './textures';
 
 export interface LoadedHdriBundle {
   slug: string;
@@ -626,12 +627,16 @@ export function applyCamoFinishToMaterial(
     return;
   }
 
-  // Standard tactical camo or sleek dark anodized factory gunmetal
+  // Standard tactical camo or sleek dark anodized factory gunmetal with CNC brushed micro-detail
   if (isGlbMesh) {
+    const combatTex = getSharedCombatTextures();
     mat.vertexColors = false;
+    mat.normalMap = combatTex.brushedNormal;
+    mat.normalScale.set(0.38, 0.38);
+    mat.roughnessMap = combatTex.brushedRough;
     mat.envMapIntensity = 2.05;
-    mat.roughness = 0.28;
-    mat.metalness = 0.72;
+    mat.roughness = 0.34;
+    mat.metalness = 0.74;
     if (camoHex && camoId && camoId !== 'factory') {
       mat.color.set(camoHex);
     } else {

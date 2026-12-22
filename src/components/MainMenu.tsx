@@ -8,9 +8,10 @@ import {
   Settings,
   Shield,
   Sparkles,
-  Unlock,
+  Target,
   Users,
 } from 'lucide-react';
+import { CAMPAIGN_MISSIONS, CAMPAIGN_OPERATION_TITLE } from '../data/campaign';
 import { MAP_BY_ID, MAP_REGISTRY } from '../data/maps';
 import { GAME_MODES, GAME_MODE_MAP, WEAPON_BY_ID, WEAPON_REGISTRY } from '../data/weapons';
 import { gamepadManager } from '../game/gamepad';
@@ -21,6 +22,7 @@ import {
   xpRequiredForLevel,
 } from '../game/progression';
 import {
+  CampaignSaveData,
   CareerProfile,
   ControllerLayout,
   GameModeId,
@@ -39,9 +41,10 @@ interface MainMenuProps {
   onSelectMode: (modeId: GameModeId) => void;
   activeLoadout: LoadoutSlot;
   profile: CareerProfile;
+  campaignProgress: CampaignSaveData;
   controllerLayout: ControllerLayout;
-  unlockAllPrivate: boolean;
   onQuickPlay: () => void;
+  onOpenCampaign: () => void;
   onHostLobby: () => void;
   onJoinRoom: (code: string) => void;
   onOpenArmory: () => void;
@@ -58,9 +61,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   onSelectMode,
   activeLoadout,
   profile,
+  campaignProgress,
   controllerLayout,
-  unlockAllPrivate,
   onQuickPlay,
+  onOpenCampaign,
   onHostLobby,
   onJoinRoom,
   onOpenArmory,
@@ -75,7 +79,6 @@ export const MainMenu: React.FC<MainMenuProps> = ({
     return st.connected ? st.deviceKind : 'kbm';
   });
 
-  // Automatically switch control hints between KBM and connected Xbox/PlayStation controller
   useEffect(() => {
     const syncConnected = () => {
       const st = gamepadManager.getConnectionStatus();
@@ -116,6 +119,14 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   const prestigeTier = getPrestigeTier(profile.prestige);
   const rankTitle = getRankTitle(profile.level);
 
+  const completedMissions = CAMPAIGN_MISSIONS.filter(
+    (m) => campaignProgress.missions[m.id]?.completed,
+  ).length;
+  const totalStars = CAMPAIGN_MISSIONS.reduce(
+    (sum, m) => sum + (campaignProgress.missions[m.id]?.stars ?? 0),
+    0,
+  );
+
   const handleJoinSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = roomInput.trim().toUpperCase();
@@ -128,70 +139,64 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-20 flex flex-col justify-between p-6 md:p-10 pointer-events-none select-none">
-      {/* Subtle dark left scrim over the live 3D arena tour for 100% text contrast while keeping center/right open */}
+    <div className="fixed inset-0 z-20 flex flex-col justify-between p-4 sm:p-6 md:p-8 pointer-events-none select-none overflow-y-auto">
+      {/* Gritty left-edge tactical scrim over live 3D arena camera tour */}
       <div
         className="fixed inset-0 -z-10 pointer-events-none"
         style={{
           background:
-            'linear-gradient(95deg, rgba(8,10,14,0.93) 0%, rgba(8,10,14,0.74) 36%, rgba(8,10,14,0.14) 72%, rgba(8,10,14,0.44) 100%)',
+            'linear-gradient(96deg, rgba(11,13,14,0.95) 0%, rgba(11,13,14,0.78) 38%, rgba(11,13,14,0.2) 74%, rgba(11,13,14,0.48) 100%)',
         }}
       />
 
-      {/* Top Row: Emblem + Compact Player Rank / Prestige Card + Callsign + Settings */}
-      <div className="flex flex-wrap items-start justify-between gap-4 pointer-events-auto">
+      {/* Top Row: Emblem + Compact Operator Strip */}
+      <div className="flex flex-wrap items-start justify-between gap-3 pointer-events-auto shrink-0">
         <VanguardEmblem />
 
-        <div className="tac-panel-subtle rounded-md px-3.5 py-2.5 flex flex-wrap items-center gap-3.5 max-w-full">
-          {/* Clickable Player Rank / Prestige Summary -> Barracks */}
+        <div className="tac-panel-subtle rounded-sm px-3 py-2 flex flex-wrap items-center gap-3 max-w-full">
           <button
             type="button"
             onClick={onOpenBarracks}
             aria-label="Open Barracks and Prestige"
-            className="group flex items-center gap-3 pr-3 border-r border-white/10 text-left cursor-pointer rounded hover:bg-white/[0.04] px-1.5 py-1 -my-1 transition-colors"
+            className="group flex items-center gap-2.5 pr-3 border-r border-[rgba(214,205,184,0.14)] text-left cursor-pointer hover:bg-[#e8e4da]/[0.04] px-1.5 py-0.5 -my-0.5 rounded-sm transition-colors"
           >
             <PrestigeBadge prestige={profile.prestige} level={profile.level} size="md" />
-            <div className="min-w-[132px]">
+            <div className="min-w-[122px]">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-display text-sm font-bold uppercase tracking-wider text-white group-hover:text-amber-300 transition-colors">
+                <span className="font-display text-sm font-bold uppercase tracking-wider text-[#e8e4da] group-hover:text-[#c98a2c] transition-colors">
                   {prestigeTier ? `P${profile.prestige} · ${prestigeTier.name}` : rankTitle}
                 </span>
-                <span className="font-mono-num text-[11px] font-bold text-amber-400">
+                <span className="font-mono-num text-[11px] font-bold text-[#c98a2c]">
                   LVL {profile.level}
                 </span>
               </div>
-              <div className="mt-1 h-1.5 w-full bg-white/10 rounded-full overflow-hidden">
+              <div className="mt-1 h-1 w-full bg-[#0b0d0e] border border-[rgba(214,205,184,0.12)] overflow-hidden">
                 <div
-                  className={`h-full rounded-full transition-all duration-300 ${
-                    prestigeReady
-                      ? 'bg-gradient-to-r from-amber-400 via-yellow-200 to-amber-500'
-                      : 'bg-amber-500'
-                  }`}
+                  className="h-full bg-[#c98a2c] transition-all duration-300"
                   style={{ width: `${xpPct}%` }}
                 />
               </div>
-              <div className="mt-0.5 flex items-center justify-between text-[10px] font-mono-num text-slate-400">
+              <div className="mt-0.5 flex items-center justify-between text-[10px] font-mono-num text-[#8e948f]">
                 <span>
                   {profile.xp.toLocaleString()} / {xpNeeded.toLocaleString()} XP
                 </span>
                 {prestigeReady ? (
-                  <span className="text-amber-300 font-bold flex items-center gap-0.5">
+                  <span className="text-[#c98a2c] font-bold flex items-center gap-0.5">
                     <Sparkles className="w-2.5 h-2.5" />
                     PRESTIGE
                   </span>
                 ) : (
-                  <span className="text-slate-500 group-hover:text-slate-300">Barracks →</span>
+                  <span className="group-hover:text-[#c8b58a]">Barracks →</span>
                 )}
               </div>
             </div>
           </button>
 
-          {/* Callsign Input + Quick Settings Icon */}
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
             <div className="flex flex-col gap-0.5">
               <label
                 htmlFor="operator-callsign"
-                className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold"
+                className="text-[9px] uppercase tracking-widest text-[#8e948f] font-semibold"
               >
                 Callsign
               </label>
@@ -201,7 +206,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 value={callsign}
                 maxLength={16}
                 onChange={(e) => onCallsignChange(e.target.value)}
-                className="w-28 sm:w-32 bg-[#0c1018] border border-white/15 rounded px-2.5 py-1 text-xs font-mono-num font-bold text-white focus:outline-none focus:border-amber-400"
+                className="w-26 sm:w-32 bg-[#0b0d0e] border border-[rgba(214,205,184,0.18)] rounded-sm px-2 py-1 text-xs font-mono-num font-bold text-[#e8e4da] focus:outline-none focus:border-[#c98a2c]"
                 placeholder="OPERATOR"
               />
             </div>
@@ -209,7 +214,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               type="button"
               onClick={onOpenSettings}
               aria-label="Open Settings"
-              className="p-2.5 text-slate-300 hover:text-amber-400 bg-white/[0.03] hover:bg-white/[0.08] border border-white/10 rounded transition-colors cursor-pointer"
+              className="p-2 text-[#c8b58a] hover:text-[#e8e4da] bg-[#141716] hover:bg-[#1a1e1b] border border-[rgba(214,205,184,0.16)] rounded-sm transition-colors cursor-pointer"
             >
               <Settings className="w-4 h-4" />
             </button>
@@ -217,21 +222,43 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         </div>
       </div>
 
-      {/* Main Left-Third Command Column + Active Deployment Card */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-8 my-auto pointer-events-auto">
-        <div className="w-full max-w-md flex flex-col gap-3">
-          {/* Editable Quick Play Bar: Select Mode + Map directly before deploying (Progression Guns Only) */}
-          <div className="tac-panel-subtle rounded p-3 flex flex-col gap-2">
+      {/* Main Command Column + Active Deployment Card */}
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 my-4 md:my-auto pointer-events-auto">
+        <div className="w-full max-w-[430px] flex flex-col gap-2.5">
+          {/* PROMINENT CAMPAIGN (10 MISSIONS) CTA */}
+          <button
+            type="button"
+            data-testid="menu-campaign-btn"
+            onClick={onOpenCampaign}
+            className="group w-full text-left px-4 py-3 bg-[#1a1e1b] hover:bg-[#222823] border border-[#c98a2c]/55 hover:border-[#c98a2c] rounded-sm transition-all cursor-pointer shadow-[0_12px_30px_-14px_rgba(0,0,0,0.85)]"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-2.5 font-display text-2xl font-bold tracking-wider uppercase text-[#e8e4da] group-hover:text-[#c98a2c] transition-colors">
+                <Target className="w-5 h-5 text-[#c98a2c] shrink-0" />
+                Campaign (10 Missions)
+              </span>
+              <span className="font-mono-num text-[11px] font-bold text-[#c8b58a] shrink-0">
+                {completedMissions}/{CAMPAIGN_MISSIONS.length}
+              </span>
+            </div>
+            <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] font-mono-num text-[#8e948f]">
+              <span className="uppercase tracking-wider truncate">{CAMPAIGN_OPERATION_TITLE}</span>
+              <span className="shrink-0 text-[#c8b58a]">★ {totalStars}/30</span>
+            </div>
+          </button>
+
+          {/* Quick Play Playlist & Deploy */}
+          <div className="tac-panel-subtle rounded-sm p-3 flex flex-col gap-2">
             <div className="flex items-center justify-between text-[10px] uppercase tracking-wider">
-              <span className="font-semibold text-amber-300">Quick Play Playlist</span>
-              <span className="text-slate-400 font-mono-num">Progression Unlocks Active</span>
+              <span className="font-semibold text-[#c8b58a]">Quick Play</span>
+              <span className="text-[#8e948f] font-mono-num">Rank Progression Active</span>
             </div>
             <div className="grid grid-cols-2 gap-2">
               <select
                 aria-label="Quick Play Mode"
                 value={selectedModeId}
                 onChange={(e) => onSelectMode(e.target.value as GameModeId)}
-                className="bg-[#0c1018] border border-white/15 rounded px-2.5 py-1.5 text-xs font-semibold text-white focus:outline-none focus:border-amber-400 cursor-pointer"
+                className="bg-[#0b0d0e] border border-[rgba(214,205,184,0.16)] rounded-sm px-2.5 py-1.5 text-xs font-semibold text-[#e8e4da] focus:outline-none focus:border-[#c98a2c] cursor-pointer"
               >
                 {GAME_MODES.map((m) => (
                   <option key={m.id} value={m.id}>
@@ -243,7 +270,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 aria-label="Quick Play Map"
                 value={selectedMapId}
                 onChange={(e) => onSelectMap(e.target.value)}
-                className="bg-[#0c1018] border border-white/15 rounded px-2.5 py-1.5 text-xs font-semibold text-white focus:outline-none focus:border-amber-400 cursor-pointer"
+                className="bg-[#0b0d0e] border border-[rgba(214,205,184,0.16)] rounded-sm px-2.5 py-1.5 text-xs font-semibold text-[#e8e4da] focus:outline-none focus:border-[#c98a2c] cursor-pointer"
               >
                 {MAP_REGISTRY.map((mp) => (
                   <option key={mp.id} value={mp.id}>
@@ -256,45 +283,44 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               type="button"
               data-start="true"
               onClick={onQuickPlay}
-              className="group w-full flex items-center justify-between px-5 py-3.5 bg-amber-500 hover:bg-amber-400 text-[#0b0d10] font-display text-2xl font-bold tracking-wider uppercase rounded shadow-[0_14px_34px_-12px_rgba(245,158,11,0.55)] transition-all cursor-pointer"
+              className="w-full flex items-center justify-between gap-2 px-4 py-3 bg-[#c98a2c] hover:bg-[#d89b3c] text-[#0b0d0e] font-display text-xl sm:text-2xl font-bold tracking-wider uppercase rounded-sm transition-colors cursor-pointer"
             >
-              <span className="flex items-center gap-3">
-                <Play className="w-5 h-5 fill-current" />
+              <span className="flex items-center gap-2 shrink-0 whitespace-nowrap">
+                <Play className="w-5 h-5 fill-current shrink-0" />
                 Quick Play
               </span>
-              <span className="text-xs font-sans font-bold tracking-normal opacity-85">
+              <span className="text-[11px] sm:text-xs font-sans font-bold tracking-normal opacity-90 truncate min-w-0">
                 {mode?.shortName} · {map?.name}
               </span>
             </button>
           </div>
 
-          {/* Secondary Action Row: Host Live Party & Join by Code */}
-          <div className="grid grid-cols-2 gap-3">
+          {/* Multiplayer: Host Live Party & Join by Code */}
+          <div className="grid grid-cols-2 gap-2.5">
             <button
               type="button"
               onClick={onHostLobby}
-              className="tac-panel-subtle flex items-center justify-center gap-2.5 px-4 py-3.5 hover:border-amber-400/45 text-slate-100 text-sm font-semibold rounded transition-colors cursor-pointer whitespace-nowrap"
+              className="tac-panel-subtle flex items-center justify-center gap-2 px-3.5 py-3 hover:border-[#c98a2c]/55 text-[#e8e4da] text-xs sm:text-sm font-semibold rounded-sm transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Radio className="w-4 h-4 text-amber-400" />
+              <Radio className="w-4 h-4 text-[#c98a2c]" />
               Host Party Lobby
             </button>
             <button
               type="button"
               onClick={() => setJoinOpen((v) => !v)}
-              className="tac-panel-subtle flex items-center justify-center gap-2.5 px-4 py-3.5 hover:border-sky-400/45 text-slate-100 text-sm font-semibold rounded transition-colors cursor-pointer whitespace-nowrap"
+              className="tac-panel-subtle flex items-center justify-center gap-2 px-3.5 py-3 hover:border-[#c8b58a]/55 text-[#e8e4da] text-xs sm:text-sm font-semibold rounded-sm transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Users className="w-4 h-4 text-sky-400" />
+              <Users className="w-4 h-4 text-[#c8b58a]" />
               Join by Code
             </button>
           </div>
 
-          {/* Inline Join Code Form */}
           {joinOpen && (
             <form
               onSubmit={handleJoinSubmit}
-              className="tac-panel rounded p-4 flex flex-col gap-2.5"
+              className="tac-panel rounded-sm p-3.5 flex flex-col gap-2"
             >
-              <label htmlFor="join-room-code" className="text-xs text-slate-300 font-medium">
+              <label htmlFor="join-room-code" className="text-xs text-[#c8b58a] font-medium">
                 Enter Friend&apos;s Room Code
               </label>
               <div className="flex gap-2">
@@ -305,121 +331,85 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   onChange={(e) => setRoomInput(e.target.value.toUpperCase())}
                   placeholder="e.g. K7X9M"
                   maxLength={8}
-                  className="flex-1 bg-[#0a0d14] border border-white/15 rounded px-3 py-2 text-sm font-mono-num tracking-widest text-white uppercase focus:outline-none focus:border-amber-400"
+                  className="flex-1 bg-[#0b0d0e] border border-[rgba(214,205,184,0.18)] rounded-sm px-3 py-1.5 text-sm font-mono-num tracking-widest text-[#e8e4da] uppercase focus:outline-none focus:border-[#c98a2c]"
                 />
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-sky-500 hover:bg-sky-400 text-[#0b0d10] text-sm font-bold rounded transition-colors cursor-pointer whitespace-nowrap"
+                  className="px-4 py-1.5 bg-[#5a6b4c] hover:bg-[#6c7f5c] text-[#e8e4da] text-xs font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer whitespace-nowrap"
                 >
                   Connect
                 </button>
               </div>
-              {joinError && <p className="text-xs text-red-400">{joinError}</p>}
+              {joinError && <p className="text-xs text-[#d46255]">{joinError}</p>}
             </form>
           )}
 
-          {/* Armory, Barracks & Prestige, Settings */}
-          <div className="grid grid-cols-2 gap-3">
+          {/* Armory & Barracks */}
+          <div className="grid grid-cols-2 gap-2.5">
             <button
               type="button"
               onClick={onOpenArmory}
-              className="tac-panel-subtle flex items-center justify-center gap-2 px-4 py-3.5 hover:border-amber-400/45 text-slate-100 text-sm font-semibold rounded transition-colors cursor-pointer whitespace-nowrap"
+              className="tac-panel-subtle flex items-center justify-center gap-2 px-3.5 py-3 hover:border-[#c98a2c]/55 text-[#e8e4da] text-xs sm:text-sm font-semibold rounded-sm transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Crosshair className="w-4 h-4 text-amber-400" />
+              <Crosshair className="w-4 h-4 text-[#c98a2c]" />
               Armory
             </button>
             <button
               type="button"
               onClick={onOpenBarracks}
-              className={`tac-panel-subtle relative flex items-center justify-center gap-2 px-4 py-3.5 text-sm font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
+              className={`tac-panel-subtle flex items-center justify-center gap-2 px-3.5 py-3 text-xs sm:text-sm font-semibold rounded-sm transition-colors cursor-pointer whitespace-nowrap ${
                 prestigeReady
-                  ? 'border-amber-400/70 text-amber-200 hover:border-amber-300'
-                  : 'text-slate-100 hover:border-amber-400/45'
+                  ? 'border-[#c98a2c] text-[#e8e4da]'
+                  : 'text-[#e8e4da] hover:border-[#c98a2c]/55'
               }`}
             >
-              <Award className="w-4 h-4 text-amber-400" />
-              Barracks &amp; Prestige
-              {prestigeReady && (
-                <span className="absolute -top-1.5 -right-1.5 px-1.5 py-0.5 text-[9px] font-mono-num font-bold uppercase bg-amber-400 text-[#0b0d10] rounded-full shadow">
-                  Ready
-                </span>
-              )}
+              <Award className="w-4 h-4 text-[#c98a2c]" />
+              {prestigeReady ? 'Barracks · Prestige Ready' : 'Barracks'}
             </button>
           </div>
-
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            className="tac-panel-subtle w-full flex items-center justify-center gap-2.5 px-4 py-3 hover:border-white/25 text-slate-200 text-sm font-semibold rounded transition-colors cursor-pointer"
-          >
-            <Settings className="w-4 h-4 text-slate-400" />
-            Settings
-            <span className="text-[11px] font-mono-num text-slate-500">
-              · Mouse · Controller · Audio · Graphics
-            </span>
-          </button>
         </div>
 
-        {/* Active Deployment Summary Card (Bottom-Right Corner) */}
-        <div className="w-full max-w-xs tac-panel-subtle rounded overflow-hidden">
-          {map && (
-            <div className="relative">
-              <MapThumbnailSvg map={map} className="w-full h-24 block" />
-              {map.featured && (
-                <span className="absolute top-2 left-2 px-2 py-0.5 text-[10px] font-mono-num font-bold uppercase tracking-wider bg-[#0b0e14]/85 text-amber-300 border border-amber-400/40 rounded">
-                  Phase-1 Featured
-                </span>
-              )}
-            </div>
-          )}
-          <div className="p-4 flex flex-col gap-2">
+        {/* Active Deployment Card (Bottom-Right) */}
+        <div className="hidden md:block w-full max-w-[290px] tac-panel-subtle rounded-sm overflow-hidden shrink-0">
+          {map && <MapThumbnailSvg map={map} className="w-full h-24 block" />}
+          <div className="p-3.5 flex flex-col gap-2">
             <div className="flex items-baseline justify-between gap-2">
-              <span className="font-display text-xl font-bold tracking-wide text-white uppercase truncate">
+              <span className="font-display text-xl font-bold tracking-wide text-[#e8e4da] uppercase truncate">
                 {map?.name}
               </span>
-              <span className="text-xs text-slate-400 shrink-0">
+              <span className="text-[11px] font-mono-num text-[#8e948f] shrink-0">
                 {map?.size} · {mode?.shortName}
               </span>
             </div>
-            <div className="flex items-center justify-between text-xs text-slate-300 pt-2 border-t border-white/10 gap-2">
+            <div className="flex items-center justify-between text-xs text-[#c8b58a] pt-2 border-t border-[rgba(214,205,184,0.12)] gap-2">
               <span className="flex items-center gap-1.5 truncate">
-                <Shield className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                <span className="truncate">{activeLoadout.name}</span>
+                <Shield className="w-3.5 h-3.5 text-[#c98a2c] shrink-0" />
+                <span className="truncate text-[#e8e4da]">{activeLoadout.name}</span>
               </span>
-              <span className="font-mono-num text-amber-300 shrink-0">{primaryWeapon?.name}</span>
+              <span className="font-mono-num text-[#c98a2c] shrink-0">{primaryWeapon?.name}</span>
             </div>
-            {unlockAllPrivate && (
-              <div className="flex items-center gap-1.5 text-[11px] text-emerald-300 bg-emerald-500/10 border border-emerald-400/25 rounded px-2 py-1 mt-0.5">
-                <Unlock className="w-3 h-3 shrink-0" />
-                <span>Private Match Unlock All Active</span>
-              </div>
-            )}
           </div>
         </div>
       </div>
 
-      {/* Bottom Safe-Margin Control Hint Line (auto-switches KBM vs Xbox/PlayStation glyphs) */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/8 text-[11px] text-slate-300 pointer-events-none">
-        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
+      {/* Bottom Compact Control Reference */}
+      <div className="hidden sm:flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[rgba(214,205,184,0.12)] text-[11px] text-[#8e948f] pointer-events-none shrink-0">
+        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
           {activeDevice !== 'kbm' && (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/12 border border-emerald-400/30 text-emerald-300 font-mono-num text-[10px] font-bold uppercase">
-              <Gamepad2 className="w-3 h-3" />
+            <span className="inline-flex items-center gap-1 text-[#c8b58a] font-mono-num text-[10px] font-bold uppercase">
+              <Gamepad2 className="w-3 h-3 text-[#c98a2c]" />
               {activeDevice === 'playstation' ? 'PlayStation' : activeDevice === 'xbox' ? 'Xbox' : 'Gamepad'}
             </span>
           )}
           <ControlHint action="fire" label="Fire" device={activeDevice} layout={controllerLayout} />
           <ControlHint action="ads" label="ADS" device={activeDevice} layout={controllerLayout} />
           <ControlHint action="reload" label="Reload" device={activeDevice} layout={controllerLayout} />
-          <ControlHint action="jump" label="Jump" device={activeDevice} layout={controllerLayout} />
-          <ControlHint action="crouch" label="Crouch/Slide" device={activeDevice} layout={controllerLayout} />
-          <ControlHint action="lethal" label="Lethal" device={activeDevice} layout={controllerLayout} />
-          <ControlHint action="tactical" label="Tactical" device={activeDevice} layout={controllerLayout} />
+          <ControlHint action="crouch" label="Slide" device={activeDevice} layout={controllerLayout} />
           <ControlHint action="swap" label="Swap" device={activeDevice} layout={controllerLayout} />
-          <ControlHint action="scoreboard" label="Scoreboard" device={activeDevice} layout={controllerLayout} />
           <ControlHint action="pause" label="Pause" device={activeDevice} layout={controllerLayout} />
         </div>
-        <span className="font-mono-num text-slate-400 shrink-0">
-          {WEAPON_REGISTRY.length} Weapons · {MAP_REGISTRY.length} Maps · {GAME_MODES.length} Modes
+        <span className="font-mono-num text-[#8e948f] shrink-0">
+          10 Campaign Missions · {WEAPON_REGISTRY.length} Weapons · {MAP_REGISTRY.length} Maps
         </span>
       </div>
     </div>
@@ -432,8 +422,8 @@ const ControlHint: React.FC<{
   device: InputDeviceKind;
   layout: ControllerLayout;
 }> = ({ action, label, device, layout }) => (
-  <span className="inline-flex items-center gap-1.5 text-slate-300">
+  <span className="inline-flex items-center gap-1.5 text-[#c8b58a]">
     <InputGlyph action={action} device={device} layout={layout} />
-    <span className="text-slate-400">{label}</span>
+    <span className="text-[#8e948f]">{label}</span>
   </span>
 );

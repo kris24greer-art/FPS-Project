@@ -1,14 +1,19 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { CAMPAIGN_MISSIONS, computeCampaignStars } from '../data/campaign';
 import { getMapLayout, MapLayoutData } from '../data/maps';
 import {
   computeEffectiveWeaponStats,
+  DEFAULT_ATTACHMENTS,
+  DEFAULT_SECONDARY_ATTACHMENTS,
   LETHAL_OPTIONS,
   TACTICAL_OPTIONS,
   WEAPON_BY_ID,
 } from '../data/weapons';
 import {
   BotDifficulty,
+  CampaignHudState,
+  CampaignMissionDef,
   DeathCamInfo,
   FloatingDamageEvent,
   GameModeId,
@@ -16,6 +21,7 @@ import {
   HealthPreset,
   HudSnapshot,
   InputDeviceKind,
+  KeybindAction,
   KillFeedItem,
   KillstreakId,
   LoadoutSlot,
@@ -31,6 +37,7 @@ import {
   Vec3,
   XpFeedItem,
 } from '../types/game';
+import { DEFAULT_KEYBINDS, formatKeyCode } from '../utils/storage';
 import { soundEngine } from './audio';
 import { BotEntity, CombatTarget, createBotEntity, getBotDifficultyProfile, stepBotAI } from './botAI';
 import { AimAssistTarget, GamepadActionState, gamepadManager } from './gamepad';
@@ -41,11 +48,14 @@ import { XP_REWARDS } from './progression';
 import { loadBiomeHdri, preloadSoldierTemplate, updateAnimatedCamos } from './realAssets';
 import {
   ActorOccupancy,
+  clampBotTeamAllocation,
   computeCustomShotDamage,
   createInitialModeState,
   evaluateKillstreakUnlocks,
   hasLineOfSight,
   MatchModeState,
+  MAX_TOTAL_BOTS,
+  MIN_ENEMY_BOTS,
   rayHitActor,
   rayIntersectsBox,
   rayIntersectsBoxWithNormal,
@@ -194,12 +204,36 @@ export interface MatchCareerDelta {
   xpItems: { label: string; count: number; xp: number }[];
 }
 
+export interface CampaignCompleteResult {
+  mission: CampaignMissionDef;
+  stars: 1 | 2 | 3;
+  xpAwarded: number;
+  clearTimeSec: number;
+  accuracyPct: number;
+  kills: number;
+  headshots: number;
+  shotsFired: number;
+  shotsHit: number;
+  weaponKills: Record<string, number>;
+}
+
+export interface CampaignStartOptions {
+  mission: CampaignMissionDef;
+  loadout: LoadoutSlot;
+  useCustomLoadout: boolean;
+  localName: string;
+  localPrestige?: number;
+  localLevel?: number;
+}
+
 export interface VanguardEngineCallbacks {
   onHudUpdate: (hud: HudSnapshot) => void;
   onPauseRequested: () => void;
+  onResumeRequested?: () => void;
   onMatchOver: (hud: HudSnapshot) => void;
   onCareerEvent?: (ev: CareerMatchEvent) => void;
   onMatchSummary?: (summary: MatchCareerDelta) => void;
+  onCampaignComplete?: (result: CampaignCompleteResult) => void;
 }
 
 interface PendingAirstrikeStrike {
@@ -213,6 +247,8 @@ export interface MatchStartOptions {
   mapId: string;
   modeId: GameModeId;
   botCount: number;
+  friendlyBotCount?: number;
+  enemyBotCount?: number;
   botDifficulty?: BotDifficulty;
   customScoreLimit?: number;
   customTimeLimitSec?: number;
@@ -408,9 +444,34 @@ export class VanguardFPSEngine {
   private matchXpSummary: MatchXpBreakdown | null = null;
   private onHudUpdate: (hud: HudSnapshot) => void;
   private onPauseRequested: () => void;
+  private onResumeRequested?: () => void;
   private onMatchOver: (hud: HudSnapshot) => void;
   private onCareerEvent?: (ev: CareerMatchEvent) => void;
   private onMatchSummary?: (summary: MatchCareerDelta) => void;
+  private onCampaignComplete?: (result: CampaignCompleteResult) => void;
+
+  // Story Campaign state
+  private campaignMission: CampaignMissionDef | null = null;
+  private campaignRuntime: {
+    kills: number;
+    waveIndex: number;
+    pendingSpawns: number;
+    spawnCounter: number;
+    stage: 1 | 2 | 3;
+    hardpointSec: number;
+    timerSec: number;
+    bossBotId: string | null;
+    bossEliminated: boolean;
+    headshotBonusXpEarned: number;
+    radioBannerText: string | null;
+    radioBannerTimer: number;
+    status: 'active' | 'accomplished' | 'failed';
+    failReason?: string;
+    starsEarned: 0 | 1 | 2 | 3;
+    xpAwarded: number;
+    clearTimeSec: number;
+    defuseHoldProgress: number;
+  } | null = null;
 
   // Input, Touch & Gamepad tracking
   private keys = new Set<string>();
@@ -424,8 +485,9 @@ export class VanguardFPSEngine {
   private gamepadScoreboardHeld = false;
   private gamepadInteractHeld = false;
   private prevGamepadJumpHeld = false;
-  private pauseDebounceTimer = 0;
+  private pauseDebounceUntil = 0;
   private pointerLocked = false;
+  private exitingLockProgrammatically = false;
   private dragAimActive = false;
   private lastMouseX: number | null = null;
   private lastMouseY: number | null = null;
@@ -466,8 +528,11 @@ export class VanguardFPSEngine {
     this.localLoadout = initialLoadout;
     this.onHudUpdate = callbacks.onHudUpdate;
     this.onPauseRequested = callbacks.onPauseRequested;
+    this.onResumeRequested = callbacks.onResumeRequested;
     this.onMatchOver = callbacks.onMatchOver;
     this.onCareerEvent = callbacks.onCareerEvent;
+    this.onMatchSummary = callbacks.onMatchSummary;
+    this.onCampaignComplete = callbacks.onCampaignComplete;
     this.onMatchSummary = callbacks.onMatchSummary;
 
     this.isSoftwareGl = detectSoftwareWebGL();
@@ -715,7 +780,18 @@ export class VanguardFPSEngine {
       if (this.enginePhase === 'playing') e.preventDefault();
     };
     this.handlePointerLockBound = () => {
+      const wasLocked = this.pointerLocked;
       this.pointerLocked = document.pointerLockElement === this.renderer.domElement;
+      if (
+        wasLocked &&
+        !this.pointerLocked &&
+        this.enginePhase === 'playing' &&
+        performance.now() >= this.pauseDebounceUntil &&
+        !this.exitingLockProgrammatically
+      ) {
+        this.pauseDebounceUntil = performance.now() + 220;
+        this.onPauseRequested();
+      }
     };
     this.handleBlurBound = () => {
       this.keys.clear();
@@ -918,6 +994,8 @@ export class VanguardFPSEngine {
   }
 
   public startMatch(opts: MatchStartOptions): void {
+    this.campaignMission = null;
+    this.campaignRuntime = null;
     soundEngine.unlock();
     this.clearDynamicEntities();
 
@@ -991,26 +1069,42 @@ export class VanguardFPSEngine {
     this.explosionLight.visible = false;
     this.explosionLight.intensity = 0;
     this.explosionLightIntensity = 0;
-    this.pauseDebounceTimer = 0.25;
+    this.pauseDebounceUntil = performance.now() + 200;
 
     // Spawn local player at team spawn facing open arena
     this.respawnLocalPlayer(true);
     this.equipCurrentWeapon(true);
 
-    // Spawn smart AI bots balancing Alpha & Bravo
-    const totalBots = Math.max(0, Math.min(12, opts.botCount));
-    let alphaBots = this.modeId === 'ffa' ? totalBots : Math.floor(totalBots / 2);
-    let bravoBots = this.modeId === 'ffa' ? 0 : totalBots - alphaBots;
-    if (this.modeId !== 'ffa' && this.localTeam === 'alpha' && totalBots > 0) {
-      // Ensure at least 1 enemy bot on Bravo
-      if (bravoBots === 0) {
-        bravoBots = 1;
-        alphaBots = Math.max(0, totalBots - 1);
+    // Spawn smart AI bots with strict allocation: min 1 enemy bot, max 11 total bots across both teams
+    const opposingTeam: TeamId = this.localTeam === 'alpha' ? 'bravo' : 'alpha';
+    let alphaBots = 0;
+    let bravoBots = 0;
+
+    if (opts.friendlyBotCount !== undefined || opts.enemyBotCount !== undefined) {
+      const alloc = clampBotTeamAllocation(
+        opts.friendlyBotCount ?? 0,
+        opts.enemyBotCount ?? MIN_ENEMY_BOTS,
+        'enemy',
+      );
+      if (this.modeId === 'ffa') {
+        const ffaBots = Math.max(MIN_ENEMY_BOTS, Math.min(MAX_TOTAL_BOTS, alloc.totalBots));
+        alphaBots = ffaBots;
+        bravoBots = 0;
+      } else {
+        alphaBots = this.localTeam === 'alpha' ? alloc.friendlyBots : alloc.enemyBots;
+        bravoBots = opposingTeam === 'bravo' ? alloc.enemyBots : alloc.friendlyBots;
       }
-    } else if (this.modeId !== 'ffa' && this.localTeam === 'bravo' && totalBots > 0) {
-      if (alphaBots === 0) {
-        alphaBots = 1;
-        bravoBots = Math.max(0, totalBots - 1);
+    } else {
+      const clampedTotal = Math.max(MIN_ENEMY_BOTS, Math.min(MAX_TOTAL_BOTS, opts.botCount));
+      const fallbackFriendly = this.modeId === 'ffa' ? 0 : Math.floor((clampedTotal - 1) / 2);
+      const fallbackEnemy = clampedTotal - fallbackFriendly;
+      const alloc = clampBotTeamAllocation(fallbackFriendly, fallbackEnemy, 'enemy');
+      if (this.modeId === 'ffa') {
+        alphaBots = alloc.totalBots;
+        bravoBots = 0;
+      } else {
+        alphaBots = this.localTeam === 'alpha' ? alloc.friendlyBots : alloc.enemyBots;
+        bravoBots = opposingTeam === 'bravo' ? alloc.enemyBots : alloc.friendlyBots;
       }
     }
 
@@ -1089,7 +1183,371 @@ export class VanguardFPSEngine {
     this.localPrestige = prestige;
   }
 
+  public startCampaignMission(opts: CampaignStartOptions): void {
+    const mission = opts.mission;
+    soundEngine.unlock();
+    this.clearDynamicEntities();
+
+    if (this.layout.preset.id !== mission.mapId) {
+      this.loadMap(mission.mapId);
+    }
+
+    // Build assigned mission loadout unless operator opted into Custom Loadout
+    let activeLoadout: LoadoutSlot = opts.loadout;
+    if (!opts.useCustomLoadout) {
+      const primaryDef = WEAPON_BY_ID[mission.assignedPrimaryId];
+      const baseAtt = {
+        ...DEFAULT_ATTACHMENTS,
+        optic: primaryDef?.weaponClass === 'Sniper' ? ('sniper_8x' as const) : ('red_dot' as const),
+        ...(mission.assignedAttachments ?? {}),
+      };
+      activeLoadout = {
+        ...opts.loadout,
+        name: `${mission.code} Assigned`,
+        primaryId: mission.assignedPrimaryId,
+        primaryAttachments: baseAtt,
+        secondaryId: mission.assignedSecondaryId,
+        secondaryAttachments: { ...DEFAULT_SECONDARY_ATTACHMENTS },
+      };
+    }
+
+    this.campaignMission = mission;
+    const underlyingMode: GameModeId =
+      mission.objectiveType === 'defuse'
+        ? 'snd'
+        : mission.objectiveType === 'hardpoint'
+        ? 'hardpoint'
+        : 'tdm';
+
+    this.modeId = underlyingMode;
+    this.botDifficulty = mission.botDifficulty;
+    this.maxHealthSetting = 100;
+    this.headshotsOnly = false;
+    this.localTeam = 'alpha';
+    this.localName = opts.localName;
+    if (typeof opts.localPrestige === 'number') this.localPrestige = opts.localPrestige;
+    if (typeof opts.localLevel === 'number') this.localLevel = opts.localLevel;
+    this.localLoadout = activeLoadout;
+    this.modeState = createInitialModeState(this.modeId, this.layout.zones);
+    this.modeState.scoreLimit = 9999;
+    this.modeState.timeRemainingSec = mission.timeLimitSec;
+    this.matchElapsed = 0;
+    this.sndIntermissionTimer = 0;
+    this.sndIntermissionBanner = '';
+    this.killFeed = [];
+    this.xpFeed = [];
+    this.xpItemAgg.clear();
+    this.matchLiveXpEarned = 0;
+    this.levelUpToast = null;
+    this.matchXpSummary = null;
+    this.localKills = 0;
+    this.localDeaths = 0;
+    this.localAssists = 0;
+    this.localHeadshots = 0;
+    this.localScore = 0;
+    this.localStreak = 0;
+    this.localBestStreak = 0;
+    this.lastKillerId = null;
+    this.uavReady = false;
+    this.counterUavReady = false;
+    this.airstrikeReady = false;
+    this.uavActiveTimer = 0;
+    this.counterUavActiveTimer = 0;
+    this.airstrikeIncomingTimer = 0;
+    this.deathCam = null;
+    this.deathCamKillerPos = null;
+    this.medals = [];
+    this.floatingDamage = [];
+    this.inspectTimer = 0;
+    this.dpadLeftHoldTimer = 0;
+    this.touchInput = { moveX: 0, moveY: 0, sprint: false, fire: false, ads: false };
+    this.shotsFired = 0;
+    this.shotsHit = 0;
+    this.localPlants = 0;
+    this.localDefuses = 0;
+    this.localCaptures = 0;
+    this.localDoubleKills = 0;
+    this.localMultiKills = 0;
+    this.weaponKills = {};
+    this.localDamageOnBots.clear();
+    this.recentKillTimestamps = [];
+    this.activeSlot = 0;
+    this.flashAlpha = 0;
+    this.hitMarker = 'none';
+    this.damageIndicatorAlpha = 0;
+    this.bombMesh.visible = false;
+    this.bombLight.visible = false;
+    this.bombLight.intensity = 0;
+    this.explosionLight.visible = false;
+    this.explosionLight.intensity = 0;
+    this.explosionLightIntensity = 0;
+    this.pauseDebounceUntil = performance.now() + 200;
+
+    this.respawnLocalPlayer(true);
+    this.equipCurrentWeapon(true);
+
+    // Initialize Campaign mission runtime
+    const initialQuota =
+      mission.objectiveType === 'waves'
+        ? mission.waveCounts?.[0] ?? 5
+        : mission.objectiveType === 'hvt'
+        ? Math.max(0, mission.targetKills - 1) // 8 guards + 1 HVT boss
+        : mission.objectiveType === 'hardpoint'
+        ? 999
+        : mission.targetKills;
+
+    this.campaignRuntime = {
+      kills: 0,
+      waveIndex: 0,
+      pendingSpawns: initialQuota,
+      spawnCounter: 0,
+      stage: 1,
+      hardpointSec: 0,
+      timerSec: mission.timeLimitSec,
+      bossBotId: null,
+      bossEliminated: false,
+      headshotBonusXpEarned: 0,
+      radioBannerText: mission.radioIntro,
+      radioBannerTimer: 3.6,
+      status: 'active',
+      starsEarned: 0,
+      xpAwarded: 0,
+      clearTimeSec: 0,
+      defuseHoldProgress: 0,
+    };
+
+    // Setup mission-specific world objectives & initial enemies
+    if (mission.objectiveType === 'defuse') {
+      this.armCampaignWarhead(mission.timeLimitSec);
+    } else if (mission.objectiveType === 'hardpoint') {
+      // Activate center Hardpoint zone
+      this.modeState.zones.forEach((z, idx) => {
+        z.active = idx === 0;
+        z.owner = 'neutral';
+      });
+    }
+
+    // Spawn initial active enemy squad (cap simultaneous enemies to 4-5 for crisp pacing)
+    const initialBatch = Math.min(mission.objectiveType === 'waves' ? 5 : 4, this.campaignRuntime.pendingSpawns);
+    for (let i = 0; i < initialBatch; i++) {
+      this.spawnCampaignEnemy(mission);
+      this.campaignRuntime.pendingSpawns = Math.max(0, this.campaignRuntime.pendingSpawns - 1);
+    }
+
+    // For M07 (HVT Commander), spawn the 300 HP HVT Commander immediately with escort
+    if (mission.objectiveType === 'hvt' && mission.boss) {
+      this.spawnCampaignBoss(mission.boss);
+    }
+
+    this.enginePhase = 'playing';
+    this.matchStartTimestamp = performance.now();
+    this.weaponHolder.visible = true;
+    this.keys.clear();
+    this.mouseDownLeft = false;
+    this.mouseDownRight = false;
+    this.adsToggled = false;
+    this.sprintToggled = false;
+    this.dragAimActive = false;
+    this.lastMouseX = null;
+    this.lastMouseY = null;
+    this.playerPitch = 0;
+    this.smoothCamYaw = this.playerYaw;
+    this.smoothCamPitch = 0;
+    this.smoothEyeHeight = 1.58;
+    this.showAnnouncement(`${mission.code} · ${mission.title.toUpperCase()}`);
+    soundEngine.playAnnouncerStinger('start');
+    this.updateZoneVisuals();
+
+    this.camera.position.set(this.playerPos.x, this.playerPos.y + 1.58, this.playerPos.z);
+    this.camera.rotation.set(0, this.playerYaw, 0);
+    this.weaponHolder.position.set(0.22, -0.19, -0.4);
+    this.weaponHolder.rotation.set(0, 0, 0);
+    this.renderer.render(this.scene, this.camera);
+
+    this.publishHudSnapshot();
+  }
+
+  private armCampaignWarhead(timerSec: number): void {
+    const siteA = this.layout.zones.find((z) => z.id === 'A') ?? this.layout.zones[0];
+    const px = siteA?.x ?? 0;
+    const pz = siteA?.z ?? 0;
+    this.modeState.zones = [
+      {
+        id: 'A',
+        label: 'WARHEAD',
+        owner: 'bravo',
+        capturingTeam: null,
+        progress: 0,
+        contested: false,
+        x: px,
+        z: pz,
+        active: true,
+      },
+    ];
+    this.modeState.bomb = {
+      status: 'planted',
+      site: 'A',
+      timer: timerSec,
+      actionProgress: 0,
+      carrierId: null,
+      plantPos: { x: px, y: 0, z: pz },
+    };
+    this.bombBlinkPulse = 1.0;
+    this.bombBeepAccum = 0;
+    this.updateZoneVisuals();
+  }
+
+  private spawnCampaignEnemy(mission: CampaignMissionDef): void {
+    if (!this.campaignRuntime) return;
+    const idx = this.campaignRuntime.spawnCounter++;
+    const sp = selectBestSpawn(
+      this.layout.spawns,
+      'bravo',
+      true,
+      [{ x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z }],
+      false,
+      this.layout.colliders,
+    );
+    const pool = mission.enemyWeaponPool && mission.enemyWeaponPool.length > 0 ? mission.enemyWeaponPool : undefined;
+    const weaponId = pool ? pool[idx % pool.length] : undefined;
+    const bot = createBotEntity(
+      idx,
+      'bravo',
+      {
+        x: sp.x + (Math.random() - 0.5) * 2.2,
+        y: 0,
+        z: sp.z + (Math.random() - 0.5) * 2.2,
+        yaw: sp.yaw,
+      },
+      100,
+      { weaponId },
+    );
+    this.bots.push(bot);
+    const av = buildOperatorAvatar('bravo');
+    av.root.position.set(bot.x, bot.y, bot.z);
+    av.root.rotation.y = bot.yaw;
+    this.scene.add(av.root);
+    this.botAvatars.set(bot.id, av);
+  }
+
+  private spawnCampaignBoss(boss: NonNullable<CampaignMissionDef['boss']>): void {
+    if (!this.campaignRuntime) return;
+    const idx = this.campaignRuntime.spawnCounter++;
+    const sp = selectBestSpawn(
+      this.layout.spawns,
+      'bravo',
+      true,
+      [{ x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z }],
+      false,
+      this.layout.colliders,
+    );
+    const bot = createBotEntity(
+      idx,
+      'bravo',
+      {
+        x: sp.x,
+        y: 0,
+        z: sp.z,
+        yaw: sp.yaw,
+      },
+      boss.maxHealth,
+      {
+        name: boss.name,
+        weaponId: boss.weaponId,
+        archetype: 'anchor',
+        isBoss: boss.kind,
+        bossLabel: boss.name,
+      },
+    );
+    this.bots.push(bot);
+    this.campaignRuntime.bossBotId = bot.id;
+
+    const av = buildOperatorAvatar('bravo');
+    const bossScale = boss.kind === 'juggernaut' ? 1.24 : 1.12;
+    av.root.scale.setScalar(bossScale);
+
+    // Distinct gold-crimson tactical visor + overhead diamond HVT/Boss marker beacon
+    const visorMat = new THREE.MeshStandardMaterial({
+      color: 0xc98a2c,
+      emissive: 0xb83a2d,
+      emissiveIntensity: 1.6,
+      roughness: 0.2,
+      metalness: 0.7,
+    });
+    const visorBand = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.065, 0.14), visorMat);
+    visorBand.position.set(0, 1.56, -0.09);
+    av.bodyGroup.add(visorBand);
+
+    const beaconGeo = new THREE.OctahedronGeometry(0.14, 0);
+    const beaconMat = new THREE.MeshBasicMaterial({
+      color: boss.kind === 'juggernaut' ? 0xdc4437 : 0xe5a93c,
+    });
+    const beacon = new THREE.Mesh(beaconGeo, beaconMat);
+    beacon.position.set(0, 2.08, 0);
+    av.bodyGroup.add(beacon);
+
+    av.root.position.set(bot.x, bot.y, bot.z);
+    av.root.rotation.y = bot.yaw;
+    this.scene.add(av.root);
+    this.botAvatars.set(bot.id, av);
+  }
+
+  private completeCampaignMission(): void {
+    if (!this.campaignMission || !this.campaignRuntime || this.campaignRuntime.status !== 'active') return;
+    const mission = this.campaignMission;
+    const clearTimeSec = Math.max(1, Math.round(this.matchElapsed));
+    const accuracyPct =
+      this.shotsFired > 0 ? Math.min(100, Math.round((this.shotsHit / this.shotsFired) * 100)) : 35;
+    const stars = computeCampaignStars(mission, clearTimeSec, accuracyPct, this.localDeaths);
+    const xpAwarded = mission.xpReward + this.campaignRuntime.headshotBonusXpEarned;
+
+    this.campaignRuntime.status = 'accomplished';
+    this.campaignRuntime.starsEarned = stars;
+    this.campaignRuntime.xpAwarded = xpAwarded;
+    this.campaignRuntime.clearTimeSec = clearTimeSec;
+    this.modeState.matchOver = true;
+    this.modeState.winner = this.localTeam;
+    this.enginePhase = 'gameover';
+    this.exitPointerLock();
+
+    soundEngine.playAnnouncerCallout('match_won');
+    this.onCampaignComplete?.({
+      mission,
+      stars,
+      xpAwarded,
+      clearTimeSec,
+      accuracyPct,
+      kills: this.localKills,
+      headshots: this.localHeadshots,
+      shotsFired: this.shotsFired,
+      shotsHit: this.shotsHit,
+      weaponKills: { ...this.weaponKills },
+    });
+
+    const finalSnap = this.buildHudSnapshot();
+    this.onHudUpdate(finalSnap);
+    this.onMatchOver(finalSnap);
+  }
+
+  private failCampaignMission(reason: string): void {
+    if (!this.campaignMission || !this.campaignRuntime || this.campaignRuntime.status !== 'active') return;
+    this.campaignRuntime.status = 'failed';
+    this.campaignRuntime.failReason = reason;
+    this.campaignRuntime.clearTimeSec = Math.max(1, Math.round(this.matchElapsed));
+    this.modeState.matchOver = true;
+    this.modeState.winner = 'bravo';
+    this.enginePhase = 'gameover';
+    this.exitPointerLock();
+
+    soundEngine.playAnnouncerCallout('match_lost');
+    const finalSnap = this.buildHudSnapshot();
+    this.onHudUpdate(finalSnap);
+    this.onMatchOver(finalSnap);
+  }
+
   public setTourMode(): void {
+    this.campaignMission = null;
+    this.campaignRuntime = null;
     this.exitPointerLock();
     this.clearDynamicEntities();
     this.enginePhase = 'tour';
@@ -1119,12 +1577,12 @@ export class VanguardFPSEngine {
       this.dragAimActive = false;
       this.lastMouseX = null;
       this.lastMouseY = null;
-      this.pauseDebounceTimer = 0.25;
+      this.pauseDebounceUntil = performance.now() + 220;
     } else if (!paused && this.enginePhase === 'paused') {
       this.enginePhase = 'playing';
       this.matchStartTimestamp = performance.now();
       this.lastTime = performance.now();
-      this.pauseDebounceTimer = 0.3;
+      this.pauseDebounceUntil = performance.now() + 220;
     }
   }
 
@@ -1140,10 +1598,14 @@ export class VanguardFPSEngine {
   public exitPointerLock(): void {
     try {
       if (document.pointerLockElement) {
+        this.exitingLockProgrammatically = true;
         document.exitPointerLock?.();
+        window.setTimeout(() => {
+          this.exitingLockProgrammatically = false;
+        }, 60);
       }
     } catch {
-      // ignore
+      this.exitingLockProgrammatically = false;
     }
   }
 
@@ -1709,53 +2171,83 @@ export class VanguardFPSEngine {
     }
   }
 
+  private getKeybinds() {
+    return this.settings.keybinds ?? DEFAULT_KEYBINDS;
+  }
+
+  private isKeyBoundToAny(code: string, exclude?: KeybindAction): boolean {
+    const kb = this.getKeybinds();
+    for (const action of Object.keys(DEFAULT_KEYBINDS) as KeybindAction[]) {
+      if (action !== exclude && kb[action] === code) return true;
+    }
+    return false;
+  }
+
   private onKeyDown(e: KeyboardEvent): void {
     if (this.enginePhase !== 'playing') return;
     this.activeInputDevice = 'kbm';
+    const kb = this.getKeybinds();
 
-    if (e.code === 'Escape' || e.code === 'KeyP') {
+    if (e.code === 'Escape' || (e.code === 'KeyP' && !this.isKeyBoundToAny('KeyP'))) {
       e.preventDefault();
-      this.onPauseRequested();
+      if (performance.now() >= this.pauseDebounceUntil) {
+        this.pauseDebounceUntil = performance.now() + 220;
+        this.exitPointerLock();
+        this.onPauseRequested();
+      }
       return;
     }
-    if (e.code === 'Tab') {
+    if (e.code === kb.scoreboard || e.code === 'Tab') {
       e.preventDefault();
     }
 
     const wasHeld = this.keys.has(e.code);
     this.keys.add(e.code);
 
+    const isCrouchKey =
+      e.code === kb.crouchSlide ||
+      (kb.crouchSlide === 'KeyC' && e.code === 'ControlLeft' && !this.isKeyBoundToAny('ControlLeft'));
+    const isSprintKey =
+      e.code === kb.sprint ||
+      (kb.sprint === 'ShiftLeft' && e.code === 'ShiftRight' && !this.isKeyBoundToAny('ShiftRight'));
+
     if (!wasHeld) {
-      if (e.code === 'Space') {
+      if (e.code === kb.jump) {
         this.jumpBufferTimer = 0.14;
         this.slideTimer = 0;
-      } else if (e.code === 'KeyR') {
+      } else if (e.code === kb.reload) {
         this.startReload();
-      } else if (e.code === 'Digit1' && this.activeSlot !== 0) {
+      } else if (e.code === kb.swapWeapon) {
+        this.activeSlot = this.activeSlot === 0 ? 1 : 0;
+        this.adsToggled = false;
+        this.inspectTimer = 0;
+        this.equipCurrentWeapon(false);
+        soundEngine.playReload('bolt');
+      } else if (e.code === 'Digit1' && !this.isKeyBoundToAny('Digit1') && this.activeSlot !== 0) {
         this.activeSlot = 0;
         this.adsToggled = false;
         this.inspectTimer = 0;
         this.equipCurrentWeapon(false);
         soundEngine.playReload('bolt');
-      } else if (e.code === 'Digit2' && this.activeSlot !== 1) {
+      } else if (e.code === 'Digit2' && !this.isKeyBoundToAny('Digit2') && this.activeSlot !== 1) {
         this.activeSlot = 1;
         this.adsToggled = false;
         this.inspectTimer = 0;
         this.equipCurrentWeapon(false);
         soundEngine.playReload('bolt');
-      } else if (e.code === 'Digit4') {
+      } else if (e.code === kb.killstreak) {
         this.triggerKillstreak();
-      } else if (e.code === 'KeyI') {
+      } else if (e.code === kb.inspect) {
         this.startWeaponInspect();
-      } else if (e.code === 'KeyQ') {
+      } else if (e.code === kb.lethal) {
         this.useLethal();
-      } else if (e.code === 'KeyE') {
+      } else if (e.code === kb.tactical) {
         this.useTactical();
-      } else if (e.code === 'KeyV') {
+      } else if (e.code === kb.melee) {
         this.performQuickMelee();
-      } else if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && this.settings.sprintMode === 'toggle') {
+      } else if (isSprintKey && this.settings.sprintMode === 'toggle') {
         this.sprintToggled = !this.sprintToggled;
-      } else if (e.code === 'KeyC' || e.code === 'ControlLeft') {
+      } else if (isCrouchKey) {
         const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
         if (this.settings.crouchMode === 'hold') {
           if ((this.wasSprintingLastFrame || horizSpeed > 4.6) && this.grounded && this.slideTimer <= 0) {
@@ -1772,11 +2264,15 @@ export class VanguardFPSEngine {
 
   private onKeyUp(e: KeyboardEvent): void {
     this.keys.delete(e.code);
-    if (e.code === 'Space' && this.playerVel.y > 2.2) {
+    const kb = this.getKeybinds();
+    if (e.code === kb.jump && this.playerVel.y > 2.2) {
       // Variable jump cut
       this.playerVel.y *= 0.55;
     }
-    if ((e.code === 'KeyC' || e.code === 'ControlLeft') && this.settings.crouchMode === 'hold') {
+    const isCrouchKey =
+      e.code === kb.crouchSlide ||
+      (kb.crouchSlide === 'KeyC' && e.code === 'ControlLeft' && !this.isKeyBoundToAny('ControlLeft'));
+    if (isCrouchKey && this.settings.crouchMode === 'hold') {
       if (this.slideTimer <= 0) {
         this.crouching = false;
       }
@@ -2426,16 +2922,17 @@ export class VanguardFPSEngine {
 
         // 3-Tier Killstreak Reward Unlocks (3 UAV / 5 Counter-UAV+Boost / 7 Airstrike)
         const unlockedStreaks = evaluateKillstreakUnlocks(prevStreak, this.localStreak);
+        const ksKey = formatKeyCode(this.getKeybinds().killstreak);
         for (const ks of unlockedStreaks) {
           if (ks === 'uav') {
             this.uavReady = true;
-            this.showAnnouncement('3-KILLSTREAK · UAV READY [4]');
+            this.showAnnouncement(`3-KILLSTREAK · UAV READY [${ksKey}]`);
           } else if (ks === 'counter_uav') {
             this.counterUavReady = true;
-            this.showAnnouncement('5-KILLSTREAK · COUNTER-UAV & SPEED BOOST READY [4]');
+            this.showAnnouncement(`5-KILLSTREAK · COUNTER-UAV & SPEED BOOST READY [${ksKey}]`);
           } else if (ks === 'airstrike') {
             this.airstrikeReady = true;
-            this.showAnnouncement('7-KILLSTREAK · PRECISION AIRSTRIKE READY [4]');
+            this.showAnnouncement(`7-KILLSTREAK · PRECISION AIRSTRIKE READY [${ksKey}]`);
           }
           soundEngine.playAnnouncerStinger('capture');
         }
@@ -2515,6 +3012,28 @@ export class VanguardFPSEngine {
         this.modeState.alphaScore = this.localKills;
       }
 
+      if (this.campaignMission && this.campaignRuntime && this.campaignRuntime.status === 'active') {
+        bot.respawnTimer = 9999; // Campaign enemies never auto-respawn on old slot
+        if (isLocalAttacker) {
+          this.campaignRuntime.kills += 1;
+          if (bot.isBoss) {
+            this.campaignRuntime.bossEliminated = true;
+            this.showAnnouncement(`${bot.bossLabel ?? 'TARGET'} ELIMINATED`);
+            soundEngine.playAnnouncerStinger('capture');
+          }
+          if (
+            headshot &&
+            this.campaignMission.objectiveType === 'sniper' &&
+            this.campaignMission.headshotBonusSec
+          ) {
+            this.campaignRuntime.timerSec += this.campaignMission.headshotBonusSec;
+            const bXp = this.campaignMission.headshotBonusXp ?? 50;
+            this.campaignRuntime.headshotBonusXpEarned += bXp;
+            this.showAnnouncement(`HEADSHOT BONUS · +${this.campaignMission.headshotBonusSec}s / +${bXp} XP`);
+          }
+        }
+      }
+
       this.pushKillFeed(
         attackerName,
         attackerTeam,
@@ -2586,6 +3105,11 @@ export class VanguardFPSEngine {
       }
 
       this.pushKillFeed(attackerName, attackerTeam, this.localName, this.localTeam, weaponName, headshot);
+
+      // In Story Campaign, operator death immediately triggers Mission Failed (instant Retry)
+      if (this.campaignMission && this.campaignRuntime && this.campaignRuntime.status === 'active') {
+        this.failCampaignMission(`Operator KIA — Eliminated by ${attackerName} (${weaponName})`);
+      }
     }
   }
 
@@ -2980,6 +3504,12 @@ export class VanguardFPSEngine {
       this.updateTourCamera(dt);
     } else if (this.enginePhase === 'playing') {
       this.updateGameplay(dt, now);
+    } else if (this.enginePhase === 'paused') {
+      const gp = gamepadManager.poll(this.settings);
+      if (gp.pausePressed && performance.now() >= this.pauseDebounceUntil) {
+        this.pauseDebounceUntil = performance.now() + 260;
+        this.onResumeRequested?.();
+      }
     }
 
     // Advance slow CoD-style cosmic swirl on Dark Matter & Dark Aether mastery camos
@@ -3055,11 +3585,8 @@ export class VanguardFPSEngine {
     this.gamepadScoreboardHeld = gp.scoreboardHeld;
     this.gamepadInteractHeld = gp.reloadHeld;
 
-    if (this.pauseDebounceTimer > 0) {
-      this.pauseDebounceTimer = Math.max(0, this.pauseDebounceTimer - dt);
-    }
-    if (gp.pausePressed && this.pauseDebounceTimer <= 0) {
-      this.pauseDebounceTimer = 0.3;
+    if (gp.pausePressed && performance.now() >= this.pauseDebounceUntil) {
+      this.pauseDebounceUntil = performance.now() + 260;
       this.onPauseRequested();
       return;
     }
@@ -3271,12 +3798,13 @@ export class VanguardFPSEngine {
     if (this.keys.has('ArrowRight')) this.playerYaw -= keyTurnSpeed * simDt;
 
     // Combined KBM + Left-Stick + Touch Joystick Movement Input
+    const kb = this.getKeybinds();
     let kbForward = 0;
     let kbRight = 0;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) kbForward += 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) kbForward -= 1;
-    if (this.keys.has('KeyD')) kbRight += 1;
-    if (this.keys.has('KeyA')) kbRight -= 1;
+    if (this.keys.has(kb.moveForward) || (this.keys.has('ArrowUp') && !this.isKeyBoundToAny('ArrowUp'))) kbForward += 1;
+    if (this.keys.has(kb.moveBack) || (this.keys.has('ArrowDown') && !this.isKeyBoundToAny('ArrowDown'))) kbForward -= 1;
+    if (this.keys.has(kb.moveRight)) kbRight += 1;
+    if (this.keys.has(kb.moveLeft)) kbRight -= 1;
 
     const inputForward = THREE.MathUtils.clamp(kbForward - gp.moveY + this.touchInput.moveY, -1, 1);
     const inputRight = THREE.MathUtils.clamp(kbRight + gp.moveX + this.touchInput.moveX, -1, 1);
@@ -3292,7 +3820,9 @@ export class VanguardFPSEngine {
     if (inputForward <= 0.25 || wantsAds || wantsFire || this.crouching || this.isReloading || this.meleeTimer > 0) {
       this.sprintToggled = false;
     }
-    const kbSprintHeld = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const kbSprintHeld =
+      this.keys.has(kb.sprint) ||
+      (kb.sprint === 'ShiftLeft' && this.keys.has('ShiftRight') && !this.isKeyBoundToAny('ShiftRight'));
     const wantsSprint =
       this.settings.sprintMode === 'toggle'
         ? this.sprintToggled || gp.sprintHeld || this.touchInput.sprint
@@ -3460,7 +3990,9 @@ export class VanguardFPSEngine {
       }
       if (this.slideTimer <= 0) {
         const holdingCrouch =
-          this.settings.crouchMode === 'hold' && (this.keys.has('KeyC') || this.keys.has('ControlLeft'));
+          this.settings.crouchMode === 'hold' &&
+          (this.keys.has(kb.crouchSlide) ||
+            (kb.crouchSlide === 'KeyC' && this.keys.has('ControlLeft') && !this.isKeyBoundToAny('ControlLeft')));
         if (!holdingCrouch && inputForward > 0.25 && !wantsAds && !wantsFire) {
           // Seamless slide -> sprint flow (maintains sprint momentum out of slide!)
           this.crouching = false;
@@ -3798,7 +4330,7 @@ export class VanguardFPSEngine {
       const avatar = this.botAvatars.get(bot.id);
 
       if (!bot.alive) {
-        if (this.modeId !== 'snd') {
+        if (this.modeId !== 'snd' && !this.campaignMission) {
           bot.respawnTimer -= simDt;
           if (bot.respawnTimer <= 0) {
             const enemyPos = targets
@@ -4281,7 +4813,185 @@ export class VanguardFPSEngine {
     this.showAnnouncement(`${banner} · NEXT ROUND IN 4s`);
   }
 
+  private updateCampaignRules(simDt: number): void {
+    const mission = this.campaignMission;
+    const rt = this.campaignRuntime;
+    if (!mission || !rt || rt.status !== 'active') return;
+
+    if (rt.radioBannerTimer > 0) {
+      rt.radioBannerTimer = Math.max(0, rt.radioBannerTimer - simDt);
+      if (rt.radioBannerTimer <= 0) rt.radioBannerText = null;
+    }
+
+    // Countdown timer
+    rt.timerSec = Math.max(0, rt.timerSec - simDt);
+    this.modeState.timeRemainingSec = rt.timerSec;
+    if (rt.timerSec <= 0) {
+      if (mission.objectiveType === 'defuse' || (mission.objectiveType === 'finale' && rt.stage === 2)) {
+        soundEngine.playExplosion(0);
+        this.failCampaignMission('Warhead detonated before defusal.');
+      } else {
+        this.failCampaignMission('Mission clock expired before objective completion.');
+      }
+      return;
+    }
+
+    const aliveEnemies = this.bots.filter((b) => b.alive).length;
+
+    // Reinforcement spawning (maintain 4 active enemies on field while pendingSpawns > 0)
+    const maxConcurrent = mission.objectiveType === 'waves' ? 5 : 4;
+    if (rt.pendingSpawns > 0 && aliveEnemies < maxConcurrent) {
+      this.spawnCampaignEnemy(mission);
+      rt.pendingSpawns = Math.max(0, rt.pendingSpawns - 1);
+    }
+
+    // Objective-specific progression
+    if (mission.objectiveType === 'eliminate' || mission.objectiveType === 'sniper') {
+      if (rt.kills >= mission.targetKills) {
+        this.completeCampaignMission();
+        return;
+      }
+    } else if (mission.objectiveType === 'waves') {
+      const waves = mission.waveCounts ?? [5, 5];
+      if (rt.pendingSpawns <= 0 && aliveEnemies === 0) {
+        if (rt.waveIndex + 1 < waves.length) {
+          rt.waveIndex += 1;
+          const nextCount = waves[rt.waveIndex];
+          rt.pendingSpawns = nextCount;
+          rt.radioBannerText = `OVERLORD // WAVE ${rt.waveIndex + 1} BREACHING — ${nextCount} HOSTILES INBOUND!`;
+          rt.radioBannerTimer = 3.2;
+          this.showAnnouncement(`WAVE ${rt.waveIndex + 1} INBOUND`);
+          soundEngine.playAnnouncerStinger('capture');
+          const batch = Math.min(5, rt.pendingSpawns);
+          for (let i = 0; i < batch; i++) {
+            this.spawnCampaignEnemy(mission);
+            rt.pendingSpawns = Math.max(0, rt.pendingSpawns - 1);
+          }
+        } else {
+          this.completeCampaignMission();
+          return;
+        }
+      }
+    } else if (mission.objectiveType === 'hvt') {
+      if (rt.bossEliminated && rt.pendingSpawns <= 0 && aliveEnemies === 0) {
+        this.completeCampaignMission();
+        return;
+      }
+    } else if (mission.objectiveType === 'hardpoint') {
+      const zone = this.modeState.zones.find((z) => z.active);
+      if (zone && this.playerAlive) {
+        const zoneDef = this.layout.zones.find((zd) => zd.id === zone.id);
+        const zoneRadius = zoneDef?.radius ?? 5.5;
+        const dist = Math.hypot(this.playerPos.x - zone.x, this.playerPos.z - zone.z);
+        const goal = mission.hardpointGoalSec ?? 60;
+        if (dist <= zoneRadius + 1.2) {
+          rt.hardpointSec = Math.min(goal, rt.hardpointSec + simDt);
+          zone.owner = 'alpha';
+          zone.progress = rt.hardpointSec / goal;
+        } else {
+          zone.owner = 'neutral';
+        }
+        if (rt.hardpointSec >= goal) {
+          this.completeCampaignMission();
+          return;
+        }
+      }
+      // Keep steady enemy pressure in Hardpoint
+      if (rt.pendingSpawns < 4) rt.pendingSpawns = 8;
+    } else if (mission.objectiveType === 'defuse') {
+      this.stepCampaignWarheadDefuse(simDt, () => {
+        this.completeCampaignMission();
+      });
+    } else if (mission.objectiveType === 'finale') {
+      if (rt.stage === 1) {
+        if (rt.kills >= mission.targetKills) {
+          rt.stage = 2;
+          rt.timerSec = 60;
+          rt.pendingSpawns = 3;
+          this.armCampaignWarhead(60);
+          rt.radioBannerText = 'OVERLORD // STAGE 2: REACH SITE A AND DEFUSE THE FINAL WARHEAD — 60 SECONDS!';
+          rt.radioBannerTimer = 3.6;
+          this.showAnnouncement('STAGE 2 · DEFUSE WARHEAD AT SITE A');
+          soundEngine.playAnnouncerCallout('bomb_planted');
+        }
+      } else if (rt.stage === 2) {
+        this.stepCampaignWarheadDefuse(simDt, () => {
+          rt.stage = 3;
+          rt.timerSec = 150;
+          this.modeState.bomb.status = 'defused';
+          this.bombMesh.visible = false;
+          this.bombLight.visible = false;
+          this.bombLight.intensity = 0;
+          if (mission.boss) {
+            this.spawnCampaignBoss(mission.boss);
+          }
+          rt.radioBannerText = 'OVERLORD // WARHEAD DISARMED! STAGE 3: HEAVY JUGGERNAUT (450 HP) DEPLOYED — FINISH HIM!';
+          rt.radioBannerTimer = 3.8;
+          this.showAnnouncement('STAGE 3 · ELIMINATE HEAVY JUGGERNAUT');
+          soundEngine.playAnnouncerCallout('bomb_defused');
+        });
+      } else if (rt.stage === 3) {
+        if (rt.bossEliminated) {
+          this.completeCampaignMission();
+          return;
+        }
+      }
+    }
+
+    this.updateZoneVisuals();
+  }
+
+  private stepCampaignWarheadDefuse(simDt: number, onDefused: () => void): void {
+    const rt = this.campaignRuntime;
+    if (!rt) return;
+
+    // Blinking bomb visual & beep
+    const bx = this.modeState.bomb.plantPos?.x ?? 0;
+    const bz = this.modeState.bomb.plantPos?.z ?? 0;
+    this.modeState.bomb.timer = rt.timerSec;
+    this.bombMesh.visible = true;
+    this.bombMesh.position.set(bx, 0.14, bz);
+    this.bombBlinkPulse = Math.max(0, this.bombBlinkPulse - simDt * 5.0);
+    this.bombLedMat.emissiveIntensity = 0.55 + this.bombBlinkPulse * 4.0;
+    if (this.settings.dynamicLighting) {
+      this.bombLight.visible = true;
+      this.bombLight.position.set(bx, 0.52, bz);
+      this.bombLight.intensity = 2.5 + this.bombBlinkPulse * 24;
+    }
+
+    const interval = rt.timerSec < 12 ? 0.38 : 0.95;
+    this.bombBeepAccum += simDt;
+    if (this.bombBeepAccum >= interval) {
+      this.bombBeepAccum = 0;
+      this.bombBlinkPulse = 1.0;
+      soundEngine.playBombBeep(rt.timerSec < 12);
+    }
+
+    // Check interact hold (bound interact key or Gamepad Reload/Interact) within 4.4m of Site A
+    const dist = Math.hypot(this.playerPos.x - bx, this.playerPos.z - bz);
+    const interactKey = this.getKeybinds().interact;
+    const holdingDefuse = this.keys.has(interactKey) || this.gamepadInteractHeld;
+    if (this.playerAlive && dist <= 4.4 && holdingDefuse) {
+      rt.defuseHoldProgress = Math.min(1, rt.defuseHoldProgress + simDt * 0.36);
+      this.modeState.bomb.actionProgress = rt.defuseHoldProgress;
+      if (rt.defuseHoldProgress >= 1) {
+        rt.defuseHoldProgress = 0;
+        this.modeState.bomb.actionProgress = 0;
+        this.localDefuses += 1;
+        soundEngine.playAnnouncerCallout('bomb_defused');
+        onDefused();
+      }
+    } else {
+      rt.defuseHoldProgress = Math.max(0, rt.defuseHoldProgress - simDt * 0.9);
+      this.modeState.bomb.actionProgress = rt.defuseHoldProgress;
+    }
+  }
+
   private updateModeRules(simDt: number): void {
+    if (this.campaignMission && this.campaignRuntime) {
+      this.updateCampaignRules(simDt);
+      return;
+    }
     // Search & Destroy 4-second mid-round intermission countdown (prevents instant jarring reset)
     if (this.modeId === 'snd' && this.sndIntermissionTimer > 0) {
       this.sndIntermissionTimer = Math.max(0, this.sndIntermissionTimer - simDt);
@@ -4295,12 +5005,12 @@ export class VanguardFPSEngine {
       return;
     }
 
-    // Handle Search & Destroy interactive bomb plant/defuse (Hold F or Gamepad X/Square)
+    // Handle Search & Destroy interactive bomb plant/defuse (Hold interact key or Gamepad X/Square)
     if (this.modeId === 'snd' && this.playerAlive) {
       const nearSite = this.modeState.zones.find(
         (z) => Math.hypot(this.playerPos.x - z.x, this.playerPos.z - z.z) <= 3.8,
       );
-      const holdingInteract = this.keys.has('KeyF') || this.gamepadInteractHeld;
+      const holdingInteract = this.keys.has(this.getKeybinds().interact) || this.gamepadInteractHeld;
       const speedMult = this.localLoadout.perk2 === 'hardline' ? 1.25 : 1.0;
 
       if (
@@ -4610,13 +5320,30 @@ export class VanguardFPSEngine {
         yaw: b.yaw,
         team: b.team,
         isLocal: false,
-        isFiring: nowSec - b.lastFireTime < 1.35 || uavActive,
+        isFiring: nowSec - b.lastFireTime < 1.35 || uavActive || Boolean(b.isBoss),
         alive: b.alive,
+        isBoss: b.isBoss,
       })),
     ];
 
     let interactPrompt: string | null = null;
-    if (this.modeId === 'snd' && this.playerAlive) {
+    if (
+      this.campaignMission &&
+      this.campaignRuntime &&
+      this.playerAlive &&
+      (this.campaignMission.objectiveType === 'defuse' ||
+        (this.campaignMission.objectiveType === 'finale' && this.campaignRuntime.stage === 2))
+    ) {
+      const bx = this.modeState.bomb.plantPos?.x ?? 0;
+      const bz = this.modeState.bomb.plantPos?.z ?? 0;
+      if (Math.hypot(this.playerPos.x - bx, this.playerPos.z - bz) <= 4.4) {
+        const interactKey =
+          this.activeInputDevice === 'kbm'
+            ? 'F'
+            : gamepadManager.getActionGlyph('reload', this.activeInputDevice, this.settings.controllerLayout);
+        interactPrompt = `Hold [${interactKey}] to Defuse Warhead at Site A`;
+      }
+    } else if (this.modeId === 'snd' && this.playerAlive) {
       const nearSite = this.modeState.zones.find(
         (z) => Math.hypot(this.playerPos.x - z.x, this.playerPos.z - z.z) <= 3.8,
       );
@@ -4742,6 +5469,96 @@ export class VanguardFPSEngine {
       matchOver: this.modeState.matchOver,
       winner: this.modeState.winner,
       matchXpSummary: this.matchXpSummary,
+      campaign: this.buildCampaignHudState(),
+    };
+  }
+
+  private buildCampaignHudState(): CampaignHudState | null {
+    const m = this.campaignMission;
+    const rt = this.campaignRuntime;
+    if (!m || !rt) return null;
+
+    const bossBot = rt.bossBotId ? this.bots.find((b) => b.id === rt.bossBotId) ?? null : null;
+    let stageLabel = m.code;
+    let objectiveText = m.objectiveSummary;
+    let currentCount = rt.kills;
+    let targetCount = m.targetKills;
+    let timerSec: number | null = Math.ceil(rt.timerSec);
+
+    if (m.objectiveType === 'eliminate') {
+      objectiveText = `ELIMINATE HOSTILES (${Math.min(rt.kills, m.targetKills)} / ${m.targetKills})`;
+    } else if (m.objectiveType === 'waves') {
+      const totalWaves = m.waveCounts?.length ?? 2;
+      stageLabel = `WAVE ${rt.waveIndex + 1} / ${totalWaves}`;
+      objectiveText = `SURVIVE AMBUSH WAVES (${Math.min(rt.kills, m.targetKills)} / ${m.targetKills})`;
+    } else if (m.objectiveType === 'defuse') {
+      stageLabel = 'EOD DEFUSAL';
+      const mins = Math.floor(Math.ceil(rt.timerSec) / 60);
+      const secs = Math.ceil(rt.timerSec) % 60;
+      objectiveText = `DEFUSE CHARGE AT SITE A — ${mins}:${secs.toString().padStart(2, '0')}`;
+      currentCount = Math.round(rt.defuseHoldProgress * 100);
+      targetCount = 100;
+    } else if (m.objectiveType === 'hvt') {
+      stageLabel = rt.bossEliminated ? 'CLEAR ESCORT' : 'HVT ACTIVE';
+      objectiveText = rt.bossEliminated
+        ? `CLEAR REMAINING BODYGUARDS (${Math.min(rt.kills, m.targetKills)} / ${m.targetKills})`
+        : `ELIMINATE HVT COMMANDER + ESCORT (${Math.min(rt.kills, m.targetKills)} / ${m.targetKills})`;
+    } else if (m.objectiveType === 'hardpoint') {
+      const goal = m.hardpointGoalSec ?? 60;
+      stageLabel = 'HARDPOINT UPLINK';
+      currentCount = Math.floor(rt.hardpointSec);
+      targetCount = goal;
+      objectiveText = `DEFEND HARDPOINT (${currentCount}s / ${goal}s)`;
+    } else if (m.objectiveType === 'sniper') {
+      stageLabel = 'OVERWATCH';
+      objectiveText = `ELIMINATE TARGETS (${Math.min(rt.kills, m.targetKills)} / ${m.targetKills}) · HS +5s`;
+    } else if (m.objectiveType === 'finale') {
+      if (rt.stage === 1) {
+        stageLabel = 'STAGE 1 / 3';
+        objectiveText = `ELIMINATE ELITE GUARDS (${Math.min(rt.kills, m.targetKills)} / ${m.targetKills})`;
+      } else if (rt.stage === 2) {
+        stageLabel = 'STAGE 2 / 3';
+        const secs = Math.ceil(rt.timerSec);
+        objectiveText = `DEFUSE FINAL WARHEAD AT SITE A — 0:${secs.toString().padStart(2, '0')}`;
+        currentCount = Math.round(rt.defuseHoldProgress * 100);
+        targetCount = 100;
+      } else {
+        stageLabel = 'STAGE 3 / 3 · BOSS';
+        const hp = bossBot ? Math.max(0, Math.round(bossBot.health)) : 0;
+        const maxHp = bossBot?.maxHealth ?? m.boss?.maxHealth ?? 450;
+        objectiveText = `DESTROY HEAVY JUGGERNAUT (${hp} / ${maxHp} HP)`;
+        currentCount = maxHp - hp;
+        targetCount = maxHp;
+      }
+    }
+
+    const accuracyPct =
+      this.shotsFired > 0 ? Math.min(100, Math.round((this.shotsHit / this.shotsFired) * 100)) : 0;
+
+    return {
+      missionId: m.id,
+      missionNumber: m.number,
+      missionCode: m.code,
+      missionTitle: m.title,
+      stageLabel,
+      objectiveText,
+      currentCount,
+      targetCount,
+      timerSec,
+      bossName: bossBot && bossBot.alive ? bossBot.bossLabel ?? bossBot.name : null,
+      bossKind: bossBot && bossBot.alive ? bossBot.isBoss ?? null : null,
+      bossHp: bossBot ? Math.max(0, Math.round(bossBot.health)) : 0,
+      bossMaxHp: bossBot?.maxHealth ?? 0,
+      radioBannerText: rt.radioBannerText,
+      radioBannerAlpha: rt.radioBannerTimer > 0 ? Math.min(1, rt.radioBannerTimer * 1.4) : 0,
+      status: rt.status,
+      starsEarned: rt.starsEarned,
+      xpAwarded: rt.xpAwarded,
+      clearTimeSec: rt.clearTimeSec,
+      accuracyPct,
+      deaths: this.localDeaths,
+      hasNextMission: m.number < CAMPAIGN_MISSIONS.length,
+      failReason: rt.failReason,
     };
   }
 

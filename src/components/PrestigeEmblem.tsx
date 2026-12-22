@@ -1,7 +1,8 @@
 import React, { useId } from 'react';
 import { GamepadActionKey, getActionGlyph } from '../game/gamepad';
 import { getPrestigeTier, getRankTitle, MAX_LEVEL, MAX_PRESTIGE } from '../game/progression';
-import { ControllerLayout, InputDeviceKind } from '../types/game';
+import { ControllerLayout, InputDeviceKind, KeybindAction, KeybindMap } from '../types/game';
+import { formatKeyCode } from '../utils/storage';
 
 export type PrestigeBadgeSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 
@@ -61,23 +62,23 @@ const MilitaryRankSvg: React.FC<{ level: number; uid: string; className: string 
     botColor = '#475569';
     strokeColor = '#cbd5e1';
   } else if (lvl <= 42) {
-    // Officer tactical sky-steel
-    topColor = '#bae6fd';
-    midColor = '#38bdf8';
-    botColor = '#0369a1';
-    strokeColor = '#7dd3fc';
+    // Officer tactical olive-sand
+    topColor = '#dfd1b1';
+    midColor = '#8ca478';
+    botColor = '#46553a';
+    strokeColor = '#c8b58a';
   } else if (lvl <= 51) {
-    // Field Officer burnished gold
-    topColor = '#fef08a';
-    midColor = '#f59e0b';
-    botColor = '#b45309';
-    strokeColor = '#fbbf24';
+    // Field Officer burnished brass
+    topColor = '#e8d8b0';
+    midColor = '#c98a2c';
+    botColor = '#7a5219';
+    strokeColor = '#c98a2c';
   } else {
-    // Flag Officer sovereign gold + crimson/amber command
-    topColor = '#fef9c3';
-    midColor = '#fbbf24';
-    botColor = '#b45309';
-    strokeColor = '#fde047';
+    // Flag Officer sovereign gold + command brass
+    topColor = '#f4e6c1';
+    midColor = '#d69938';
+    botColor = '#8a5d1c';
+    strokeColor = '#e0b35e';
   }
 
   const starPath = (cx: number, cy: number, rOuter: number, rInner: number): string => {
@@ -94,8 +95,8 @@ const MilitaryRankSvg: React.FC<{ level: number; uid: string; className: string 
     <svg viewBox="0 0 64 64" className={`${className} shrink-0`} aria-hidden="true">
       <defs>
         <linearGradient id={gMetal} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#1e2636" />
-          <stop offset="100%" stopColor="#090d14" />
+          <stop offset="0%" stopColor="#232824" />
+          <stop offset="100%" stopColor="#0b0d0e" />
         </linearGradient>
         <linearGradient id={gAccent} x1="0" y1="0" x2="1" y2="1">
           <stop offset="0%" stopColor={topColor} />
@@ -153,7 +154,7 @@ const MilitaryRankSvg: React.FC<{ level: number; uid: string; className: string 
         <g>
           <polygon
             points="32,14 48,32 32,50 16,32"
-            fill="rgba(56,189,248,0.12)"
+            fill="rgba(90,107,76,0.22)"
             stroke={`url(#${gAccent})`}
             strokeWidth="1.8"
           />
@@ -553,13 +554,27 @@ const PsFaceSymbol: React.FC<{ symbol: '□' | '△' | '○' | '✕' }> = ({ sym
   );
 };
 
-export const InputGlyph: React.FC<InputGlyphProps> = ({
+const HUD_ACTION_TO_KEYBIND: Partial<Record<GamepadActionKey, KeybindAction>> = {
+  jump: 'jump',
+  crouch: 'crouchSlide',
+  sprint: 'sprint',
+  reload: 'reload',
+  swap: 'swapWeapon',
+  melee: 'melee',
+  lethal: 'lethal',
+  tactical: 'tactical',
+  scoreboard: 'scoreboard',
+};
+
+export const InputGlyph: React.FC<InputGlyphProps & { keybinds?: KeybindMap }> = ({
   action,
   device,
   layout = 'default',
   className = '',
+  keybinds,
 }) => {
-  const glyph = getActionGlyph(action, device, layout);
+  const mappedKb = device === 'kbm' && keybinds ? HUD_ACTION_TO_KEYBIND[action] : undefined;
+  const glyph = mappedKb && keybinds?.[mappedKb] ? formatKeyCode(keybinds[mappedKb]) : getActionGlyph(action, device, layout);
 
   // PlayStation Face & Shoulder/Trigger Badges
   if (device === 'playstation') {
@@ -648,10 +663,10 @@ export const InputGlyph: React.FC<InputGlyphProps> = ({
     );
   }
 
-  // Keyboard & Mouse Crisp Keycap Pill
+  // Keyboard & Mouse Crisp Keycap
   return (
     <kbd
-      className={`inline-flex items-center justify-center min-w-[22px] px-1.5 py-0.5 rounded bg-[#141a26] border border-white/22 border-b-2 border-b-white/35 text-[10px] font-mono-num font-bold tracking-wide text-slate-100 leading-tight shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] shrink-0 ${className}`}
+      className={`inline-flex items-center justify-center min-w-[22px] px-1.5 py-0.5 rounded-sm bg-[#141716] border border-[rgba(214,205,184,0.22)] border-b-2 border-b-[rgba(214,205,184,0.34)] text-[10px] font-mono-num font-bold tracking-wide text-[#e8e4da] leading-tight shrink-0 ${className}`}
     >
       {glyph}
     </kbd>

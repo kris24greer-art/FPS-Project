@@ -1,4 +1,9 @@
 import { BotDifficulty, GameModeId, HealthPreset, LobbyPlayer, TeamId } from '../types/game';
+import {
+  applyHostTeamSwitch,
+  clampBotTeamAllocation,
+  resolveJoiningPeerTeam,
+} from './rules';
 
 export interface RemotePlayerSnapshot {
   id: string;
@@ -22,6 +27,9 @@ export interface LobbyConfigState {
   mapId: string;
   modeId: GameModeId;
   botCount: number;
+  friendlyBotCount: number;
+  enemyBotCount: number;
+  lockPartySameTeam: boolean;
   botDifficulty?: BotDifficulty;
   healthPreset?: HealthPreset;
   headshotsOnly?: boolean;
@@ -43,6 +51,9 @@ export type NetMessage =
       mapId: string;
       modeId: GameModeId;
       botCount: number;
+      friendlyBotCount?: number;
+      enemyBotCount?: number;
+      lockPartySameTeam?: boolean;
       botDifficulty?: BotDifficulty;
       healthPreset?: HealthPreset;
       headshotsOnly?: boolean;
@@ -70,6 +81,9 @@ export interface NetworkCallbacks {
     mapId: string;
     modeId: GameModeId;
     botCount: number;
+    friendlyBotCount?: number;
+    enemyBotCount?: number;
+    lockPartySameTeam?: boolean;
     botDifficulty?: BotDifficulty;
     healthPreset?: HealthPreset;
     headshotsOnly?: boolean;
@@ -162,10 +176,12 @@ export class MultiplayerNetwork {
     weaponId: string,
     initialMapId: string,
     initialModeId: GameModeId,
-    initialBotCount: number,
+    initialFriendlyBots: number,
+    initialEnemyBots: number,
     initialBotDifficulty: BotDifficulty = 'regular',
     initialHealthPreset: HealthPreset = 100,
     initialHeadshotsOnly = false,
+    initialLockPartySameTeam = true,
   ): string {
     this.disconnect();
     this.isHost = true;
@@ -173,11 +189,16 @@ export class MultiplayerNetwork {
     this.roomCode = generateRoomCode();
     this.localId = `host-${Math.random().toString(36).slice(2, 8)}`;
 
+    const alloc = clampBotTeamAllocation(initialFriendlyBots, initialEnemyBots, 'enemy');
+
     this.lobbyState = {
       roomCode: this.roomCode,
       mapId: initialMapId,
       modeId: initialModeId,
-      botCount: initialBotCount,
+      botCount: alloc.totalBots,
+      friendlyBotCount: alloc.friendlyBots,
+      enemyBotCount: alloc.enemyBots,
+      lockPartySameTeam: initialLockPartySameTeam,
       botDifficulty: initialBotDifficulty,
       healthPreset: initialHealthPreset,
       headshotsOnly: initialHeadshotsOnly,
@@ -232,10 +253,9 @@ export class MultiplayerNetwork {
         if (msg.type === 'hello' && this.lobbyState && msg._from) {
           const peerId = msg._from;
           const existing = this.lobbyState.players.find((p) => p.id === peerId);
+          const lockedSameTeam = this.lobbyState.lockPartySameTeam !== false;
           if (!existing) {
-            const alphaCount = this.lobbyState.players.filter((p) => p.team === 'alpha').length;
-            const bravoCount = this.lobbyState.players.filter((p) => p.team === 'bravo').length;
-            const team: TeamId = alphaCount <= bravoCount ? 'alpha' : 'bravo';
+            const team: TeamId = resolveJoiningPeerTeam(this.lobbyState.players, lockedSameTeam);
             this.lobbyState.players.push({
               id: peerId,
               name: (msg.name || 'FRIEND').slice(0, 16),
@@ -254,6 +274,10 @@ export class MultiplayerNetwork {
           } else {
             existing.name = (msg.name || existing.name).slice(0, 16);
             existing.weaponId = msg.weaponId;
+            if (lockedSameTeam) {
+              const host = this.lobbyState.players.find((p) => p.isHost);
+              if (host) existing.team = host.team;
+            }
           }
           this.callbacks.onStatusChange?.(
             'connected',
@@ -268,6 +292,8 @@ export class MultiplayerNetwork {
           );
           this.broadcastLobbySync();
         } else if (msg.type === 'switch_team' && this.lobbyState) {
+          // While Squad Lock is active, friends stay on Host's team together
+          if (this.lobbyState.lockPartySameTeam !== false) return;
           const p = this.lobbyState.players.find((pl) => pl.id === msg.playerId);
           if (p) {
             p.team = msg.team;
@@ -360,6 +386,9 @@ export class MultiplayerNetwork {
             mapId: msg.mapId,
             modeId: msg.modeId,
             botCount: msg.botCount,
+            friendlyBotCount: msg.friendlyBotCount,
+            enemyBotCount: msg.enemyBotCount,
+            lockPartySameTeam: msg.lockPartySameTeam,
             botDifficulty: msg.botDifficulty,
             healthPreset: msg.healthPreset,
             headshotsOnly: msg.headshotsOnly,
@@ -416,6 +445,9 @@ export class MultiplayerNetwork {
         | 'mapId'
         | 'modeId'
         | 'botCount'
+        | 'friendlyBotCount'
+        | 'enemyBotCount'
+        | 'lockPartySameTeam'
         | 'botDifficulty'
         | 'healthPreset'
         | 'headshotsOnly'
@@ -426,17 +458,45 @@ export class MultiplayerNetwork {
   ): void {
     if (!this.isHost || !this.lobbyState) return;
     Object.assign(this.lobbyState, patch);
+
+    if (patch.friendlyBotCount !== undefined || patch.enemyBotCount !== undefined) {
+      const priority = patch.friendlyBotCount !== undefined && patch.enemyBotCount === undefined ? 'friendly' : 'enemy';
+      const alloc = clampBotTeamAllocation(
+        this.lobbyState.friendlyBotCount,
+        this.lobbyState.enemyBotCount,
+        priority,
+      );
+      this.lobbyState.friendlyBotCount = alloc.friendlyBots;
+      this.lobbyState.enemyBotCount = alloc.enemyBots;
+      this.lobbyState.botCount = alloc.totalBots;
+    }
+
+    if (patch.lockPartySameTeam === true) {
+      const host = this.lobbyState.players.find((p) => p.id === this.localId || p.isHost);
+      const hostTeam: TeamId = host?.team ?? 'alpha';
+      this.lobbyState.players = applyHostTeamSwitch(
+        this.lobbyState.players,
+        host?.id ?? this.localId,
+        hostTeam,
+        true,
+      );
+    }
+
     this.broadcastLobbySync();
   }
 
   public requestTeamSwitch(team: TeamId): void {
     if (this.isHost && this.lobbyState) {
-      const me = this.lobbyState.players.find((p) => p.id === this.localId);
-      if (me) {
-        me.team = team;
-        this.broadcastLobbySync();
-      }
+      const lockedSameTeam = this.lobbyState.lockPartySameTeam !== false;
+      this.lobbyState.players = applyHostTeamSwitch(
+        this.lobbyState.players,
+        this.localId,
+        team,
+        lockedSameTeam,
+      );
+      this.broadcastLobbySync();
     } else {
+      if (this.lobbyState && this.lobbyState.lockPartySameTeam !== false) return;
       this.sendJson({ type: 'switch_team', playerId: this.localId, team });
     }
   }
@@ -444,11 +504,19 @@ export class MultiplayerNetwork {
   public triggerHostMatchStart(): void {
     if (!this.isHost || !this.lobbyState) return;
     this.lobbyState.matchStarted = true;
+    const alloc = clampBotTeamAllocation(
+      this.lobbyState.friendlyBotCount,
+      this.lobbyState.enemyBotCount,
+      'enemy',
+    );
     const msg: NetMessage = {
       type: 'start_match',
       mapId: this.lobbyState.mapId,
       modeId: this.lobbyState.modeId,
-      botCount: this.lobbyState.botCount,
+      botCount: alloc.totalBots,
+      friendlyBotCount: alloc.friendlyBots,
+      enemyBotCount: alloc.enemyBots,
+      lockPartySameTeam: this.lobbyState.lockPartySameTeam,
       botDifficulty: this.lobbyState.botDifficulty,
       healthPreset: this.lobbyState.healthPreset,
       headshotsOnly: this.lobbyState.headshotsOnly,

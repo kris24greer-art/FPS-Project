@@ -153,9 +153,36 @@ export class TacticalAudioEngine {
   }
 
   public unlock(): void {
-    const ctx = this.ensureGraph(true);
-    if (ctx && this.menuMusicDesired && !this.menuMusicRig && !this.isMuted() && this.config.musicVolume > 0.001) {
-      this.startMenuMusicLoop();
+    try {
+      const ctx = this.ensureGraph(true);
+      if (ctx && ctx.state === 'suspended') {
+        void ctx
+          .resume()
+          .then(() => {
+            this.applyMixAndVolumes();
+            if (
+              this.menuMusicDesired &&
+              !this.menuMusicRig &&
+              !this.isMuted() &&
+              this.config.musicVolume > 0.001 &&
+              this.ctx?.state === 'running'
+            ) {
+              this.startMenuMusicLoop();
+            }
+          })
+          .catch(() => {});
+      } else if (
+        ctx &&
+        ctx.state === 'running' &&
+        this.menuMusicDesired &&
+        !this.menuMusicRig &&
+        !this.isMuted() &&
+        this.config.musicVolume > 0.001
+      ) {
+        this.startMenuMusicLoop();
+      }
+    } catch {
+      // Never throw on restricted AudioContext environments
     }
   }
 
@@ -163,36 +190,68 @@ export class TacticalAudioEngine {
     if (!forceCreate && (this.isMuted() || this.config.masterVolume <= 0.001)) {
       return null;
     }
+    if (this.ctx && this.ctx.state === 'closed') {
+      this.ctx = null;
+      this.noiseBuffer = null;
+      this.masterBus = null;
+    }
     if (!this.ctx && typeof window !== 'undefined') {
       const AudioCtx =
         window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
-      this.ctx = new AudioCtx();
-      this.buildBusGraph(this.ctx);
+      try {
+        this.ctx = new AudioCtx();
+        this.buildBusGraph(this.ctx);
+      } catch {
+        this.ctx = null;
+        return null;
+      }
     }
     if (!this.ctx) return null;
     if (this.ctx.state === 'suspended') {
-      this.ctx
-        .resume()
-        .then(() => {
-          this.applyMixAndVolumes();
-          if (this.menuMusicDesired && !this.menuMusicRig && !this.isMuted() && this.config.musicVolume > 0.001) {
-            this.startMenuMusicLoop();
-          }
-        })
-        .catch(() => {});
+      try {
+        this.ctx
+          .resume()
+          .then(() => {
+            this.applyMixAndVolumes();
+            if (
+              this.menuMusicDesired &&
+              !this.menuMusicRig &&
+              !this.isMuted() &&
+              this.config.musicVolume > 0.001 &&
+              this.ctx?.state === 'running'
+            ) {
+              this.startMenuMusicLoop();
+            }
+          })
+          .catch(() => {});
+      } catch {
+        // ignore suspended resume rejections before user gesture
+      }
+      // If not explicitly unlocking, avoid queuing silent/stale bursts on a suspended context
+      if (!forceCreate) return null;
     }
     if (!this.noiseBuffer) {
-      const sr = this.ctx.sampleRate;
-      const len = Math.floor(sr * 1.4);
-      const buf = this.ctx.createBuffer(1, len, sr);
-      const data = buf.getChannelData(0);
-      for (let i = 0; i < len; i++) {
-        data[i] = Math.random() * 2 - 1;
+      try {
+        const sr = this.ctx.sampleRate;
+        const len = Math.floor(sr * 1.4);
+        const buf = this.ctx.createBuffer(1, len, sr);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) {
+          data[i] = Math.random() * 2 - 1;
+        }
+        this.noiseBuffer = buf;
+      } catch {
+        return null;
       }
-      this.noiseBuffer = buf;
     }
-    if (this.menuMusicDesired && !this.menuMusicRig && !this.isMuted() && this.config.musicVolume > 0.001) {
+    if (
+      this.ctx.state === 'running' &&
+      this.menuMusicDesired &&
+      !this.menuMusicRig &&
+      !this.isMuted() &&
+      this.config.musicVolume > 0.001
+    ) {
       this.startMenuMusicLoop();
     }
     return this.ctx;
@@ -339,7 +398,7 @@ export class TacticalAudioEngine {
   }
 
   private startMenuMusicLoop(): void {
-    if (this.menuMusicRig || !this.ctx || !this.musicBus) return;
+    if (this.menuMusicRig || !this.ctx || !this.musicBus || this.ctx.state !== 'running') return;
     const ctx = this.ctx;
     const now = ctx.currentTime;
 

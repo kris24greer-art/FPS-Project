@@ -118,11 +118,11 @@ export function buildWeaponViewmodel(
     new THREE.MeshStandardMaterial({
       color: new THREE.Color(bodyColor),
       normalMap: sharedTex.brushedNormal,
-      normalScale: new THREE.Vector2(0.42, 0.42),
+      normalScale: new THREE.Vector2(0.24, 0.24),
       roughnessMap: sharedTex.brushedRough,
-      roughness: isBrass ? 0.28 : 0.48,
-      metalness: isBrass ? 0.94 : 0.78,
-      envMapIntensity: 1.65,
+      roughness: isBrass ? 0.24 : 0.42,
+      metalness: isBrass ? 0.95 : 0.78,
+      envMapIntensity: 1.6,
     }),
   );
 
@@ -131,10 +131,11 @@ export function buildWeaponViewmodel(
     new THREE.MeshStandardMaterial({
       color: new THREE.Color(accentColor),
       normalMap: isWood ? sharedTex.brushedNormal : sharedTex.polymerNormal,
-      normalScale: new THREE.Vector2(0.48, 0.48),
-      roughness: isWood ? 0.68 : 0.78,
-      metalness: isWood ? 0.1 : 0.26,
-      envMapIntensity: 1.12,
+      normalScale: new THREE.Vector2(0.26, 0.26),
+      roughnessMap: isWood ? undefined : sharedTex.polymerRough,
+      roughness: isWood ? 0.66 : 0.84,
+      metalness: isWood ? 0.1 : 0.2,
+      envMapIntensity: 1.02,
     }),
   );
 
@@ -155,35 +156,37 @@ export function buildWeaponViewmodel(
     new THREE.MeshStandardMaterial({
       color: new THREE.Color('#2c323c'),
       normalMap: sharedTex.brushedNormal,
-      normalScale: new THREE.Vector2(0.46, 0.46),
+      normalScale: new THREE.Vector2(0.52, 0.52),
       roughnessMap: sharedTex.brushedRough,
-      roughness: 0.36,
-      metalness: 0.92,
-      envMapIntensity: 1.78,
+      roughness: 0.3,
+      metalness: 0.93,
+      envMapIntensity: 1.88,
     }),
   );
 
-  // Bright Machined Steel (Bolt Carrier, Ejection Port Steel, Turret Accents, Match Flutes)
+  // Bright Machined Steel (Bolt Carrier, Ejection Port Steel, Receiver Pins, Edge Wear)
   const steelMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#8e98a6'),
+      color: new THREE.Color('#96a0ae'),
       normalMap: sharedTex.brushedNormal,
-      normalScale: new THREE.Vector2(0.28, 0.28),
-      roughness: 0.22,
-      metalness: 0.95,
-      envMapIntensity: 1.9,
+      normalScale: new THREE.Vector2(0.32, 0.32),
+      roughnessMap: sharedTex.brushedRough,
+      roughness: 0.2,
+      metalness: 0.96,
+      envMapIntensity: 1.98,
     }),
   );
 
-  // Stippled Matte Tactical Polymer (Grips, Mags, Buttpad, Optic Housings)
+  // Stippled Matte Tactical Polymer / Rubberized Grip (High matte contrast against steel)
   const polymerMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#191e25'),
+      color: new THREE.Color('#181c22'),
       normalMap: sharedTex.polymerNormal,
-      normalScale: new THREE.Vector2(0.62, 0.62),
-      roughness: 0.84,
-      metalness: 0.16,
-      envMapIntensity: 0.92,
+      normalScale: new THREE.Vector2(0.72, 0.72),
+      roughnessMap: sharedTex.polymerRough,
+      roughness: 0.9,
+      metalness: 0.1,
+      envMapIntensity: 0.75,
     }),
   );
 
@@ -359,6 +362,37 @@ export function buildWeaponViewmodel(
       root.add(selector);
     }
 
+    // Machined Receiver Takedown Pins, Hex Screws & Edge-Wear Chamfer Seam (Both Flanks)
+    const pinGeo = trackGeo(new THREE.CylinderGeometry(0.0036, 0.0036, g.bodyWidth + 0.004, 8));
+    pinGeo.rotateZ(Math.PI / 2);
+    const pinCoords: [number, number][] = [
+      [-g.bodyHeight * 0.14, -g.bodyLength * 0.28],
+      [-g.bodyHeight * 0.14, g.bodyLength * 0.28],
+      [-g.bodyHeight * 0.3, g.bodyLength * 0.06],
+      [g.bodyHeight * 0.02, -g.bodyLength * 0.08],
+    ];
+    for (const [py, pz] of pinCoords) {
+      const pin = new THREE.Mesh(pinGeo, steelMat);
+      pin.position.set(0, py, pz);
+      root.add(pin);
+    }
+    // Crisp recessed upper/lower receiver split seam + subtle brushed edge-wear bevel strip
+    const splitSeam = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(g.bodyWidth + 0.0022, 0.0026, g.bodyLength * 0.92)),
+      cavityMat,
+    );
+    splitSeam.position.set(0, -g.bodyHeight * 0.02, 0.004);
+    root.add(splitSeam);
+
+    if (!isPistol) {
+      const edgeWearGeo = trackGeo(new THREE.BoxGeometry(0.0024, 0.0024, g.bodyLength * 0.86));
+      for (const side of [-1, 1]) {
+        const edge = new THREE.Mesh(edgeWearGeo, steelMat);
+        edge.position.set(side * (g.bodyWidth * 0.5 - 0.001), g.bodyHeight * 0.47, 0);
+        root.add(edge);
+      }
+    }
+
     // LMG Hinged Feed-Tray Cover + Brass Cartridge Belt Feed
     if (isLMG) {
       const feedTray = new THREE.Mesh(
@@ -429,20 +463,29 @@ export function buildWeaponViewmodel(
     railBase.position.set(0, railY, railCenterZ);
     root.add(railBase);
 
-    // Instanced Picatinny rail teeth lugs along top rail (single draw call!)
+    // Instanced Picatinny rail teeth lugs + recessed dark cross-grooves (2 draw calls total!)
     const toothPitch = 0.016;
     const toothCount = Math.min(42, Math.max(8, Math.floor(totalRailLen / toothPitch)));
-    const toothGeo = trackGeo(new THREE.BoxGeometry(g.bodyWidth * 0.56, 0.0065, 0.008));
+    const toothGeo = trackGeo(new THREE.BoxGeometry(g.bodyWidth * 0.56, 0.0068, 0.0085));
+    const grooveGeo = trackGeo(new THREE.BoxGeometry(g.bodyWidth * 0.58, 0.0038, 0.006));
     const teethInst = new THREE.InstancedMesh(toothGeo, gunmetalMat, toothCount);
+    const grooveInst = new THREE.InstancedMesh(grooveGeo, cavityMat, toothCount);
     const dummy = new THREE.Object3D();
     const startZ = railCenterZ + totalRailLen * 0.5 - 0.012;
     for (let i = 0; i < toothCount; i++) {
-      dummy.position.set(0, railY + 0.007, startZ - i * toothPitch);
+      const tz = startZ - i * toothPitch;
+      dummy.position.set(0, railY + 0.007, tz);
       dummy.updateMatrix();
       teethInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(0, railY + 0.0046, tz - toothPitch * 0.5);
+      dummy.updateMatrix();
+      grooveInst.setMatrixAt(i, dummy.matrix);
     }
     teethInst.instanceMatrix.needsUpdate = true;
+    grooveInst.instanceMatrix.needsUpdate = true;
     root.add(teethInst);
+    root.add(grooveInst);
   }
 
   // =========================================================================
