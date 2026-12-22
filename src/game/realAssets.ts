@@ -735,16 +735,26 @@ function ensureTriplanarUvsAndSmoothNormals(srcGeom: THREE.BufferGeometry): THRE
   return geom;
 }
 
+export interface WeaponGlbSockets {
+  muzzle?: THREE.Vector3;
+  eject?: THREE.Vector3;
+  sightRail?: THREE.Vector3;
+  rightHandIK?: THREE.Vector3;
+  leftHandIK?: THREE.Vector3;
+}
+
 /**
  * Instantiates a sculpted 3D weapon GLB normalized to targetLength along -Z (camera forward),
- * upright (top rail +Y, magazine/grip -Y), with welded smooth normals & Mastery camo support.
+ * upright (top rail +Y, magazine/grip -Y), with welded smooth normals, Mastery camo support,
+ * and exact embedded glTF attachment sockets (MuzzleSocket, EjectSocket, SightRailSocket,
+ * RightHandIK, LeftHandIK) when present.
  */
 export function createFittedWeaponModelInstance(
   tpl: LoadedPropTemplate,
   targetLength: number,
   camoHex?: string,
   camoId?: CamoId,
-): { group: THREE.Group; dispose: () => void } {
+): { group: THREE.Group; sockets: WeaponGlbSockets; dispose: () => void } {
   const wrapper = new THREE.Group();
   const uprightPivot = new THREE.Group();
   const orientPivot = new THREE.Group();
@@ -758,9 +768,8 @@ export function createFittedWeaponModelInstance(
   clone.position.set(-tpl.center.x * s, -tpl.center.y * s, -tpl.center.z * s);
   orientPivot.add(clone);
 
-  // TripoSR exports weapon length along +Y and magazine/grip along +Z.
-  // 1) Inner orientPivot: rotX(-90 deg) points barrel straight forward along -Z.
-  // 2) Outer uprightPivot: rotZ(180 deg) flips magazine & pistol grip straight DOWN (-Y) and top rail UP (+Y)!
+  // Legacy TripoSR GLBs export weapon length along +Y and magazine/grip along +Z.
+  // Upgraded AAA GLBs are pre-oriented along -Z forward / +Y up, so neither branch triggers.
   if (tpl.size.y > tpl.size.z * 1.35 && tpl.size.y > tpl.size.x * 1.35) {
     orientPivot.rotation.x = -Math.PI / 2;
     uprightPivot.rotation.z = Math.PI;
@@ -776,15 +785,22 @@ export function createFittedWeaponModelInstance(
       const mesh = obj as THREE.Mesh;
       mesh.castShadow = false;
       mesh.receiveShadow = false;
-      const smoothGeom = ensureTriplanarUvsAndSmoothNormals(mesh.geometry);
-      mesh.geometry = smoothGeom;
-      ownedGeometries.push(smoothGeom);
+
+      // Reuse pre-baked welded smooth normals & triplanar UVs when present for instant 60 FPS mounting
+      const hasBakedNormals = Boolean(mesh.geometry.getAttribute('normal'));
+      const hasBakedUvs = Boolean(mesh.geometry.getAttribute('uv'));
+      const hasRawVertexColors = Boolean(mesh.geometry.getAttribute('color'));
+      if (!hasBakedNormals || !hasBakedUvs || hasRawVertexColors) {
+        const smoothGeom = ensureTriplanarUvsAndSmoothNormals(mesh.geometry);
+        mesh.geometry = smoothGeom;
+        ownedGeometries.push(smoothGeom);
+      }
 
       const srcMat = mesh.material;
       const mat =
         srcMat && !Array.isArray(srcMat) && srcMat instanceof THREE.MeshStandardMaterial
           ? srcMat.clone()
-          : new THREE.MeshStandardMaterial({ color: 0x3a424e, metalness: 0.68, roughness: 0.34 });
+          : new THREE.MeshStandardMaterial({ color: 0x3a424e, metalness: 0.72, roughness: 0.28 });
       applyCamoFinishToMaterial(mat, camoId, camoHex, true);
       mesh.material = mat;
       ownedMaterials.push(mat);
@@ -792,8 +808,25 @@ export function createFittedWeaponModelInstance(
   });
 
   wrapper.add(uprightPivot);
+  wrapper.updateMatrixWorld(true);
+
+  const sockets: WeaponGlbSockets = {};
+  const extractSocket = (nodeName: string): THREE.Vector3 | undefined => {
+    const node = clone.getObjectByName(nodeName);
+    if (!node) return undefined;
+    const worldPos = new THREE.Vector3();
+    node.getWorldPosition(worldPos);
+    return wrapper.worldToLocal(worldPos);
+  };
+  sockets.muzzle = extractSocket('MuzzleSocket');
+  sockets.eject = extractSocket('EjectSocket');
+  sockets.sightRail = extractSocket('SightRailSocket');
+  sockets.rightHandIK = extractSocket('RightHandIK');
+  sockets.leftHandIK = extractSocket('LeftHandIK');
+
   return {
     group: wrapper,
+    sockets,
     dispose: () => {
       ownedMaterials.forEach((m) => m.dispose());
       ownedGeometries.forEach((g) => g.dispose());

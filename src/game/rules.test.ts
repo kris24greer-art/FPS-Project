@@ -550,3 +550,23 @@ test('computeMatchMvp selects Top Killer, Highest Accuracy, and Longest Killstre
   assert.match(mvp.longestStreak?.valueLabel ?? '', /9/);
 });
 
+test('Ironbox (Shipment) maintains exact 34m x 34m square layout with double-stacked NW/SE center containers and unobstructed spawns', () => {
+  const layout = getMapLayout('ironbox');
+  assert.equal(layout.preset.bounds.maxX - layout.preset.bounds.minX, 34);
+  assert.equal(layout.preset.bounds.maxZ - layout.preset.bounds.minZ, 34);
+
+  const upperContainers = layout.colliders.filter((c) => c.y >= 3.0 && c.material.startsWith('container_'));
+  assert.equal(upperContainers.length, 2, 'NW and SE inner containers must be double-stacked');
+
+  for (const sp of layout.spawns) {
+    const resolved = resolveCylinderCollisions(
+      { x: sp.x, y: sp.y, z: sp.z },
+      0.38,
+      1.74,
+      layout.colliders,
+      layout.preset.bounds,
+    );
+    const shift = Math.hypot(resolved.x - sp.x, resolved.z - sp.z);
+    assert.ok(shift < 0.05, `Ironbox spawn (${sp.x}, ${sp.z}) overlaps collider by ${shift.toFixed(3)}m`);
+  }
+});

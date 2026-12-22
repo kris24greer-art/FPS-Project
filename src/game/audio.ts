@@ -1058,18 +1058,22 @@ export class TacticalAudioEngine {
     boom.start(now);
     boom.stop(now + 1.4);
 
-    // 3. Chest-rattling sub-bass shockwave punch (110Hz -> 22Hz)
-    const sub = ctx.createOscillator();
-    sub.type = 'sine';
-    sub.frequency.setValueAtTime(110, now);
-    sub.frequency.exponentialRampToValueAtTime(22, now + 0.58);
+    // 3. Chest-rattling sub-bass air-pressure shockwave (pure low-passed noise — zero synthetic oscillator tone)
+    const subNoise = ctx.createBufferSource();
+    subNoise.buffer = this.noiseBuffer;
+    const subLp = ctx.createBiquadFilter();
+    subLp.type = 'lowpass';
+    subLp.frequency.setValueAtTime(115, now);
+    subLp.frequency.exponentialRampToValueAtTime(28, now + 0.58);
+    subLp.Q.value = 1.1;
     const sg = ctx.createGain();
-    sg.gain.setValueAtTime(vol * 0.9, now);
+    sg.gain.setValueAtTime(vol * 1.15, now);
     sg.gain.exponentialRampToValueAtTime(0.001, now + 0.64);
-    sub.connect(sg);
+    subNoise.connect(subLp);
+    subLp.connect(sg);
     sg.connect(airFilter);
-    sub.start(now);
-    sub.stop(now + 0.68);
+    subNoise.start(now, Math.random() * 0.35);
+    subNoise.stop(now + 0.68);
 
     // 4. Scattered shrapnel / gravel debris crackles after blast (only audible within 24m)
     if (distance < 24) {
