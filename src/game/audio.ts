@@ -1,4 +1,4 @@
-import { AudioMixPreset, GameSettings, WeaponClass } from '../types/game';
+import { AudioMixPreset, GameSettings, KillstreakId, MedalId, WeaponClass } from '../types/game';
 import { getAudioAssetUrls, hasAudioAsset } from '../utils/assetManifest';
 
 export type AnnouncerCalloutKey =
@@ -84,6 +84,7 @@ export class TacticalAudioEngine {
   private menuPulseStep = 0;
 
   private outputDeviceId = '';
+  private lastShellBounceMs = 0;
 
   public async listAudioOutputDevices(): Promise<{ deviceId: string; label: string }[]> {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) {
@@ -715,49 +716,258 @@ export class TacticalAudioEngine {
     }
   }
 
-  public playReload(stage: 'out' | 'in' | 'bolt'): void {
+  public playReload(stage: 'release' | 'out' | 'in' | 'bolt'): void {
     if (!this.hasAudibleBus('sfx')) return;
     const ctx = this.ensureGraph();
     if (!ctx || !this.sfxBus) return;
     const now = ctx.currentTime;
 
-    const osc = ctx.createOscillator();
-    osc.type = 'triangle';
-    const startHz = stage === 'out' ? 520 : stage === 'in' ? 380 : 940;
-    const endHz = stage === 'out' ? 280 : stage === 'in' ? 680 : 480;
-    osc.frequency.setValueAtTime(startHz, now);
-    osc.frequency.exponentialRampToValueAtTime(endHz, now + 0.065);
+    const addClick = (at: number, f0: number, f1: number, dur: number, vol: number, wave: OscillatorType = 'triangle') => {
+      const osc = ctx.createOscillator();
+      osc.type = wave;
+      osc.frequency.setValueAtTime(f0, at);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(40, f1), at + dur);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, at);
+      g.gain.linearRampToValueAtTime(vol, at + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0008, at + dur);
+      osc.connect(g);
+      g.connect(this.sfxBus!);
+      osc.start(at);
+      osc.stop(at + dur + 0.01);
+    };
 
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.34, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+    const addFriction = (at: number, f0: number, f1: number, dur: number, vol: number, q = 2.4) => {
+      if (!this.noiseBuffer) return;
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(f0, at);
+      bp.frequency.exponentialRampToValueAtTime(Math.max(120, f1), at + dur);
+      bp.Q.value = q;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, at);
+      g.gain.linearRampToValueAtTime(vol, at + Math.min(0.015, dur * 0.3));
+      g.gain.exponentialRampToValueAtTime(0.0008, at + dur);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(this.sfxBus!);
+      src.start(at);
+      src.stop(at + dur + 0.015);
+    };
 
-    osc.connect(g);
-    g.connect(this.sfxBus);
-    osc.start(now);
-    osc.stop(now + 0.08);
+    if (stage === 'release') {
+      // Crisp mag-release button click + spring latch tick
+      addClick(now, 2400, 1150, 0.028, 0.28, 'square');
+      addFriction(now + 0.005, 3200, 1800, 0.032, 0.16, 4.0);
+    } else if (stage === 'out') {
+      // Hollow magazine slide out of receiver well
+      addFriction(now, 1450, 620, 0.11, 0.28, 2.2);
+      addClick(now + 0.012, 540, 290, 0.065, 0.24, 'triangle');
+      addClick(now + 0.075, 920, 480, 0.03, 0.16, 'sine');
+    } else if (stage === 'in') {
+      // Magazine slide in + firm palm slap thud + crisp locking click
+      addFriction(now, 720, 1650, 0.085, 0.25, 2.0);
+      addClick(now + 0.048, 210, 72, 0.075, 0.42, 'triangle');
+      addClick(now + 0.056, 1750, 880, 0.034, 0.3, 'square');
+      addFriction(now + 0.05, 2600, 1400, 0.04, 0.2, 3.0);
+    } else {
+      // Bolt / slide rack: metallic pull back then crisp forward lock
+      addFriction(now, 2100, 3100, 0.068, 0.28, 2.8);
+      addClick(now + 0.015, 1320, 740, 0.042, 0.24, 'sawtooth');
+      addFriction(now + 0.092, 3400, 1500, 0.06, 0.32, 2.6);
+      addClick(now + 0.1, 1850, 620, 0.048, 0.34, 'triangle');
+      addClick(now + 0.105, 340, 120, 0.055, 0.28, 'triangle');
+    }
   }
 
-  public playShellBounce(): void {
+  public playShellBounce(surface: 'concrete' | 'metal' | 'dirt' = 'concrete', distance = 1.2): void {
     if (!this.hasAudibleBus('sfx')) return;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs - this.lastShellBounceMs < 34) return;
+    this.lastShellBounceMs = nowMs;
+
     const ctx = this.ensureGraph();
     if (!ctx || !this.sfxBus) return;
     const now = ctx.currentTime;
 
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    const base = 3600 + Math.random() * 900;
-    osc.frequency.setValueAtTime(base, now);
-    osc.frequency.exponentialRampToValueAtTime(base * 0.72, now + 0.035);
+    const atten = Math.max(0.15, 1 / (1 + distance * 0.25));
+    const surfaceMult = surface === 'metal' ? 1.18 : surface === 'dirt' ? 0.55 : 0.95;
+    const baseGain = 0.072 * atten * surfaceMult;
 
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.09, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+    // Realistic brass casing metallic partials (inharmonic ring)
+    const jitter = 0.92 + Math.random() * 0.18;
+    const partials =
+      surface === 'metal'
+        ? [4600, 7150, 9850]
+        : surface === 'dirt'
+        ? [2850, 4420]
+        : [3950, 6320, 8640];
 
-    osc.connect(g);
-    g.connect(this.sfxBus);
-    osc.start(now);
-    osc.stop(now + 0.045);
+    partials.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      const f = freq * jitter;
+      const decay = idx === 0 ? 0.052 : idx === 1 ? 0.036 : 0.022;
+      osc.frequency.setValueAtTime(f, now);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.94, now + decay);
+
+      const g = ctx.createGain();
+      const partialVol = baseGain * (idx === 0 ? 1.0 : idx === 1 ? 0.62 : 0.34);
+      g.gain.setValueAtTime(0.0005, now);
+      g.gain.linearRampToValueAtTime(partialVol, now + 0.0025);
+      g.gain.exponentialRampToValueAtTime(0.0004, now + decay);
+
+      osc.connect(g);
+      g.connect(this.sfxBus!);
+      osc.start(now);
+      osc.stop(now + decay + 0.008);
+    });
+  }
+
+  public playJetFlyover(): void {
+    if (!this.hasAudibleBus('sfx')) return;
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.noiseBuffer || !this.sfxBus) return;
+    const now = ctx.currentTime;
+    const dur = 2.35;
+
+    // 1. Afterburner jet roar with Doppler bandpass sweep
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    src.loop = true;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(360, now);
+    bp.frequency.exponentialRampToValueAtTime(1650, now + 1.05);
+    bp.frequency.exponentialRampToValueAtTime(240, now + dur);
+    bp.Q.value = 1.15;
+
+    const roarGain = ctx.createGain();
+    roarGain.gain.setValueAtTime(0.001, now);
+    roarGain.gain.exponentialRampToValueAtTime(0.68, now + 0.95);
+    roarGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    src.connect(bp);
+    bp.connect(roarGain);
+    roarGain.connect(this.sfxBus);
+    src.start(now);
+    src.stop(now + dur + 0.05);
+
+    // 2. Low supersonic rumble body
+    const sub = ctx.createOscillator();
+    sub.type = 'sawtooth';
+    sub.frequency.setValueAtTime(92, now);
+    sub.frequency.exponentialRampToValueAtTime(132, now + 1.0);
+    sub.frequency.exponentialRampToValueAtTime(52, now + dur);
+
+    const subLp = ctx.createBiquadFilter();
+    subLp.type = 'lowpass';
+    subLp.frequency.setValueAtTime(220, now);
+
+    const subGain = ctx.createGain();
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.linearRampToValueAtTime(0.28, now + 0.95);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    sub.connect(subLp);
+    subLp.connect(subGain);
+    subGain.connect(this.sfxBus);
+    sub.start(now);
+    sub.stop(now + dur + 0.05);
+
+    // 3. High turbine compressor whine Doppler pitch-drop
+    const whine = ctx.createOscillator();
+    whine.type = 'sine';
+    whine.frequency.setValueAtTime(1850, now);
+    whine.frequency.exponentialRampToValueAtTime(2280, now + 0.92);
+    whine.frequency.exponentialRampToValueAtTime(760, now + dur);
+
+    const wg = ctx.createGain();
+    wg.gain.setValueAtTime(0.001, now);
+    wg.gain.linearRampToValueAtTime(0.09, now + 0.92);
+    wg.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+
+    whine.connect(wg);
+    wg.connect(this.sfxBus);
+    whine.start(now);
+    whine.stop(now + dur + 0.05);
+  }
+
+  public playKillstreakActivated(kind: KillstreakId): void {
+    if (!this.hasAudibleBus('announcer')) return;
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.announcerBus) return;
+    const now = ctx.currentTime;
+    const bus = this.announcerBus;
+
+    this.playRadioSquelch(ctx, bus, now, 0.14);
+
+    const notes =
+      kind === 'uav'
+        ? [880, 1318.5, 1760]
+        : kind === 'counter_uav'
+        ? [660, 523.25, 987.77]
+        : [523.25, 659.25, 783.99, 1046.5];
+
+    notes.forEach((hz, idx) => {
+      const t0 = now + 0.03 + idx * 0.065;
+      const osc = ctx.createOscillator();
+      osc.type = kind === 'counter_uav' ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(hz, t0);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(0.24, t0 + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.22);
+
+      osc.connect(g);
+      g.connect(bus);
+      osc.start(t0);
+      osc.stop(t0 + 0.24);
+    });
+
+    if (kind === 'airstrike') {
+      this.playJetFlyover();
+    }
+  }
+
+  public playMedalStinger(medal: MedalId): void {
+    if (!this.hasAudibleBus('ui')) return;
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.uiBus) return;
+    const now = ctx.currentTime;
+    const bus = this.uiBus;
+
+    const patterns: Record<MedalId, number[]> = {
+      headshot: [1318.5, 1975.5],
+      double_kill: [659.25, 880, 1174.66],
+      triple_kill: [659.25, 880, 1174.66, 1567.98],
+      bloodthirsty: [587.33, 880, 1174.66, 1760],
+      one_shot: [1046.5, 1567.98],
+      longshot: [783.99, 1174.66, 1567.98],
+      revenge: [523.25, 783.99, 1046.5],
+    };
+
+    const notes = patterns[medal] ?? [880, 1318.5];
+    notes.forEach((hz, idx) => {
+      const t0 = now + idx * 0.048;
+      const osc = ctx.createOscillator();
+      osc.type = medal === 'bloodthirsty' || medal === 'triple_kill' ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(hz, t0);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(0.18, t0 + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.18);
+
+      osc.connect(g);
+      g.connect(bus);
+      osc.start(t0);
+      osc.stop(t0 + 0.2);
+    });
   }
 
   public playMeleeSwing(hit = false): void {

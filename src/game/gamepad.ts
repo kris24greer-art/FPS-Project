@@ -37,6 +37,8 @@ export interface GamepadActionState {
   meleePressed: boolean;
   pausePressed: boolean;
   scoreboardHeld: boolean;
+  dpadLeftHeld: boolean;
+  dpadRightPressed: boolean;
 }
 
 export interface AimAssistTarget {
@@ -391,6 +393,8 @@ function createDisconnectedState(): GamepadActionState {
     meleePressed: false,
     pausePressed: false,
     scoreboardHeld: false,
+    dpadLeftHeld: false,
+    dpadRightPressed: false,
   };
 }
 
@@ -609,6 +613,8 @@ export class GamepadManager {
       meleePressed: isPressed(map.melee),
       pausePressed: isPressed(map.pause),
       scoreboardHeld: isHeld(map.scoreboard),
+      dpadLeftHeld: isHeld(14),
+      dpadRightPressed: isPressed(15),
     };
 
     for (let i = 0; i < this.prevButtons.length; i++) {
@@ -639,7 +645,9 @@ export class GamepadManager {
       state.sprintHeld ||
       state.meleePressed ||
       state.pausePressed ||
-      state.scoreboardHeld
+      state.scoreboardHeld ||
+      state.dpadLeftHeld ||
+      state.dpadRightPressed
     );
   }
 

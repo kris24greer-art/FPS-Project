@@ -1,10 +1,13 @@
-import { GAME_MODE_MAP } from '../data/weapons';
+import { GAME_MODE_MAP, WEAPON_BY_ID } from '../data/weapons';
 import {
   BombState,
   GameModeId,
+  KillstreakId,
+  LobbyPlayer,
   MapBoxCollider,
   MapSpawnPoint,
   MapZoneDef,
+  MatchMvpSummary,
   TeamId,
   Vec3,
   WeaponDef,
@@ -33,6 +36,115 @@ export function computeShotDamage(
   }
   const mult = isHeadshot ? weapon.headshotMult : 1.0;
   return Math.max(1, Math.round(weapon.damage * falloff * mult));
+}
+
+/**
+ * Computes bullet damage respecting Private Match custom rules (e.g. Headshots-Only).
+ */
+export function computeCustomShotDamage(
+  weapon: WeaponDef,
+  distanceMeters: number,
+  isHeadshot: boolean,
+  rangeMult = 1.0,
+  headshotsOnly = false,
+): number {
+  if (headshotsOnly && !isHeadshot) {
+    return 0;
+  }
+  return computeShotDamage(weapon, distanceMeters, isHeadshot, rangeMult);
+}
+
+export const KILLSTREAK_THRESHOLDS: Record<KillstreakId, number> = {
+  uav: 3,
+  counter_uav: 5,
+  airstrike: 7,
+};
+
+/**
+ * Evaluates which 3-tier killstreaks unlock when moving from prevStreak to nextStreak.
+ */
+export function evaluateKillstreakUnlocks(prevStreak: number, nextStreak: number): KillstreakId[] {
+  const unlocked: KillstreakId[] = [];
+  if (nextStreak <= prevStreak) return unlocked;
+  if (prevStreak < KILLSTREAK_THRESHOLDS.uav && nextStreak >= KILLSTREAK_THRESHOLDS.uav) {
+    unlocked.push('uav');
+  }
+  if (prevStreak < KILLSTREAK_THRESHOLDS.counter_uav && nextStreak >= KILLSTREAK_THRESHOLDS.counter_uav) {
+    unlocked.push('counter_uav');
+  }
+  if (prevStreak < KILLSTREAK_THRESHOLDS.airstrike && nextStreak >= KILLSTREAK_THRESHOLDS.airstrike) {
+    unlocked.push('airstrike');
+  }
+  return unlocked;
+}
+
+/**
+ * Computes Post-Match MVP Showcase cards: Top Killer, Highest Accuracy, Longest Killstreak.
+ */
+export function computeMatchMvp(players: LobbyPlayer[]): MatchMvpSummary {
+  if (players.length === 0) {
+    return { topKiller: null, highestAccuracy: null, longestStreak: null };
+  }
+
+  const byKills = [...players].sort((a, b) => b.kills - a.kills || b.score - a.score || a.deaths - b.deaths);
+  const topK = byKills[0];
+  const topKiller = topK
+    ? {
+        playerId: topK.id,
+        playerName: topK.name,
+        team: topK.team,
+        valueLabel: `${topK.kills} KILLS`,
+        detail: `${WEAPON_BY_ID[topK.weaponId]?.name ?? topK.weaponId} · ${topK.score} PTS`,
+        prestige: topK.prestige,
+        level: topK.level,
+      }
+    : null;
+
+  // Highest Accuracy (prefer players who fired at least 5 shots, otherwise fallback to highest shotsHit ratio)
+  const accuracyRanked = [...players]
+    .map((p) => {
+      const fired = Math.max(0, p.shotsFired ?? 0);
+      const hit = Math.max(0, p.shotsHit ?? 0);
+      const pct = fired > 0 ? Math.min(100, Math.round((hit / fired) * 100)) : 0;
+      return { p, fired, hit, pct };
+    })
+    .sort((a, b) => {
+      const aQual = a.fired >= 5 ? 1 : 0;
+      const bQual = b.fired >= 5 ? 1 : 0;
+      if (aQual !== bQual) return bQual - aQual;
+      return b.pct - a.pct || b.hit - a.hit || b.p.kills - a.p.kills;
+    });
+  const topAcc = accuracyRanked[0];
+  const highestAccuracy = topAcc
+    ? {
+        playerId: topAcc.p.id,
+        playerName: topAcc.p.name,
+        team: topAcc.p.team,
+        valueLabel: `${topAcc.pct}% ACC`,
+        detail: `${topAcc.hit}/${topAcc.fired} HITS · ${topAcc.p.headshots ?? 0} HS`,
+        prestige: topAcc.p.prestige,
+        level: topAcc.p.level,
+      }
+    : null;
+
+  const byStreak = [...players].sort(
+    (a, b) => (b.bestStreak ?? 0) - (a.bestStreak ?? 0) || b.kills - a.kills || b.score - a.score,
+  );
+  const topStr = byStreak[0];
+  const streakVal = topStr ? Math.max(topStr.bestStreak ?? 0, topStr.kills > 0 ? 1 : 0) : 0;
+  const longestStreak = topStr
+    ? {
+        playerId: topStr.id,
+        playerName: topStr.name,
+        team: topStr.team,
+        valueLabel: `${streakVal} STREAK`,
+        detail: `${topStr.kills}K / ${topStr.deaths}D · ${(topStr.kills / Math.max(1, topStr.deaths)).toFixed(2)} K/D`,
+        prestige: topStr.prestige,
+        level: topStr.level,
+      }
+    : null;
+
+  return { topKiller, highestAccuracy, longestStreak };
 }
 
 /**

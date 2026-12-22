@@ -5,6 +5,7 @@ import { GameHUD } from './components/GameHUD';
 import { LobbyView } from './components/LobbyView';
 import { MainMenu } from './components/MainMenu';
 import { SettingsModal } from './components/SettingsModal';
+import { MAP_REGISTRY } from './data/maps';
 import { DEFAULT_LOADOUTS } from './data/weapons';
 import { soundEngine } from './game/audio';
 import { CareerMatchEvent, MatchCareerDelta, VanguardFPSEngine } from './game/engine';
@@ -17,11 +18,13 @@ import {
   CareerProfile,
   GameModeId,
   GameSettings,
+  HealthPreset,
   HudSnapshot,
   LoadoutSlot,
   LobbyPlayer,
   MatchXpBreakdown,
   TeamId,
+  TouchControlState,
 } from './types/game';
 import { loadAssetManifest } from './utils/assetManifest';
 import {
@@ -59,6 +62,8 @@ export default function App() {
   const [selectedModeId, setSelectedModeId] = useState<GameModeId>('tdm');
   const [customScoreLimit, setCustomScoreLimit] = useState<number | null>(null);
   const [customTimeLimitMin, setCustomTimeLimitMin] = useState<number | null>(null);
+  const [healthPreset, setHealthPreset] = useState<HealthPreset>(100);
+  const [headshotsOnly, setHeadshotsOnly] = useState<boolean>(false);
   const [botCount, setBotCount] = useState<number>(6);
   const [localTeam, setLocalTeam] = useState<TeamId>('alpha');
   const [isMuted, setIsMuted] = useState<boolean>(() => settings.muteAll);
@@ -90,6 +95,8 @@ export default function App() {
     selectedModeId,
     customScoreLimit,
     customTimeLimitMin,
+    healthPreset,
+    headshotsOnly,
     botCount,
     botDifficulty,
     localTeam,
@@ -103,6 +110,8 @@ export default function App() {
     selectedModeId,
     customScoreLimit,
     customTimeLimitMin,
+    healthPreset,
+    headshotsOnly,
     botCount,
     botDifficulty,
     localTeam,
@@ -149,13 +158,22 @@ export default function App() {
   }, [screen]);
 
   const deployMatch = useCallback(
-    (override?: { mapId?: string; modeId?: GameModeId; botCount?: number; botDifficulty?: BotDifficulty }) => {
+    (override?: {
+      mapId?: string;
+      modeId?: GameModeId;
+      botCount?: number;
+      botDifficulty?: BotDifficulty;
+      healthPreset?: HealthPreset;
+      headshotsOnly?: boolean;
+    }) => {
       const st = latestStateRef.current;
       const curProfile = profileRef.current;
       const mapId = override?.mapId ?? st.selectedMapId;
       const modeId = override?.modeId ?? st.selectedModeId;
       const bots = override?.botCount ?? st.botCount;
       const difficulty = override?.botDifficulty ?? st.botDifficulty;
+      const hpPreset = override?.healthPreset ?? st.healthPreset;
+      const hsOnly = override?.headshotsOnly ?? st.headshotsOnly;
       const activeLoadout = st.loadouts[st.activeLoadoutIndex] ?? st.loadouts[0];
 
       // Record match start rank/XP for post-match XP summary fill bar
@@ -182,6 +200,8 @@ export default function App() {
         botDifficulty: difficulty,
         customScoreLimit: st.customScoreLimit ?? undefined,
         customTimeLimitSec: st.customTimeLimitMin ? st.customTimeLimitMin * 60 : undefined,
+        healthPreset: hpPreset,
+        headshotsOnly: hsOnly,
         localTeam: st.localTeam,
         localName: st.callsign || 'OPERATOR',
         loadout: activeLoadout,
@@ -298,6 +318,8 @@ export default function App() {
         setSelectedMapId(sync.mapId);
         setSelectedModeId(sync.modeId);
         setBotCount(sync.botCount);
+        if (sync.healthPreset) setHealthPreset(sync.healthPreset);
+        if (sync.headshotsOnly !== undefined) setHeadshotsOnly(sync.headshotsOnly);
         if (sync.botDifficulty) {
           setSettings((prev) => {
             const next = { ...prev, botDifficulty: sync.botDifficulty! };
@@ -316,6 +338,8 @@ export default function App() {
           modeId: cfg.modeId,
           botCount: cfg.botCount,
           botDifficulty: cfg.botDifficulty,
+          healthPreset: cfg.healthPreset,
+          headshotsOnly: cfg.headshotsOnly,
         });
       },
       onRemoteState: (snap) => engineRef.current?.handleRemoteSnapshot(snap),
@@ -458,6 +482,8 @@ export default function App() {
       selectedModeId,
       botCount,
       botDifficulty,
+      healthPreset,
+      headshotsOnly,
     );
     setRoomCode(code);
     setScreen('lobby');
@@ -484,6 +510,16 @@ export default function App() {
     if (isHost) multiplayerNet.updateHostLobbyConfig({ modeId });
   };
 
+  const handleHealthPresetChange = (preset: HealthPreset) => {
+    setHealthPreset(preset);
+    if (isHost) multiplayerNet.updateHostLobbyConfig({ healthPreset: preset });
+  };
+
+  const handleHeadshotsOnlyChange = (next: boolean) => {
+    setHeadshotsOnly(next);
+    if (isHost) multiplayerNet.updateHostLobbyConfig({ headshotsOnly: next });
+  };
+
   const handleBotCountChange = (count: number) => {
     setBotCount(count);
     if (isHost) multiplayerNet.updateHostLobbyConfig({ botCount: count });
@@ -496,6 +532,31 @@ export default function App() {
     engineRef.current?.applySettings(nextSettings);
     if (isHost) multiplayerNet.updateHostLobbyConfig({ botDifficulty: difficulty });
   };
+
+  const handleNextMap = useCallback(() => {
+    const currentId = latestStateRef.current.selectedMapId;
+    const idx = MAP_REGISTRY.findIndex((m) => m.id === currentId);
+    const nextMap = MAP_REGISTRY[(idx >= 0 ? idx + 1 : 1) % MAP_REGISTRY.length];
+    if (!nextMap) return;
+    setSelectedMapId(nextMap.id);
+    if (isHost) multiplayerNet.updateHostLobbyConfig({ mapId: nextMap.id });
+    deployMatch({ mapId: nextMap.id });
+  }, [deployMatch, isHost]);
+
+  const handleTouchInput = useCallback((patch: Partial<TouchControlState>) => {
+    engineRef.current?.setTouchInput(patch);
+  }, []);
+
+  const handleTouchLook = useCallback((dx: number, dy: number) => {
+    engineRef.current?.applyTouchLookDelta(dx, dy);
+  }, []);
+
+  const handleTouchAction = useCallback(
+    (action: 'jump' | 'crouch' | 'reload' | 'swap' | 'killstreak' | 'inspect' | 'melee' | 'lethal' | 'tactical') => {
+      engineRef.current?.triggerTouchAction(action);
+    },
+    [],
+  );
 
   const handleSwitchTeam = (team: TeamId) => {
     setLocalTeam(team);
@@ -648,6 +709,8 @@ export default function App() {
           selectedModeId={selectedModeId}
           customScoreLimit={customScoreLimit}
           customTimeLimitMin={customTimeLimitMin}
+          healthPreset={healthPreset}
+          headshotsOnly={headshotsOnly}
           botCount={botCount}
           botDifficulty={botDifficulty}
           profile={profile}
@@ -658,6 +721,8 @@ export default function App() {
           onSelectMode={handleSelectMode}
           onCustomScoreLimitChange={setCustomScoreLimit}
           onCustomTimeLimitMinChange={setCustomTimeLimitMin}
+          onHealthPresetChange={handleHealthPresetChange}
+          onHeadshotsOnlyChange={handleHeadshotsOnlyChange}
           onBotCountChange={handleBotCountChange}
           onBotDifficultyChange={handleBotDifficultyChange}
           onSwitchTeam={handleSwitchTeam}
@@ -720,6 +785,7 @@ export default function App() {
           }}
           onResume={handleResume}
           onRestart={() => deployMatch()}
+          onNextMap={handleNextMap}
           onOpenSettings={() => {
             soundEngine.playUiClick();
             setSettingsOpen(true);
@@ -728,6 +794,15 @@ export default function App() {
           onSwitchLoadout={handleSelectLoadoutIndex}
           onExitToMenu={handleExitToMenu}
           onRequestLock={() => engineRef.current?.requestPointerLock()}
+          onTriggerKillstreak={() => {
+            engineRef.current?.triggerKillstreak();
+          }}
+          onInspectWeapon={() => {
+            engineRef.current?.startWeaponInspect();
+          }}
+          onTouchInput={handleTouchInput}
+          onTouchLook={handleTouchLook}
+          onTouchAction={handleTouchAction}
         />
       )}
 

@@ -1,8 +1,9 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { RotateCcw } from 'lucide-react';
+import { RotateCcw, Sparkles } from 'lucide-react';
 import { WeaponAttachments, WeaponDef } from '../types/game';
+import { updateAnimatedCamos } from '../game/realAssets';
 import { buildWeaponViewmodel, BuiltWeaponModel } from '../game/viewmodel';
 
 export interface WeaponPreview3DProps {
@@ -41,6 +42,7 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({
     model: BuiltWeaponModel | null;
     rotY: number;
     rotX: number;
+    isSoftwareWebGL: boolean;
     renderOnce: () => void;
   } | null>(null);
 
@@ -120,6 +122,16 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({
       renderer.render(scene, camera);
     };
 
+    let isSoftwareWebGL = false;
+    try {
+      const gl = renderer.getContext();
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      const rStr = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
+      isSoftwareWebGL = /swiftshader|llvmpipe|software/i.test(rStr);
+    } catch {
+      isSoftwareWebGL = false;
+    }
+
     sceneRef.current = {
       renderer,
       scene,
@@ -128,6 +140,7 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({
       model: null,
       rotY: DEFAULT_ROT_Y,
       rotX: DEFAULT_ROT_X,
+      isSoftwareWebGL,
       renderOnce,
     };
 
@@ -282,6 +295,37 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({
     attachments.camo,
   ]);
 
+  // Live 30 FPS animated camo turntable loop when dark_matter or dark_aether is active
+  const isAnimatedCamo =
+    attachments.camo === 'dark_matter' || attachments.camo === 'dark_aether';
+
+  useEffect(() => {
+    if (!isAnimatedCamo) return;
+    let rafId = 0;
+    let lastRenderTs = performance.now();
+    let cancelled = false;
+
+    const tick = (now: number) => {
+      if (cancelled) return;
+      rafId = requestAnimationFrame(tick);
+      const ctx = sceneRef.current;
+      if (!ctx || !ctx.model) return;
+      const minIntervalMs = ctx.isSoftwareWebGL ? 120 : 33.3; // 30 FPS hardware, gentle pacing on software GL
+      const elapsedMs = now - lastRenderTs;
+      if (elapsedMs < minIntervalMs) return;
+      const dt = Math.min(0.1, elapsedMs * 0.001);
+      lastRenderTs = now;
+      updateAnimatedCamos(dt);
+      ctx.renderOnce();
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
+  }, [isAnimatedCamo]);
+
   const handleResetView = () => {
     const ctx = sceneRef.current;
     if (!ctx) return;
@@ -316,6 +360,16 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({
         <div className="absolute top-2.5 left-3 flex items-center gap-1.5 px-2.5 py-1 rounded bg-amber-500/20 border border-amber-400/50 backdrop-blur-sm text-[11px] font-mono-num font-semibold text-amber-300 pointer-events-none select-none">
           <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
           PREVIEW{previewLabel ? `: ${previewLabel}` : ''}
+        </div>
+      )}
+
+      {isAnimatedCamo && (
+        <div
+          data-testid="armory-live-camo-badge"
+          className="absolute top-2.5 right-3 flex items-center gap-1.5 px-2 py-0.5 rounded bg-fuchsia-500/20 border border-fuchsia-400/50 text-[10px] font-mono-num font-bold uppercase tracking-wider text-fuchsia-200 pointer-events-none select-none"
+        >
+          <Sparkles className="w-3 h-3 text-fuchsia-300" />
+          Live Camo · 30 FPS
         </div>
       )}
 

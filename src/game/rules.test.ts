@@ -4,8 +4,12 @@ import { WEAPON_REGISTRY, computeEffectiveWeaponStats, DEFAULT_ATTACHMENTS } fro
 import { MAP_REGISTRY, getMapLayout } from '../data/maps';
 import { CareerProfile, WeaponDef } from '../types/game';
 import {
+  KILLSTREAK_THRESHOLDS,
+  computeCustomShotDamage,
+  computeMatchMvp,
   computeShotDamage,
   createInitialModeState,
+  evaluateKillstreakUnlocks,
   hasLineOfSight,
   rayHitActor,
   rayIntersectsBoxWithNormal,
@@ -459,6 +463,90 @@ test('TacticalAudioEngine respects muteAll and runs safely without AudioContext 
     audio.playLevelUpStinger();
     audio.playPrestigeFanfare();
     audio.playTestSound();
+    audio.playReload('release');
+    audio.playReload('out');
+    audio.playReload('in');
+    audio.playReload('bolt');
+    audio.playShellBounce('concrete', 1.2);
+    audio.playShellBounce('metal', 2.0);
+    audio.playJetFlyover();
+    audio.playKillstreakActivated('uav');
+    audio.playKillstreakActivated('counter_uav');
+    audio.playKillstreakActivated('airstrike');
+    audio.playMedalStinger('headshot');
+    audio.playMedalStinger('bloodthirsty');
     audio.setMenuMusicActive(false);
   });
 });
+
+test('Custom Headshots-Only rule zeroes body damage while preserving headshot damage', () => {
+  const vx4 = WEAPON_REGISTRY[0];
+  const normalBody = computeCustomShotDamage(vx4, 12, false, 1.0, false);
+  const hsOnlyBody = computeCustomShotDamage(vx4, 12, false, 1.0, true);
+  const hsOnlyHead = computeCustomShotDamage(vx4, 12, true, 1.0, true);
+  assert.ok(normalBody > 0);
+  assert.equal(hsOnlyBody, 0);
+  assert.ok(hsOnlyHead > normalBody);
+});
+
+test('Killstreak unlock thresholds trigger cleanly at 3 (UAV), 5 (Counter-UAV), and 7 (Airstrike)', () => {
+  assert.equal(KILLSTREAK_THRESHOLDS.uav, 3);
+  assert.equal(KILLSTREAK_THRESHOLDS.counter_uav, 5);
+  assert.equal(KILLSTREAK_THRESHOLDS.airstrike, 7);
+
+  assert.deepEqual(evaluateKillstreakUnlocks(2, 3), ['uav']);
+  assert.deepEqual(evaluateKillstreakUnlocks(4, 5), ['counter_uav']);
+  assert.deepEqual(evaluateKillstreakUnlocks(6, 7), ['airstrike']);
+  assert.deepEqual(evaluateKillstreakUnlocks(2, 7), ['uav', 'counter_uav', 'airstrike']);
+  assert.deepEqual(evaluateKillstreakUnlocks(7, 8), []);
+});
+
+test('computeMatchMvp selects Top Killer, Highest Accuracy, and Longest Killstreak accurately', () => {
+  const mvp = computeMatchMvp([
+    {
+      id: 'p1',
+      name: 'VanguardOne',
+      team: 'alpha',
+      isHost: true,
+      isBot: false,
+      ping: 0,
+      ready: true,
+      weaponId: 'ar_vx4',
+      kills: 24,
+      deaths: 8,
+      assists: 4,
+      score: 2650,
+      alive: true,
+      headshots: 9,
+      bestStreak: 6,
+      shotsFired: 120,
+      shotsHit: 48, // 40%
+    },
+    {
+      id: 'b1',
+      name: 'SniperBot',
+      team: 'bravo',
+      isHost: false,
+      isBot: true,
+      ping: 24,
+      ready: true,
+      weaponId: 'sr_l96',
+      kills: 15,
+      deaths: 6,
+      assists: 2,
+      score: 1700,
+      alive: true,
+      headshots: 10,
+      bestStreak: 9,
+      shotsFired: 20,
+      shotsHit: 14, // 70%
+    },
+  ]);
+
+  assert.equal(mvp.topKiller?.playerId, 'p1');
+  assert.equal(mvp.highestAccuracy?.playerId, 'b1');
+  assert.equal(mvp.longestStreak?.playerId, 'b1');
+  assert.match(mvp.highestAccuracy?.valueLabel ?? '', /70%/);
+  assert.match(mvp.longestStreak?.valueLabel ?? '', /9/);
+});
+

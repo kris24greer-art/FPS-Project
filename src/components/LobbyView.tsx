@@ -14,7 +14,15 @@ import {
 import { MAP_BY_ID, MAP_REGISTRY } from '../data/maps';
 import { GAME_MODES } from '../data/weapons';
 import { soundEngine } from '../game/audio';
-import { BotDifficulty, CareerProfile, GameModeId, LobbyPlayer, MapSize, TeamId } from '../types/game';
+import {
+  BotDifficulty,
+  CareerProfile,
+  GameModeId,
+  HealthPreset,
+  LobbyPlayer,
+  MapSize,
+  TeamId,
+} from '../types/game';
 import { PrestigeBadge } from './PrestigeEmblem';
 import { MapThumbnailSvg, VanguardEmblem } from './TitleEmblem';
 
@@ -37,6 +45,8 @@ interface LobbyViewProps {
   selectedModeId: GameModeId;
   customScoreLimit: number | null;
   customTimeLimitMin: number | null;
+  healthPreset: HealthPreset;
+  headshotsOnly: boolean;
   botCount: number;
   botDifficulty: BotDifficulty;
   profile: CareerProfile;
@@ -47,6 +57,8 @@ interface LobbyViewProps {
   onSelectMode: (modeId: GameModeId) => void;
   onCustomScoreLimitChange: (limit: number | null) => void;
   onCustomTimeLimitMinChange: (minutes: number | null) => void;
+  onHealthPresetChange: (preset: HealthPreset) => void;
+  onHeadshotsOnlyChange: (next: boolean) => void;
   onBotCountChange: (count: number) => void;
   onBotDifficultyChange: (difficulty: BotDifficulty) => void;
   onSwitchTeam: (team: TeamId) => void;
@@ -69,6 +81,8 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
   selectedModeId,
   customScoreLimit,
   customTimeLimitMin,
+  healthPreset,
+  headshotsOnly,
   botCount,
   botDifficulty,
   profile,
@@ -79,6 +93,8 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
   onSelectMode,
   onCustomScoreLimitChange,
   onCustomTimeLimitMinChange,
+  onHealthPresetChange,
+  onHeadshotsOnlyChange,
   onBotCountChange,
   onBotDifficultyChange,
   onSwitchTeam,
@@ -343,12 +359,15 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
 
             {/* Edit Game Mode Rules (Private Match Score/Kill Limit & Time Limit) */}
             <div className="mt-3 pt-2.5 border-t border-white/10 space-y-2">
-              <div className="flex items-center justify-between text-[11px]">
+              <div className="flex items-center justify-between text-[11px] gap-2">
                 <span className="font-semibold text-slate-300 uppercase tracking-wider">Edit Mode Rules</span>
-                <span className="text-amber-300 font-mono-num">
-                  {customScoreLimit ? (customScoreLimit >= 9999 ? 'Unlimited' : `${customScoreLimit} pts`) : 'Default'}
+                <span className="text-amber-300 font-mono-num truncate">
+                  {customScoreLimit ? (customScoreLimit >= 9999 ? '∞' : `${customScoreLimit} pts`) : 'Def'}
                   {' · '}
-                  {customTimeLimitMin ? `${customTimeLimitMin}m` : 'Default'}
+                  {customTimeLimitMin ? `${customTimeLimitMin}m` : 'Def'}
+                  {' · '}
+                  {healthPreset}HP
+                  {headshotsOnly ? ' · HS' : ''}
                 </span>
               </div>
               <div className="space-y-1.5">
@@ -421,6 +440,84 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                       </button>
                     );
                   })}
+                </div>
+
+                {/* Health Preset (30 Hardcore / 100 Core / 150 Tactical) */}
+                <div className="text-[10px] uppercase tracking-wider text-slate-400 pt-1.5">
+                  Health Preset
+                </div>
+                <div className="grid grid-cols-3 gap-1.5" data-testid="lobby-health-presets">
+                  {(
+                    [
+                      { val: 30 as HealthPreset, label: '30 Hardcore', sub: 'Lethal TTK' },
+                      { val: 100 as HealthPreset, label: '100 Core', sub: 'Standard' },
+                      { val: 150 as HealthPreset, label: '150 Tactical', sub: 'Armored' },
+                    ]
+                  ).map((opt) => {
+                    const active = healthPreset === opt.val;
+                    return (
+                      <button
+                        key={opt.val}
+                        type="button"
+                        disabled={!isHost}
+                        data-testid={`health-preset-${opt.val}`}
+                        onClick={() => {
+                          soundEngine.playUiClick();
+                          onHealthPresetChange(opt.val);
+                        }}
+                        className={`py-1.5 px-1.5 rounded border text-center transition-colors ${
+                          isHost ? 'cursor-pointer' : 'cursor-default opacity-75'
+                        } ${
+                          active
+                            ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                            : 'bg-[#121722] border-white/10 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        <div className="text-[10px] font-bold font-mono-num leading-tight">{opt.label}</div>
+                        <div className="text-[9px] text-slate-400 leading-tight mt-0.5">{opt.sub}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Headshots-Only Toggle */}
+                <div className="flex items-center justify-between gap-2 pt-2">
+                  <div>
+                    <label
+                      htmlFor="lobby-headshots-only"
+                      className="text-[11px] font-bold uppercase tracking-wider text-slate-200 cursor-pointer"
+                    >
+                      Headshots Only
+                    </label>
+                    <p className="text-[10px] text-slate-400 leading-snug">
+                      Only critical headshots deal weapon damage.
+                    </p>
+                  </div>
+                  <button
+                    id="lobby-headshots-only"
+                    data-testid="lobby-headshots-only"
+                    type="button"
+                    role="switch"
+                    aria-checked={headshotsOnly}
+                    disabled={!isHost}
+                    onClick={() => {
+                      soundEngine.playUiClick();
+                      onHeadshotsOnlyChange(!headshotsOnly);
+                    }}
+                    className={`relative inline-flex h-5 w-10 shrink-0 items-center rounded-full border transition-colors ${
+                      isHost ? 'cursor-pointer' : 'cursor-default opacity-75'
+                    } ${
+                      headshotsOnly
+                        ? 'bg-amber-500 border-amber-300'
+                        : 'bg-[#1a2130] border-white/15'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${
+                        headshotsOnly ? 'translate-x-5' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </button>
                 </div>
               </div>
             </div>

@@ -285,6 +285,95 @@ export interface LobbyPlayer {
   alive: boolean;
   prestige?: number;
   level?: number;
+  headshots?: number;
+  bestStreak?: number;
+  shotsFired?: number;
+  shotsHit?: number;
+}
+
+export type HealthPreset = 30 | 100 | 150;
+export type KillstreakId = 'uav' | 'counter_uav' | 'airstrike';
+
+export type MedalId =
+  | 'headshot'
+  | 'double_kill'
+  | 'triple_kill'
+  | 'bloodthirsty'
+  | 'one_shot'
+  | 'longshot'
+  | 'revenge';
+
+export interface MedalPopup {
+  id: string;
+  medal: MedalId;
+  title: string;
+  subtitle: string;
+  xpBonus: number;
+  timestamp: number;
+}
+
+export interface FloatingDamageEvent {
+  id: string;
+  amount: number;
+  headshot: boolean;
+  kill: boolean;
+  offsetX: number;
+  offsetY: number;
+  timestamp: number;
+}
+
+export interface DeathCamInfo {
+  killerId: string;
+  killerName: string;
+  killerTeam: TeamId;
+  weaponName: string;
+  headshot: boolean;
+  killerHealth: number;
+  killerMaxHealth: number;
+  distanceM: number;
+}
+
+export interface KillstreakHudState {
+  uavReady: boolean;
+  counterUavReady: boolean;
+  airstrikeReady: boolean;
+  nextReadyId: KillstreakId | null;
+  uavActiveTimer: number;
+  counterUavActiveTimer: number;
+  airstrikeIncomingTimer: number;
+}
+
+export interface MinimapColliderRect {
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  material: MapBoxCollider['material'];
+  rotY?: number;
+}
+
+export interface MvpHighlight {
+  playerId: string;
+  playerName: string;
+  team: TeamId;
+  valueLabel: string;
+  detail: string;
+  prestige?: number;
+  level?: number;
+}
+
+export interface MatchMvpSummary {
+  topKiller: MvpHighlight | null;
+  highestAccuracy: MvpHighlight | null;
+  longestStreak: MvpHighlight | null;
+}
+
+export interface TouchControlState {
+  moveX: number; // -1..1 (right positive)
+  moveY: number; // -1..1 (forward positive)
+  sprint: boolean;
+  fire: boolean;
+  ads: boolean;
 }
 
 export type ShadowQuality = 'off' | 'medium' | 'high' | 'ultra';
@@ -478,7 +567,10 @@ export interface HudSnapshot {
   flashAlpha: number;
   // Match state
   modeId: GameModeId;
+  mapId: string;
   mapName: string;
+  healthPreset: HealthPreset;
+  headshotsOnly: boolean;
   alphaScore: number;
   bravoScore: number;
   scoreLimit: number;
@@ -492,6 +584,8 @@ export interface HudSnapshot {
   localAssists: number;
   localHeadshots: number;
   localStreak: number;
+  localBestStreak: number;
+  localAccuracyPct: number;
   // Feedback & progression
   hitMarker: 'none' | 'hit' | 'headshot' | 'kill';
   hitMarkerTimestamp: number;
@@ -501,6 +595,11 @@ export interface HudSnapshot {
   interactPrompt: string | null;
   xpFeed: XpFeedItem[];
   levelUpToast: { level: number; prestige: number; timestamp: number } | null;
+  medals: MedalPopup[];
+  floatingDamage: FloatingDamageEvent[];
+  killstreaks: KillstreakHudState;
+  deathCam: DeathCamInfo | null;
+  isInspecting: boolean;
   // Input & device state
   inputDevice: InputDeviceKind;
   controllerConnected: boolean;
@@ -515,6 +614,7 @@ export interface HudSnapshot {
   killFeed: KillFeedItem[];
   scoreboard: LobbyPlayer[];
   minimapBlips: MinimapBlip[];
+  mapColliders: MinimapColliderRect[];
   mapBounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   // End state
   matchOver: boolean;

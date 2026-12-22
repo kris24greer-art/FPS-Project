@@ -84,6 +84,11 @@ export interface BotEntity {
   kills: number;
   deaths: number;
   assists: number;
+  headshots: number;
+  currentStreak: number;
+  bestStreak: number;
+  shotsFired: number;
+  shotsHit: number;
   score: number;
   // AI state
   targetWaypoint: { x: number; z: number } | null;
@@ -122,20 +127,22 @@ const BOT_CALLSIGNS = [
 ];
 
 const ARCHETYPE_WEAPONS: Record<BotArchetype, string[]> = {
-  rusher: ['smg_mp5_k', 'smg_vector_k', 'sg_rem870', 'smg_p90_pdw'],
-  anchor: ['ar_vx4', 'ar_kestrel47', 'lmg_m249', 'ar_scarab_h'],
-  overwatch: ['mr_mk14', 'sr_l96', 'ar_acr_vanguard', 'mr_spr208'],
+  rusher: ['smg_mp5_k', 'smg_vector_k', 'smg_p90_pdw', 'smg_mp7_pdw', 'smg_ump45', 'sg_rem870', 'sg_spas12'],
+  anchor: ['ar_vx4', 'ar_kestrel47', 'ar_scarab_h', 'ar_acr_vanguard', 'ar_fal_osw', 'ar_honey_s', 'lmg_m249'],
+  overwatch: ['sr_l96', 'sr_inter', 'sr_barrett', 'mr_mk14', 'mr_spr208', 'ar_m16_legacy', 'mr_kar98'],
 };
 
 export function createBotEntity(
   index: number,
   team: TeamId,
   spawn: { x: number; y: number; z: number; yaw: number },
+  maxHealth = 100,
 ): BotEntity {
   const archetypes: BotArchetype[] = ['rusher', 'anchor', 'overwatch'];
   const archetype = archetypes[index % archetypes.length];
   const weaponPool = ARCHETYPE_WEAPONS[archetype];
-  const weaponId = weaponPool[index % weaponPool.length];
+  const pickIdx = (Math.floor(index / archetypes.length) + index * 2) % weaponPool.length;
+  const weaponId = weaponPool[pickIdx];
   const weapon = WEAPON_BY_ID[weaponId];
 
   return {
@@ -151,14 +158,19 @@ export function createBotEntity(
     vz: 0,
     yaw: spawn.yaw,
     pitch: 0,
-    health: 100,
-    maxHealth: 100,
+    health: maxHealth,
+    maxHealth,
     alive: true,
     respawnTimer: 0,
     koTimer: 0,
     kills: 0,
     deaths: 0,
     assists: 0,
+    headshots: 0,
+    currentStreak: 0,
+    bestStreak: 0,
+    shotsFired: 0,
+    shotsHit: 0,
     score: 0,
     targetWaypoint: null,
     strafeDir: index % 2 === 0 ? 1 : -1,
@@ -207,6 +219,7 @@ export function stepBotAI(
   nowSec: number,
   gracePeriodActive: boolean,
   difficulty: BotDifficulty = 'regular',
+  jammedByCounterUav = false,
 ): BotShotEvent | null {
   const diff = getBotDifficultyProfile(difficulty);
   if (!bot.alive) {
@@ -235,13 +248,14 @@ export function stepBotAI(
   let bestTarget: CombatTarget | null = null;
   let bestDist = Infinity;
   const botEye: Vec3 = { x: bot.x, y: bot.y + 1.52, z: bot.z };
+  const jamSightMult = jammedByCounterUav ? 0.72 : 1.0;
 
   if (bot.flashBlindTimer <= 0) {
     for (const t of targets) {
       if (!t.alive || t.id === bot.id) continue;
       if (isTeamMode && t.team === bot.team) continue;
       const d = Math.hypot(t.x - bot.x, t.z - bot.z);
-      const maxSight = bot.archetype === 'overwatch' ? 48 : bot.archetype === 'anchor' ? 36 : 26;
+      const maxSight = (bot.archetype === 'overwatch' ? 48 : bot.archetype === 'anchor' ? 36 : 26) * jamSightMult;
       if (d < maxSight && d < bestDist) {
         const targetEye: Vec3 = { x: t.x, y: t.y + 1.35, z: t.z };
         if (hasLineOfSight(botEye, targetEye, layout.colliders)) {
@@ -390,7 +404,8 @@ export function stepBotAI(
 
     const baseSpreadRad =
       bot.archetype === 'overwatch' ? 0.032 : bot.archetype === 'anchor' ? 0.048 : 0.064;
-    const spreadRad = baseSpreadRad * diff.spreadMult;
+    const spreadRad = baseSpreadRad * diff.spreadMult * (jammedByCounterUav ? 1.3 : 1.0);
+    bot.shotsFired += 1;
     const sx = (Math.random() - 0.5) * spreadRad;
     const sy = (Math.random() - 0.5) * spreadRad;
     const sz = (Math.random() - 0.5) * spreadRad;
