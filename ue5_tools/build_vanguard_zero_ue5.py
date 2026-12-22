@@ -100,6 +100,20 @@ def create_or_load_material(pkg_path: str, mat_name: str):
     return unreal.AssetToolsHelpers.get_asset_tools().create_asset(mat_name, pkg_path, unreal.Material, factory)
 
 
+def safe_set(obj, prop_name: str, value):
+    """Safely sets a UE5 UPROPERTY across UE 5.4 / 5.5 / 5.6 Python bindings."""
+    try:
+        obj.set_editor_property(prop_name, value)
+        return True
+    except Exception:
+        try:
+            setattr(obj, prop_name, value)
+            return True
+        except Exception as exc:
+            unreal.log_warning(f"[VanguardZero] Skipped property {type(obj).__name__}.{prop_name}: {exc}")
+            return False
+
+
 def build_master_weapon_materials():
     mel = unreal.MaterialEditingLibrary
     mats = {}
@@ -107,11 +121,11 @@ def build_master_weapon_materials():
     # 1. Factory Gunmetal
     m_gun = create_or_load_material(DEST_MATS_WEAPONS, "M_Weapon_FactoryGunmetal")
     c_col = mel.create_material_expression(m_gun, unreal.MaterialExpressionConstant3Vector, -320, -120)
-    c_col.constant = unreal.LinearColor(0.08, 0.095, 0.115, 1.0)
+    safe_set(c_col, "constant", unreal.LinearColor(0.08, 0.095, 0.115, 1.0))
     c_met = mel.create_material_expression(m_gun, unreal.MaterialExpressionConstant, -320, 40)
-    c_met.r = 0.85
+    safe_set(c_met, "r", 0.85)
     c_rgh = mel.create_material_expression(m_gun, unreal.MaterialExpressionConstant, -320, 120)
-    c_rgh.r = 0.30
+    safe_set(c_rgh, "r", 0.30)
     mel.connect_material_property(c_col, "", unreal.MaterialProperty.MP_BASE_COLOR)
     mel.connect_material_property(c_met, "", unreal.MaterialProperty.MP_METALLIC)
     mel.connect_material_property(c_rgh, "", unreal.MaterialProperty.MP_ROUGHNESS)
@@ -122,11 +136,11 @@ def build_master_weapon_materials():
     # 2. BO1 24K Gold
     m_gold = create_or_load_material(DEST_MATS_WEAPONS, "M_Weapon_BO1_Gold24K")
     c_gcol = mel.create_material_expression(m_gold, unreal.MaterialExpressionConstant3Vector, -320, -120)
-    c_gcol.constant = unreal.LinearColor(0.95, 0.72, 0.18, 1.0)
+    safe_set(c_gcol, "constant", unreal.LinearColor(0.95, 0.72, 0.18, 1.0))
     c_gmet = mel.create_material_expression(m_gold, unreal.MaterialExpressionConstant, -320, 40)
-    c_gmet.r = 1.0
+    safe_set(c_gmet, "r", 1.0)
     c_grgh = mel.create_material_expression(m_gold, unreal.MaterialExpressionConstant, -320, 120)
-    c_grgh.r = 0.15
+    safe_set(c_grgh, "r", 0.15)
     mel.connect_material_property(c_gcol, "", unreal.MaterialProperty.MP_BASE_COLOR)
     mel.connect_material_property(c_gmet, "", unreal.MaterialProperty.MP_METALLIC)
     mel.connect_material_property(c_grgh, "", unreal.MaterialProperty.MP_ROUGHNESS)
@@ -136,15 +150,15 @@ def build_master_weapon_materials():
 
     # 3. HD Cut Diamond (Micro-Faceted Platinum + Clear Coat)
     m_dia = create_or_load_material(DEST_MATS_WEAPONS, "M_Weapon_HD_Diamond")
-    m_dia.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_CLEAR_COAT)
+    safe_set(m_dia, "shading_model", unreal.MaterialShadingModel.MSM_CLEAR_COAT)
     c_dcol = mel.create_material_expression(m_dia, unreal.MaterialExpressionConstant3Vector, -320, -120)
-    c_dcol.constant = unreal.LinearColor(0.92, 0.96, 1.0, 1.0)
+    safe_set(c_dcol, "constant", unreal.LinearColor(0.92, 0.96, 1.0, 1.0))
     c_dmet = mel.create_material_expression(m_dia, unreal.MaterialExpressionConstant, -320, 40)
-    c_dmet.r = 0.96
+    safe_set(c_dmet, "r", 0.96)
     c_drgh = mel.create_material_expression(m_dia, unreal.MaterialExpressionConstant, -320, 120)
-    c_drgh.r = 0.08
+    safe_set(c_drgh, "r", 0.08)
     c_dcc = mel.create_material_expression(m_dia, unreal.MaterialExpressionConstant, -320, 200)
-    c_dcc.r = 0.92
+    safe_set(c_dcc, "r", 0.92)
     mel.connect_material_property(c_dcol, "", unreal.MaterialProperty.MP_BASE_COLOR)
     mel.connect_material_property(c_dmet, "", unreal.MaterialProperty.MP_METALLIC)
     mel.connect_material_property(c_drgh, "", unreal.MaterialProperty.MP_ROUGHNESS)
@@ -174,27 +188,27 @@ def build_master_weapon_materials():
     ]:
         mat = create_or_load_material(DEST_MATS_WEAPONS, name)
         c_base = mel.create_material_expression(mat, unreal.MaterialExpressionConstant3Vector, -360, -200)
-        c_base.constant = base_rgb
+        safe_set(c_base, "constant", base_rgb)
         c_met = mel.create_material_expression(mat, unreal.MaterialExpressionConstant, -360, -60)
-        c_met.r = 0.84
+        safe_set(c_met, "r", 0.84)
         c_rgh = mel.create_material_expression(mat, unreal.MaterialExpressionConstant, -360, 20)
-        c_rgh.r = 0.18
+        safe_set(c_rgh, "r", 0.18)
 
         uv = mel.create_material_expression(mat, unreal.MaterialExpressionTextureCoordinate, -920, 160)
         panner = mel.create_material_expression(mat, unreal.MaterialExpressionPanner, -740, 160)
-        panner.speed_x = speed
-        panner.speed_y = speed * 0.65
+        safe_set(panner, "speed_x", speed)
+        safe_set(panner, "speed_y", speed * 0.65)
         mel.connect_material_expressions(uv, "", panner, "Coordinate")
 
         noise = mel.create_material_expression(mat, unreal.MaterialExpressionNoise, -540, 160)
-        noise.scale = 4.5
-        noise.levels = 4
+        safe_set(noise, "scale", 4.5)
+        safe_set(noise, "levels", 4)
         mel.connect_material_expressions(panner, "", noise, "Position")
 
         c_ea = mel.create_material_expression(mat, unreal.MaterialExpressionConstant3Vector, -540, 320)
-        c_ea.constant = em_a
+        safe_set(c_ea, "constant", em_a)
         c_eb = mel.create_material_expression(mat, unreal.MaterialExpressionConstant3Vector, -540, 440)
-        c_eb.constant = em_b
+        safe_set(c_eb, "constant", em_b)
 
         lerp = mel.create_material_expression(mat, unreal.MaterialExpressionLinearInterpolate, -320, 260)
         mel.connect_material_expressions(c_ea, "", lerp, "A")
@@ -202,7 +216,7 @@ def build_master_weapon_materials():
         mel.connect_material_expressions(noise, "", lerp, "Alpha")
 
         boost = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -140, 260)
-        boost.const_b = 2.6
+        safe_set(boost, "const_b", 2.6)
         mel.connect_material_expressions(lerp, "", boost, "A")
 
         mel.connect_material_property(c_base, "", unreal.MaterialProperty.MP_BASE_COLOR)
@@ -221,8 +235,8 @@ def build_pbr_env_material(mat_name, textures, prefix, tint=None, metalness=0.08
     mel = unreal.MaterialEditingLibrary
     mat = create_or_load_material(DEST_MATS_ENV, mat_name)
     uv = mel.create_material_expression(mat, unreal.MaterialExpressionTextureCoordinate, -780, 0)
-    uv.u_tiling = tiling
-    uv.v_tiling = tiling
+    safe_set(uv, "u_tiling", tiling)
+    safe_set(uv, "v_tiling", tiling)
 
     alb_tex = textures.get(f"{prefix}_albedo")
     nrm_tex = textures.get(f"{prefix}_normal")
@@ -230,11 +244,11 @@ def build_pbr_env_material(mat_name, textures, prefix, tint=None, metalness=0.08
 
     if alb_tex:
         s_alb = mel.create_material_expression(mat, unreal.MaterialExpressionTextureSample, -520, -180)
-        s_alb.texture = alb_tex
+        safe_set(s_alb, "texture", alb_tex)
         mel.connect_material_expressions(uv, "", s_alb, "UVs")
         if tint:
             c_tint = mel.create_material_expression(mat, unreal.MaterialExpressionConstant3Vector, -520, -340)
-            c_tint.constant = tint
+            safe_set(c_tint, "constant", tint)
             mul = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -260, -180)
             mel.connect_material_expressions(s_alb, "RGB", mul, "A")
             mel.connect_material_expressions(c_tint, "", mul, "B")
@@ -243,21 +257,21 @@ def build_pbr_env_material(mat_name, textures, prefix, tint=None, metalness=0.08
             mel.connect_material_property(s_alb, "RGB", unreal.MaterialProperty.MP_BASE_COLOR)
 
     c_met = mel.create_material_expression(mat, unreal.MaterialExpressionConstant, -260, 0)
-    c_met.r = metalness
+    safe_set(c_met, "r", metalness)
     mel.connect_material_property(c_met, "", unreal.MaterialProperty.MP_METALLIC)
 
     if rgh_tex:
         s_rgh = mel.create_material_expression(mat, unreal.MaterialExpressionTextureSample, -520, 80)
-        s_rgh.texture = rgh_tex
-        s_rgh.sampler_type = unreal.MaterialSamplerType.SAMPLERTYPE_MASKS
+        safe_set(s_rgh, "texture", rgh_tex)
+        safe_set(s_rgh, "sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_MASKS)
         mel.connect_material_expressions(uv, "", s_rgh, "UVs")
         if wet_puddles:
             # Blend wet puddle glossy patches (0.06 roughness) into cracked asphalt
             puddle_noise = mel.create_material_expression(mat, unreal.MaterialExpressionNoise, -520, 280)
-            puddle_noise.scale = 0.0022
-            puddle_noise.levels = 3
+            safe_set(puddle_noise, "scale", 0.0022)
+            safe_set(puddle_noise, "levels", 3)
             lerp_r = mel.create_material_expression(mat, unreal.MaterialExpressionLinearInterpolate, -240, 120)
-            lerp_r.const_a = 0.06
+            safe_set(lerp_r, "const_a", 0.06)
             mel.connect_material_expressions(s_rgh, "R", lerp_r, "B")
             mel.connect_material_expressions(puddle_noise, "", lerp_r, "Alpha")
             mel.connect_material_property(lerp_r, "", unreal.MaterialProperty.MP_ROUGHNESS)
@@ -266,8 +280,8 @@ def build_pbr_env_material(mat_name, textures, prefix, tint=None, metalness=0.08
 
     if nrm_tex:
         s_nrm = mel.create_material_expression(mat, unreal.MaterialExpressionTextureSample, -520, 420)
-        s_nrm.texture = nrm_tex
-        s_nrm.sampler_type = unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL
+        safe_set(s_nrm, "texture", nrm_tex)
+        safe_set(s_nrm, "sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
         mel.connect_material_expressions(uv, "", s_nrm, "UVs")
         mel.connect_material_property(s_nrm, "RGB", unreal.MaterialProperty.MP_NORMAL)
 
@@ -313,8 +327,8 @@ def import_16_weapons_with_sockets(weapon_mats):
                 for s_name, coords in sock_map.items():
                     if asset.find_socket(s_name) is None:
                         sock = unreal.StaticMeshSocket()
-                        sock.socket_name = s_name
-                        sock.relative_location = unreal.Vector(coords[0], coords[1], coords[2])
+                        safe_set(sock, "socket_name", s_name)
+                        safe_set(sock, "relative_location", unreal.Vector(coords[0], coords[1], coords[2]))
                         asset.add_socket(sock)
                 unreal.EditorAssetLibrary.save_loaded_asset(asset)
                 imported_count += 1
@@ -416,10 +430,11 @@ def build_ironbox_shipment_level(env_mats):
             unreal.Rotator(-65, 0, 0),
         )
         fl.set_actor_label(f"Port_Floodlight_{idx}")
-        fl.spot_light_component.set_intensity(85000.0)
-        fl.spot_light_component.set_light_color(unreal.LinearColor(1.0, 0.74, 0.38, 1.0))
-        fl.spot_light_component.set_attenuation_radius(2800.0)
-        fl.spot_light_component.set_outer_cone_angle(62.0)
+        slc = fl.spot_light_component
+        safe_set(slc, "intensity", 85000.0)
+        safe_set(slc, "light_color", unreal.Color(255, 189, 97, 255))
+        safe_set(slc, "attenuation_radius", 2800.0)
+        safe_set(slc, "outer_cone_angle", 62.0)
 
     level_sub.save_current_level()
     unreal.log(f"[VanguardZero] Built and saved Shipment ('Ironbox') arena at {DEST_MAP}")
