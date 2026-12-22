@@ -29,7 +29,7 @@ import { buildMap3D, buildOperatorAvatar, BuiltMapScene } from './mapBuilder';
 import { multiplayerNet, RemotePlayerSnapshot } from './network';
 import { TacticalPostProcessor } from './postfx';
 import { XP_REWARDS } from './progression';
-import { loadBiomeHdri, preloadSoldierTemplate } from './realAssets';
+import { loadBiomeHdri, preloadSoldierTemplate, updateAnimatedCamos } from './realAssets';
 import {
   ActorOccupancy,
   computeShotDamage,
@@ -2541,6 +2541,9 @@ export class VanguardFPSEngine {
     } else if (this.enginePhase === 'playing') {
       this.updateGameplay(dt, now);
     }
+
+    // Advance slow CoD-style cosmic swirl on Dark Matter & Dark Aether mastery camos
+    updateAnimatedCamos(dt);
 
     this.postfx.render({
       timeSec: now * 0.001,

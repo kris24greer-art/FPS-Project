@@ -806,39 +806,73 @@ export class TacticalAudioEngine {
     if (!this.hasAudibleBus('sfx')) return;
     const ctx = this.ensureGraph();
     if (!ctx || !this.noiseBuffer || !this.sfxBus) return;
-    const atten = distance <= 2 ? 1 : Math.max(0.1, 1 / (1 + distance * 0.06));
-    const vol = atten * 0.9;
+    const atten = distance <= 2 ? 1 : Math.max(0.12, 1 / (1 + distance * 0.055));
+    const vol = atten * 0.95;
     const now = ctx.currentTime;
 
-    const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
+    // 1. Supersonic initial detonation crack (high-impact transient burst)
+    const crack = ctx.createBufferSource();
+    crack.buffer = this.noiseBuffer;
+    const crackHp = ctx.createBiquadFilter();
+    crackHp.type = 'bandpass';
+    crackHp.frequency.setValueAtTime(1450, now);
+    crackHp.Q.value = 0.7;
+    const crackGain = ctx.createGain();
+    crackGain.gain.setValueAtTime(vol * 0.9, now);
+    crackGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    crack.connect(crackHp);
+    crackHp.connect(crackGain);
+    crackGain.connect(this.sfxBus);
+    crack.start(now);
+    crack.stop(now + 0.16);
+
+    // 2. Rolling low-pass concussion boom & tail
+    const boom = ctx.createBufferSource();
+    boom.buffer = this.noiseBuffer;
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(520, now);
-    lp.frequency.exponentialRampToValueAtTime(55, now + 0.85);
+    lp.frequency.setValueAtTime(680, now);
+    lp.frequency.exponentialRampToValueAtTime(48, now + 1.25);
+    const bg = ctx.createGain();
+    bg.gain.setValueAtTime(vol * 1.05, now);
+    bg.gain.exponentialRampToValueAtTime(0.001, now + 1.35);
+    boom.connect(lp);
+    lp.connect(bg);
+    bg.connect(this.sfxBus);
+    boom.start(now);
+    boom.stop(now + 1.4);
 
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(vol, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
-
-    src.connect(lp);
-    lp.connect(g);
-    g.connect(this.sfxBus);
-    src.start(now);
-    src.stop(now + 0.95);
-
-    // Sub-bass shockwave boom
+    // 3. Chest-rattling sub-bass shockwave punch (110Hz -> 22Hz)
     const sub = ctx.createOscillator();
     sub.type = 'sine';
-    sub.frequency.setValueAtTime(92, now);
-    sub.frequency.exponentialRampToValueAtTime(28, now + 0.45);
+    sub.frequency.setValueAtTime(110, now);
+    sub.frequency.exponentialRampToValueAtTime(22, now + 0.58);
     const sg = ctx.createGain();
-    sg.gain.setValueAtTime(vol * 0.75, now);
-    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+    sg.gain.setValueAtTime(vol * 0.9, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.64);
     sub.connect(sg);
     sg.connect(this.sfxBus);
     sub.start(now);
-    sub.stop(now + 0.52);
+    sub.stop(now + 0.68);
+
+    // 4. Scattered shrapnel / gravel debris crackles after blast
+    for (let i = 0; i < 4; i++) {
+      const delay = 0.09 + i * 0.11 + Math.random() * 0.05;
+      const deb = ctx.createBufferSource();
+      deb.buffer = this.noiseBuffer;
+      const df = ctx.createBiquadFilter();
+      df.type = 'bandpass';
+      df.frequency.setValueAtTime(900 + Math.random() * 1600, now + delay);
+      df.Q.value = 1.6;
+      const dg = ctx.createGain();
+      dg.gain.setValueAtTime(vol * (0.22 - i * 0.035), now + delay);
+      dg.gain.exponentialRampToValueAtTime(0.001, now + delay + 0.12);
+      deb.connect(df);
+      df.connect(dg);
+      dg.connect(this.sfxBus);
+      deb.start(now + delay);
+      deb.stop(now + delay + 0.14);
+    }
   }
 
   // ---------------------------------------------------------------------------

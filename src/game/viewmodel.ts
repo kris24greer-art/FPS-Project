@@ -1164,34 +1164,34 @@ export function buildWeaponViewmodel(
       return { group: sightGroup, sightLineY };
     }
 
-    // Both foresight tip and rear sight aperture share ONE exact sightLineY, while their bases extend down into the actual gun surface!
+    // Both foresight tip and rear sight aperture share ONE exact sightLineY, seated tightly onto the factory rail!
     const topRailMax = Math.max(rearRailY, frontRailY);
-    const sightHeight = wid === 'ar_scarab_h' ? 0.022 : wid === 'ar_kestrel47' ? 0.016 : 0.019;
+    const sightHeight = wid === 'ar_scarab_h' ? 0.017 : wid === 'ar_kestrel47' ? 0.012 : 0.015;
     const sightLineY = topRailMax + sightHeight;
 
-    // --- FRONT SIGHT (FORESIGHT) — Base sunk 14mm into frontRailY, tip at exact sightLineY ---
-    const frontEmbedBottom = frontRailY - 0.014;
-    const frontTowerH = Math.max(0.018, sightLineY - frontEmbedBottom);
-    const frontBaseH = Math.max(0.014, (sightLineY - 0.011) - frontEmbedBottom);
-    const frontBlock = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.018, frontBaseH, 0.016)), gunmetalMat);
+    // --- FRONT SIGHT (FORESIGHT) — Base sunk 22mm into frontRailY, tip at exact sightLineY ---
+    const frontEmbedBottom = frontRailY - 0.022;
+    const frontTowerH = Math.max(0.016, sightLineY - frontEmbedBottom);
+    const frontBaseH = Math.max(0.014, (sightLineY - 0.009) - frontEmbedBottom);
+    const frontBlock = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.015, frontBaseH, 0.014)), gunmetalMat);
     frontBlock.position.set(0, frontEmbedBottom + frontBaseH * 0.5, frontZ);
     sightGroup.add(frontBlock);
 
-    const frontPost = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.0028, frontTowerH, 0.0055)), gunmetalMat);
+    const frontPost = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.0026, frontTowerH, 0.005)), gunmetalMat);
     frontPost.position.set(0, frontEmbedBottom + frontTowerH * 0.5, frontZ);
     sightGroup.add(frontPost);
 
-    const frontTip = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.0017, 8, 8)), tritiumGreenMat);
-    frontTip.position.set(0, sightLineY, frontZ + 0.0025);
+    const frontTip = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.0016, 8, 8)), tritiumGreenMat);
+    frontTip.position.set(0, sightLineY, frontZ + 0.0022);
     sightGroup.add(frontTip);
 
     if (wid === 'smg_mp5_k' || wid === 'ar_fal_osw' || wid === 'ar_scarab_h' || wid === 'smg_mp7_pdw') {
-      const hood = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.011, 0.002, 8, 20)), gunmetalMat);
+      const hood = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.0102, 0.0018, 8, 20)), gunmetalMat);
       hood.position.set(0, sightLineY, frontZ);
       sightGroup.add(hood);
     } else if (wid === 'ar_kestrel47') {
       const akHood = new THREE.Mesh(
-        trackGeo(new THREE.TorusGeometry(0.0092, 0.002, 8, 18, Math.PI * 1.35)),
+        trackGeo(new THREE.TorusGeometry(0.0086, 0.0018, 8, 18, Math.PI * 1.35)),
         gunmetalMat,
       );
       akHood.position.set(0, sightLineY, frontZ);
@@ -1199,23 +1199,23 @@ export function buildWeaponViewmodel(
       sightGroup.add(akHood);
     } else if (wid === 'ar_vx4' || wid === 'ar_m16_legacy' || wid === 'ar_honey_s') {
       for (const s of [-1, 1]) {
-        const wing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.0032, 0.022, 0.008)), gunmetalMat);
-        wing.position.set(s * 0.009, sightLineY - 0.004, frontZ);
+        const wing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.0028, 0.018, 0.007)), gunmetalMat);
+        wing.position.set(s * 0.0085, sightLineY - 0.003, frontZ);
         wing.rotation.z = -s * 0.14;
         sightGroup.add(wing);
       }
     } else if (!isPistol) {
       for (const s of [-1, 1]) {
-        const ear = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.003, 0.02, 0.007)), gunmetalMat);
-        ear.position.set(s * 0.0088, sightLineY - 0.005, frontZ);
+        const ear = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.0028, 0.017, 0.0065)), gunmetalMat);
+        ear.position.set(s * 0.0084, sightLineY - 0.004, frontZ);
         sightGroup.add(ear);
       }
     }
 
-    // --- REAR SIGHT — Base sunk 14mm into rearRailY, aperture center at exact sightLineY ---
-    const rearEmbedBottom = rearRailY - 0.014;
-    const rearBaseH = Math.max(0.016, (sightLineY - 0.009) - rearEmbedBottom);
-    const rearBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.026, rearBaseH, 0.018)), gunmetalMat);
+    // --- REAR SIGHT — Base sunk 22mm into rearRailY, aperture center at exact sightLineY ---
+    const rearEmbedBottom = rearRailY - 0.022;
+    const rearBaseH = Math.max(0.016, (sightLineY - 0.007) - rearEmbedBottom);
+    const rearBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.022, rearBaseH, 0.016)), gunmetalMat);
     rearBase.position.set(0, rearEmbedBottom + rearBaseH * 0.5, rearZ);
     sightGroup.add(rearBase);
 

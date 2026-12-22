@@ -376,114 +376,178 @@ export function loadWeaponModelTemplate(weaponId: string): Promise<LoadedPropTem
 }
 
 const camoTextureCache = new Map<string, THREE.CanvasTexture>();
+const animatedCamoMaterials = new Set<{ mat: THREE.MeshStandardMaterial; kind: 'dark_matter' | 'dark_aether' }>();
+let camoAnimTime = 0;
+
+/** Advances slow CoD-style cosmic plasma & dimensional swirl on Dark Matter and Dark Aether camos. */
+export function updateAnimatedCamos(dt: number): void {
+  camoAnimTime += dt;
+  const dmTex = camoTextureCache.get('dark_matter');
+  if (dmTex) {
+    dmTex.offset.x = (camoAnimTime * 0.045 + Math.sin(camoAnimTime * 0.42) * 0.035) % 1;
+    dmTex.offset.y = (camoAnimTime * 0.032 + Math.cos(camoAnimTime * 0.36) * 0.03) % 1;
+  }
+  const daTex = camoTextureCache.get('dark_aether');
+  if (daTex) {
+    daTex.offset.x = (-camoAnimTime * 0.038 + Math.cos(camoAnimTime * 0.5) * 0.028) % 1;
+    daTex.offset.y = (camoAnimTime * 0.048 + Math.sin(camoAnimTime * 0.38) * 0.025) % 1;
+  }
+  if (animatedCamoMaterials.size > 0) {
+    const dmPulse = 1.18 + Math.sin(camoAnimTime * 2.1) * 0.24;
+    const daPulse = 1.05 + Math.cos(camoAnimTime * 2.4) * 0.22;
+    for (const entry of animatedCamoMaterials) {
+      entry.mat.emissiveIntensity = entry.kind === 'dark_matter' ? dmPulse : daPulse;
+    }
+  }
+}
 
 function getMasteryCamoTexture(kind: 'bo1_gold' | 'dark_matter' | 'diamond_mastery' | 'dark_aether'): THREE.CanvasTexture | null {
   const existing = camoTextureCache.get(kind);
   if (existing) return existing;
   if (typeof document === 'undefined') return null;
 
+  const S = 1024;
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
+  canvas.width = S;
+  canvas.height = S;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
+  // Helper to paint seamless wrapped radial nebula clouds so swirling UV animation has ZERO seams
+  const paintWrappedGlow = (cx: number, cy: number, r: number, innerCol: string, midCol: string, outerCol: string) => {
+    for (const ox of [-S, 0, S]) {
+      for (const oy of [-S, 0, S]) {
+        const gx = cx + ox;
+        const gy = cy + oy;
+        if (gx + r < 0 || gx - r > S || gy + r < 0 || gy - r > S) continue;
+        const g = ctx.createRadialGradient(gx, gy, r * 0.06, gx, gy, r);
+        g.addColorStop(0, innerCol);
+        g.addColorStop(0.5, midCol);
+        g.addColorStop(1, outerCol);
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, S, S);
+      }
+    }
+  };
+
   if (kind === 'bo1_gold') {
-    // Classic Black Ops 1 24K Mirror-Polished Gold with fine brushed grain & rich specular highlights
-    const grad = ctx.createLinearGradient(0, 0, 512, 512);
-    grad.addColorStop(0, '#ffd86b');
-    grad.addColorStop(0.28, '#f5b82e');
-    grad.addColorStop(0.55, '#ffe285');
-    grad.addColorStop(0.8, '#d49415');
-    grad.addColorStop(1, '#ffd55e');
+    // 1024x1024 HD Classic Black Ops 1 24K Mirror-Polished Gold with silky micro-brushed satin luster
+    const grad = ctx.createLinearGradient(0, 0, S, S);
+    grad.addColorStop(0, '#ffe07d');
+    grad.addColorStop(0.25, '#f2b728');
+    grad.addColorStop(0.5, '#ffea9c');
+    grad.addColorStop(0.75, '#d18f10');
+    grad.addColorStop(1, '#ffe07d');
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 512, 512);
-    // Subtle micro-brushed horizontal metallic luster
-    for (let y = 0; y < 512; y += 2) {
-      const a = 0.03 + ((y * 37) % 10) * 0.008;
-      ctx.fillStyle = y % 4 === 0 ? `rgba(255,250,210,${a})` : `rgba(120,76,8,${a})`;
-      ctx.fillRect(0, y, 512, 1);
+    ctx.fillRect(0, 0, S, S);
+    for (let y = 0; y < S; y += 2) {
+      const a = 0.025 + ((y * 37) % 10) * 0.005;
+      ctx.fillStyle = y % 4 === 0 ? `rgba(255,252,225,${a})` : `rgba(115,72,6,${a})`;
+      ctx.fillRect(0, y, S, 1);
     }
   } else if (kind === 'dark_matter') {
-    // Iconic BO3 Dark Matter: deep cosmic obsidian-violet base with glowing purple/magenta/cyan plasma nebula veins
-    ctx.fillStyle = '#090314';
-    ctx.fillRect(0, 0, 512, 512);
-    const blobs = [
-      [110, 130, 175, 'rgba(147,51,234,0.85)'],
-      [350, 180, 190, 'rgba(236,72,153,0.75)'],
-      [240, 360, 200, 'rgba(124,58,237,0.85)'],
-      [420, 410, 150, 'rgba(56,189,248,0.58)'],
-      [85, 390, 155, 'rgba(219,39,119,0.72)'],
-      [270, 90, 140, 'rgba(56,189,248,0.45)'],
+    // 1024x1024 HD Seamless Animated BO3 Dark Matter: obsidian-violet cosmos + glowing magenta/violet/cyan plasma currents
+    ctx.fillStyle = '#070211';
+    ctx.fillRect(0, 0, S, S);
+    const clouds = [
+      [210, 240, 340, 'rgba(168,85,247,0.88)', 'rgba(107,33,168,0.34)'],
+      [700, 340, 360, 'rgba(236,72,153,0.82)', 'rgba(131,24,67,0.30)'],
+      [480, 740, 380, 'rgba(139,92,246,0.88)', 'rgba(88,28,135,0.34)'],
+      [850, 820, 300, 'rgba(56,189,248,0.68)', 'rgba(14,116,144,0.24)'],
+      [160, 790, 310, 'rgba(219,39,119,0.78)', 'rgba(112,26,117,0.28)'],
+      [560, 170, 290, 'rgba(56,189,248,0.58)', 'rgba(76,29,149,0.24)'],
     ] as const;
-    for (const [x, y, r, col] of blobs) {
-      const g = ctx.createRadialGradient(x, y, 8, x, y, r);
-      g.addColorStop(0, col);
-      g.addColorStop(0.55, 'rgba(88,28,135,0.32)');
-      g.addColorStop(1, 'rgba(9,3,20,0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, 512, 512);
+    for (const [x, y, r, c0, c1] of clouds) {
+      paintWrappedGlow(x, y, r, c0, c1, 'rgba(7,2,17,0)');
     }
-    // Glowing plasma energy veins
+    // Smooth glowing plasma ribbons
     ctx.lineCap = 'round';
-    for (let i = 0; i < 26; i++) {
-      ctx.beginPath();
-      let px = (i * 97) % 512;
-      let py = (i * 53) % 512;
-      ctx.moveTo(px, py);
-      for (let s = 0; s < 6; s++) {
-        px += Math.sin(i * 1.7 + s * 1.1) * 44;
-        py += Math.cos(i * 1.3 + s * 0.9) * 44;
-        ctx.lineTo(px, py);
+    ctx.lineJoin = 'round';
+    for (let i = 0; i < 40; i++) {
+      const startX = (i * 197) % S;
+      const startY = (i * 109) % S;
+      for (const ox of [-S, 0, S]) {
+        for (const oy of [-S, 0, S]) {
+          ctx.beginPath();
+          let px = startX + ox;
+          let py = startY + oy;
+          ctx.moveTo(px, py);
+          for (let s = 0; s < 8; s++) {
+            px += Math.sin(i * 1.7 + s * 0.95) * 58;
+            py += Math.cos(i * 1.3 + s * 0.85) * 58;
+            ctx.lineTo(px, py);
+          }
+          ctx.strokeStyle =
+            i % 3 === 0 ? 'rgba(244,114,182,0.75)' : i % 3 === 1 ? 'rgba(192,132,252,0.78)' : 'rgba(56,189,248,0.72)';
+          ctx.lineWidth = 3.2;
+          ctx.stroke();
+        }
       }
-      ctx.strokeStyle = i % 3 === 0 ? 'rgba(244,114,182,0.85)' : i % 3 === 1 ? 'rgba(192,132,252,0.85)' : 'rgba(56,189,248,0.75)';
-      ctx.lineWidth = 2.4;
-      ctx.stroke();
     }
-    // Crisp starfield flecks
-    for (let i = 0; i < 160; i++) {
-      const sx = (i * 193 + 41) % 512;
-      const sy = (i * 127 + 89) % 512;
-      const sr = (i % 3 === 0) ? 1.8 : 1.0;
-      ctx.fillStyle = i % 4 === 0 ? 'rgba(186,230,253,0.95)' : 'rgba(255,255,255,0.9)';
+    // High-density crisp starfield
+    for (let i = 0; i < 420; i++) {
+      const sx = (i * 389 + 41) % S;
+      const sy = (i * 257 + 89) % S;
+      const sr = i % 5 === 0 ? 2.2 : 1.1;
+      ctx.fillStyle = i % 4 === 0 ? 'rgba(186,230,253,0.95)' : 'rgba(255,255,255,0.92)';
       ctx.beginPath();
       ctx.arc(sx, sy, sr, 0, Math.PI * 2);
       ctx.fill();
     }
   } else if (kind === 'diamond_mastery') {
-    // Sparkling cut-diamond platinum mosaic
-    ctx.fillStyle = '#cbd5e1';
-    ctx.fillRect(0, 0, 512, 512);
-    const cell = 32;
-    for (let y = 0; y < 512; y += cell) {
-      for (let x = 0; x < 512; x += cell) {
-        const hash = ((x * 73 + y * 139) % 100) / 100;
-        const bright = Math.round(195 + hash * 60);
-        ctx.fillStyle = `rgb(${bright},${bright + (hash > 0.7 ? 5 : 0)},255)`;
+    // 1024x1024 HD Fine Micro-Pavé Cut Diamond Platinum Finish (16px crisp facets instead of chunky blocks!)
+    ctx.fillStyle = '#dde5f0';
+    ctx.fillRect(0, 0, S, S);
+    const cell = 16;
+    for (let y = 0; y < S; y += cell) {
+      for (let x = 0; x < S; x += cell) {
+        const hash = ((x * 73 + y * 139 + ((x ^ y) * 17)) % 100) / 100;
+        const bright = Math.round(202 + hash * 53);
+        ctx.fillStyle = `rgb(${bright},${bright + (hash > 0.65 ? 4 : 0)},255)`;
         ctx.beginPath();
-        ctx.moveTo(x + cell / 2, y + 2);
-        ctx.lineTo(x + cell - 2, y + cell / 2);
-        ctx.lineTo(x + cell / 2, y + cell - 2);
-        ctx.lineTo(x + 2, y + cell / 2);
+        ctx.moveTo(x + cell * 0.5, y + 1);
+        ctx.lineTo(x + cell - 1, y + cell * 0.5);
+        ctx.lineTo(x + cell * 0.5, y + cell - 1);
+        ctx.lineTo(x + 1, y + cell * 0.5);
         ctx.closePath();
         ctx.fill();
-        ctx.strokeStyle = 'rgba(255,255,255,0.75)';
-        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = 'rgba(255,255,255,0.82)';
+        ctx.lineWidth = 0.75;
         ctx.stroke();
+        if (hash > 0.86) {
+          ctx.fillStyle = 'rgba(255,255,255,0.98)';
+          ctx.fillRect(x + cell * 0.42, y + cell * 0.42, 2.5, 2.5);
+        }
       }
     }
   } else {
-    // Dark Aether: deep ultraviolet crystalline shimmer
-    ctx.fillStyle = '#120524';
-    ctx.fillRect(0, 0, 512, 512);
-    for (let i = 0; i < 42; i++) {
-      const x = (i * 113) % 512;
-      const y = (i * 79) % 512;
-      const g = ctx.createRadialGradient(x, y, 4, x, y, 90);
-      g.addColorStop(0, i % 2 === 0 ? 'rgba(139,92,246,0.9)' : 'rgba(34,211,238,0.65)');
-      g.addColorStop(1, 'rgba(18,5,36,0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, 512, 512);
+    // 1024x1024 HD Seamless Animated Dark Aether: rich ultraviolet crystalline energy currents & teal rift glow
+    ctx.fillStyle = '#0c031c';
+    ctx.fillRect(0, 0, S, S);
+    for (let i = 0; i < 48; i++) {
+      const x = (i * 227) % S;
+      const y = (i * 157) % S;
+      const r = 135 + (i % 4) * 42;
+      paintWrappedGlow(
+        x,
+        y,
+        r,
+        i % 3 === 0 ? 'rgba(139,92,246,0.88)' : i % 3 === 1 ? 'rgba(192,132,252,0.75)' : 'rgba(34,211,238,0.68)',
+        'rgba(76,29,149,0.28)',
+        'rgba(12,3,28,0)',
+      );
+    }
+    // Crystalline dimensional energy veins
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 32; i++) {
+      const sx = (i * 173) % S;
+      const sy = (i * 131) % S;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx + Math.cos(i) * 140, sy + Math.sin(i * 1.4) * 140);
+      ctx.strokeStyle = i % 2 === 0 ? 'rgba(196,181,253,0.72)' : 'rgba(103,232,249,0.65)';
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
     }
   }
 
@@ -491,13 +555,14 @@ function getMasteryCamoTexture(kind: 'bo1_gold' | 'dark_matter' | 'diamond_maste
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(2.2, 2.2);
+  tex.anisotropy = 8;
+  tex.repeat.set(kind === 'diamond_mastery' ? 3.2 : 1.8, kind === 'diamond_mastery' ? 3.2 : 1.8);
   tex.needsUpdate = true;
   camoTextureCache.set(kind, tex);
   return tex;
 }
 
-/** Applies BO1 Gold, Dark Matter, Diamond, Dark Aether, or tactical anodized finish to any PBR material. */
+/** Applies HD BO1 Gold, animated Dark Matter, HD Diamond, animated Dark Aether, or tactical anodized finish to any PBR material. */
 export function applyCamoFinishToMaterial(
   mat: THREE.MeshStandardMaterial,
   camoId?: CamoId,
@@ -510,8 +575,8 @@ export function applyCamoFinishToMaterial(
     mat.map = tex;
     mat.color.setHex(0xffd459);
     mat.metalness = 0.96;
-    mat.roughness = 0.14;
-    mat.envMapIntensity = 2.75;
+    mat.roughness = 0.13;
+    mat.envMapIntensity = 2.8;
     mat.emissive.setHex(0x3a2504);
     mat.emissiveIntensity = 0.45;
     mat.needsUpdate = true;
@@ -523,22 +588,23 @@ export function applyCamoFinishToMaterial(
     mat.map = tex;
     mat.emissiveMap = tex;
     mat.color.setHex(0x2a1448);
-    mat.metalness = 0.82;
-    mat.roughness = 0.22;
-    mat.envMapIntensity = 2.15;
+    mat.metalness = 0.84;
+    mat.roughness = 0.18;
+    mat.envMapIntensity = 2.25;
     mat.emissive.setHex(0xffffff);
-    mat.emissiveIntensity = 1.35;
+    mat.emissiveIntensity = 1.25;
     mat.needsUpdate = true;
+    animatedCamoMaterials.add({ mat, kind: 'dark_matter' });
     return;
   }
   if (camoId === 'diamond_mastery') {
     const tex = getMasteryCamoTexture('diamond_mastery');
     mat.vertexColors = false;
     mat.map = tex;
-    mat.color.setHex(0xf1f5f9);
-    mat.metalness = 0.95;
-    mat.roughness = 0.12;
-    mat.envMapIntensity = 2.7;
+    mat.color.setHex(0xf8fafc);
+    mat.metalness = 0.96;
+    mat.roughness = 0.1;
+    mat.envMapIntensity = 2.85;
     mat.emissive.setHex(0x1e293b);
     mat.emissiveIntensity = 0.35;
     mat.needsUpdate = true;
@@ -550,12 +616,13 @@ export function applyCamoFinishToMaterial(
     mat.map = tex;
     mat.emissiveMap = tex;
     mat.color.setHex(0x1e1038);
-    mat.metalness = 0.8;
-    mat.roughness = 0.24;
-    mat.envMapIntensity = 2.0;
+    mat.metalness = 0.82;
+    mat.roughness = 0.2;
+    mat.envMapIntensity = 2.1;
     mat.emissive.setHex(0xc4b5fd);
-    mat.emissiveIntensity = 1.15;
+    mat.emissiveIntensity = 1.1;
     mat.needsUpdate = true;
+    animatedCamoMaterials.add({ mat, kind: 'dark_aether' });
     return;
   }
 
