@@ -60,6 +60,16 @@ import {
   getActionGlyph,
   getControllerLayoutBindings,
 } from './gamepad';
+import { lerpAngle } from './botAI';
+import {
+  SOLDIER_FORWARD_YAW_OFFSET,
+  computeBotLocomotionState,
+  getRealAssetsMaxAnisotropy,
+  isBuiltInOpticLensMesh,
+  isBuiltInOpticReticleMesh,
+  setRealAssetsMaxAnisotropy,
+} from './realAssets';
+import { WEAPON_MODEL_OVERRIDES } from './viewmodel';
 
 test('Weapon Registry contains all curated unique GLB weapons across classes', () => {
   assert.equal(WEAPON_REGISTRY.length, 10);
@@ -767,3 +777,70 @@ test('Ironbox (Shipment) maintains exact 34m x 34m square layout with double-sta
     assert.ok(shift < 0.05, `Ironbox spawn (${sp.x}, ${sp.z}) overlaps collider by ${shift.toFixed(3)}m`);
   }
 });
+
+test('WEAPON_MODEL_OVERRIDES covers all 10 GLB weapons with normalized proportions, hand-grip offsets, and safe ADS eye relief', () => {
+  for (const w of WEAPON_REGISTRY) {
+    const ov = WEAPON_MODEL_OVERRIDES[w.id];
+    assert.ok(ov, `Missing WEAPON_MODEL_OVERRIDES entry for ${w.id}`);
+    assert.ok(Number.isFinite(ov.targetLength) && ov.targetLength >= 0.2 && ov.targetLength <= 0.9, `${w.id} targetLength out of bounds`);
+    if (w.weaponClass === 'Handgun') {
+      assert.ok(ov.targetLength <= 0.30, `Handgun ${w.id} should be pistol-scaled (<= 0.30m)`);
+      assert.equal(ov.gripStyle, 'pistol');
+    }
+    assert.ok(ov.adsOffset[2] <= -0.30, `${w.id} adsOffsetZ must keep rear stock clear of camera near plane`);
+    for (const vec of [ov.hipOffset, ov.hipRotation, ov.adsOffset, ov.adsRotation, ov.gripOffset, ov.leftHandOffset]) {
+      assert.equal(vec.length, 3);
+      for (const n of vec) {
+        assert.ok(Number.isFinite(n), `${w.id} override contains non-finite value`);
+      }
+    }
+  }
+});
+
+test('Built-in optic classifiers clear opaque/tinted lens meshes while preserving P90 red dot and magazine glass', () => {
+  // AR-15 Tactical (ar_vx4) opaque magnifier + EOTech lenses must be cleared
+  assert.equal(isBuiltInOpticLensMesh('Glass_scope_low_texture set 2_0'), true);
+  assert.equal(isBuiltInOpticLensMesh('Glass_scope.001_low_texture set 2_0'), true);
+  assert.equal(isBuiltInOpticLensMesh('EOTech_Sight_Glass_low_texture set 2_0'), true);
+  assert.equal(isBuiltInOpticLensMesh('EOTech_Sight_Glass.001_low_texture set 2_0'), true);
+
+  // FN P90 Tactical (smg_p90_pdw): clear smoky Glass3_glass_0, preserve Red_dot_Accs1_0, ignore translucent magazine
+  assert.equal(isBuiltInOpticLensMesh('Glass3_glass_0'), true);
+  assert.equal(isBuiltInOpticLensMesh('glass_body_glass_0'), false);
+  assert.equal(isBuiltInOpticReticleMesh('Red_dot_Accs1_0'), true);
+  assert.equal(isBuiltInOpticLensMesh('Red_dot_Accs1_0'), false);
+
+  // Texture anisotropy is strictly capped at 8x
+  setRealAssetsMaxAnisotropy(16);
+  assert.equal(getRealAssetsMaxAnisotropy(), 8);
+  setRealAssetsMaxAnisotropy(4);
+  assert.equal(getRealAssetsMaxAnisotropy(), 4);
+  setRealAssetsMaxAnisotropy(8);
+});
+
+test('Bot forward-axis offset, shortest-arc yaw lerp, and velocity-synced stride locomotion prevent back-facing and skating', () => {
+  // Authored soldier GLBs face +Z and must rotate by PI to align with -Z actor forward
+  assert.equal(SOLDIER_FORWARD_YAW_OFFSET, Math.PI);
+
+  // Shortest-arc angular lerp across the +/-PI wrap boundary
+  const acrossPi = lerpAngle(Math.PI - 0.1, -Math.PI + 0.1, 0.5);
+  assert.ok(Math.abs(Math.abs(acrossPi) - Math.PI) < 0.02, `Expected wrap across PI, got ${acrossPi}`);
+  const acrossNegPi = lerpAngle(-Math.PI + 0.1, Math.PI - 0.1, 0.5);
+  assert.ok(Math.abs(Math.abs(acrossNegPi) - Math.PI) < 0.02, `Expected wrap across -PI, got ${acrossNegPi}`);
+
+  // Velocity-synced locomotion blends smoothly to idle at low speed and scales stride with ground velocity
+  const idle = computeBotLocomotionState(0.05, 'walk');
+  assert.equal(idle.state, 'idle');
+  assert.equal(idle.timeScale, 1.0);
+
+  const slowWalk = computeBotLocomotionState(1.6, 'idle');
+  const fastWalk = computeBotLocomotionState(3.2, 'walk');
+  assert.equal(slowWalk.state, 'walk');
+  assert.equal(fastWalk.state, 'walk');
+  assert.ok(fastWalk.timeScale > slowWalk.timeScale, 'Faster ground speed must drive higher walk timeScale');
+
+  const sprint = computeBotLocomotionState(5.6, 'walk');
+  assert.equal(sprint.state, 'run');
+  assert.ok(sprint.timeScale > 1.0 && sprint.timeScale <= 1.75);
+});
+

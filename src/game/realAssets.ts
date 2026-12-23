@@ -15,7 +15,6 @@ import {
   hasWeaponModelAsset,
   loadAssetManifest,
 } from '../utils/assetManifest';
-import { getSharedCombatTextures } from './textures';
 
 export interface LoadedHdriBundle {
   slug: string;
@@ -37,8 +36,100 @@ export interface RiggedSoldierController {
   group: THREE.Group;
   mixer: THREE.AnimationMixer;
   setState: (state: 'idle' | 'walk' | 'run') => void;
+  updateLocomotion: (dt: number, horizontalSpeed: number) => void;
   update: (dt: number) => void;
   dispose: () => void;
+}
+
+export interface BotLocomotionBlend {
+  state: 'idle' | 'walk' | 'run';
+  timeScale: number;
+}
+
+/**
+ * Pure velocity-to-locomotion helper linking horizontal ground velocity (units/sec)
+ * to walk/run clip selection and stride-matched AnimationAction.timeScale.
+ */
+export function computeBotLocomotionState(
+  horizontalSpeed: number,
+  currentState: 'idle' | 'walk' | 'run' = 'idle',
+): BotLocomotionBlend {
+  const speed = Number.isFinite(horizontalSpeed) ? Math.max(0, horizontalSpeed) : 0;
+  // Hysteresis bands prevent rapid walk<->idle or walk<->run flickering at threshold speeds
+  const idleExit = 0.34;
+  const idleEnter = 0.22;
+  const runEnter = 4.15;
+  const runExit = 3.55;
+
+  let nextState: 'idle' | 'walk' | 'run' = currentState;
+  if (currentState === 'idle') {
+    if (speed >= runEnter) nextState = 'run';
+    else if (speed >= idleExit) nextState = 'walk';
+  } else if (currentState === 'walk') {
+    if (speed < idleEnter) nextState = 'idle';
+    else if (speed >= runEnter) nextState = 'run';
+  } else {
+    if (speed < idleEnter) nextState = 'idle';
+    else if (speed < runExit) nextState = 'walk';
+  }
+
+  if (nextState === 'idle') {
+    return { state: 'idle', timeScale: 1.0 };
+  }
+  if (nextState === 'walk') {
+    // Combine Soldier walk cycle covers ~2.45 world units/sec at timeScale 1.0
+    const ts = Math.min(1.85, Math.max(0.45, speed / 2.45));
+    return { state: 'walk', timeScale: ts };
+  }
+  // Combine Soldier run cycle covers ~5.25 world units/sec at timeScale 1.0
+  const ts = Math.min(1.75, Math.max(0.65, speed / 5.25));
+  return { state: 'run', timeScale: ts };
+}
+
+/**
+ * Authored Combine/operator soldier GLBs (stitch_medic.glb, shadow_infiltrator.glb, etc.)
+ * are exported facing +Z, whereas Vanguard Zero actors & botAI orient forward along -Z.
+ */
+export const SOLDIER_FORWARD_YAW_OFFSET = Math.PI;
+
+let realAssetsMaxAnisotropy = 8;
+
+/** Configures texture anisotropy for all loaded GLB assets, strictly capped at 8x. */
+export function setRealAssetsMaxAnisotropy(maxAnisotropy: number): void {
+  if (Number.isFinite(maxAnisotropy) && maxAnisotropy >= 1) {
+    realAssetsMaxAnisotropy = Math.min(8, Math.max(1, Math.floor(maxAnisotropy)));
+  }
+}
+
+export function getRealAssetsMaxAnisotropy(): number {
+  return realAssetsMaxAnisotropy;
+}
+
+/**
+ * Enforces correct GPU color spaces, mipmaps, and capped anisotropy (<= 8) on any GLB material:
+ * - SRGBColorSpace on albedo (map) and emissiveMap
+ * - NoColorSpace (linear) on normalMap, roughnessMap, metalnessMap, aoMap, bumpMap, alphaMap
+ */
+export function optimizeGlbMaterialTextures(mat: THREE.Material): void {
+  if (!(mat instanceof THREE.MeshStandardMaterial)) return;
+  const aniso = Math.min(8, realAssetsMaxAnisotropy);
+  const configure = (tex: THREE.Texture | null | undefined, isColor: boolean) => {
+    if (!tex) return;
+    tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.anisotropy = aniso;
+    tex.needsUpdate = true;
+  };
+  configure(mat.map, true);
+  configure(mat.emissiveMap, true);
+  configure(mat.normalMap, false);
+  configure(mat.roughnessMap, false);
+  configure(mat.metalnessMap, false);
+  configure(mat.aoMap, false);
+  configure(mat.bumpMap, false);
+  configure(mat.alphaMap, false);
 }
 
 const gltfLoader = new GLTFLoader();
@@ -183,6 +274,9 @@ export function createRiggedSoldierInstance(
   skinId?: string,
 ): RiggedSoldierController {
   const group = new THREE.Group();
+  const orientPivot = new THREE.Group();
+  // Rotate +Z-authored soldier rigs by PI so chest, head, and weapon face -Z (Three.js forward)
+  orientPivot.rotation.y = SOLDIER_FORWARD_YAW_OFFSET;
   const cloned = SkeletonUtils.clone(gltf.scene);
   const ownedMaterials: THREE.Material[] = [];
 
@@ -205,6 +299,7 @@ export function createRiggedSoldierInstance(
       const srcMat = mesh.material;
       if (srcMat && !Array.isArray(srcMat)) {
         const mat = srcMat.clone();
+        optimizeGlbMaterialTextures(mat);
         if (mat instanceof THREE.MeshStandardMaterial) {
           if (mesh.name.toLowerCase().includes('visor')) {
             mat.color.copy(visorTint);
@@ -212,13 +307,13 @@ export function createRiggedSoldierInstance(
             mat.emissiveIntensity = 0.9;
             mat.roughness = 0.14;
             mat.metalness = 0.9;
-            mat.envMapIntensity = 1.8;
+            mat.envMapIntensity = 1.65;
           } else if (mat.map) {
             // Preserve authored photorealistic PBR textures from custom soldier GLBs
-            mat.envMapIntensity = 1.35;
+            mat.envMapIntensity = 1.3;
           } else {
             mat.color.multiply(armorTint);
-            mat.envMapIntensity = 1.3;
+            mat.envMapIntensity = 1.25;
           }
         }
         mesh.material = mat;
@@ -242,7 +337,8 @@ export function createRiggedSoldierInstance(
   cloned.position.x -= scaledCenter.x;
   cloned.position.z -= scaledCenter.z;
   cloned.position.y -= scaledBox.min.y;
-  group.add(cloned);
+  orientPivot.add(cloned);
+  group.add(orientPivot);
 
   const mixer = new THREE.AnimationMixer(cloned);
   const findClip = (patterns: string[]) => {
@@ -267,6 +363,7 @@ export function createRiggedSoldierInstance(
   if (runClip) actions.run = mixer.clipAction(runClip);
 
   let currentState: 'idle' | 'walk' | 'run' = 'idle';
+  let smoothedSpeed = 0;
   if (actions.idle) {
     actions.idle.play();
   } else if (actions.run) {
@@ -274,25 +371,41 @@ export function createRiggedSoldierInstance(
     currentState = 'run';
   }
 
-  const setState = (next: 'idle' | 'walk' | 'run') => {
-    if (next === currentState) return;
-    const prevAction = actions[currentState];
+  const applyStateTransition = (next: 'idle' | 'walk' | 'run', timeScale: number) => {
     const nextAction = actions[next] ?? actions.walk ?? actions.idle;
     if (!nextAction) return;
-    nextAction.reset();
-    nextAction.setEffectiveTimeScale(next === 'run' ? 1.15 : 1.0);
-    nextAction.setEffectiveWeight(1);
-    nextAction.play();
-    if (prevAction && prevAction !== nextAction) {
-      prevAction.crossFadeTo(nextAction, 0.18, true);
+    if (next !== currentState) {
+      const prevAction = actions[currentState];
+      nextAction.reset();
+      nextAction.setEffectiveTimeScale(timeScale);
+      nextAction.setEffectiveWeight(1);
+      nextAction.play();
+      if (prevAction && prevAction !== nextAction) {
+        prevAction.crossFadeTo(nextAction, next === 'idle' ? 0.22 : 0.16, true);
+      }
+      currentState = next;
+    } else {
+      nextAction.setEffectiveTimeScale(timeScale);
     }
-    currentState = next;
+  };
+
+  const setState = (next: 'idle' | 'walk' | 'run') => {
+    applyStateTransition(next, next === 'run' ? 1.05 : 1.0);
+  };
+
+  const updateLocomotion = (dt: number, horizontalSpeed: number) => {
+    const safeDt = Math.min(0.1, Math.max(0, dt));
+    smoothedSpeed = THREE.MathUtils.damp(smoothedSpeed, Math.max(0, horizontalSpeed), 12, safeDt);
+    const blend = computeBotLocomotionState(smoothedSpeed, currentState);
+    applyStateTransition(blend.state, blend.timeScale);
+    mixer.update(safeDt);
   };
 
   return {
     group,
     mixer,
     setState,
+    updateLocomotion,
     update: (dt: number) => mixer.update(dt),
     dispose: () => {
       mixer.stopAllAction();
@@ -378,6 +491,7 @@ export function createFittedPropInstance(
       mesh.receiveShadow = enableShadows;
       const mat = mesh.material;
       if (mat instanceof THREE.MeshStandardMaterial) {
+        optimizeGlbMaterialTextures(mat);
         mat.envMapIntensity = Math.max(mat.envMapIntensity, 1.15);
       }
     }
@@ -674,29 +788,36 @@ export function applyCamoFinishToMaterial(
     return;
   }
 
-  // Standard tactical camo or sleek dark anodized factory gunmetal with CNC brushed micro-detail
+  // Standard tactical camo or clean factory PBR finish (no aggressive procedural normal overrides on GLB meshes)
   if (isGlbMesh) {
-    const hasNativePbrMaps = Boolean(mat.map || mat.normalMap || mat.roughnessMap);
+    optimizeGlbMaterialTextures(mat);
+    const hasNativePbrMaps = Boolean(mat.map || mat.normalMap || mat.roughnessMap || mat.metalnessMap);
     if (hasNativePbrMaps) {
-      mat.envMapIntensity = Math.max(mat.envMapIntensity ?? 1.0, 1.5);
+      mat.envMapIntensity = Math.max(mat.envMapIntensity ?? 1.0, 1.35);
+      if (mat.normalMap && mat.normalScale) {
+        mat.normalScale.set(
+          Math.min(1.0, Math.max(-1.0, mat.normalScale.x)),
+          Math.min(1.0, Math.max(-1.0, mat.normalScale.y)),
+        );
+      }
+      if (!mat.roughnessMap && mat.roughness < 0.08) {
+        mat.roughness = 0.32;
+      }
       if (camoHex && camoId && camoId !== 'factory') {
         mat.color.set(camoHex);
       }
       mat.needsUpdate = true;
       return;
     }
-    const combatTex = getSharedCombatTextures();
+    // Unmapped GLB sub-material (e.g. machined barrels/cylinders/screws): clean satin gunmetal without noisy normal override
     mat.vertexColors = false;
-    mat.normalMap = combatTex.brushedNormal;
-    mat.normalScale.set(0.38, 0.38);
-    mat.roughnessMap = combatTex.brushedRough;
-    mat.envMapIntensity = 2.05;
-    mat.roughness = 0.34;
-    mat.metalness = 0.74;
+    mat.envMapIntensity = 1.45;
+    mat.roughness = Math.max(mat.roughness, 0.36);
+    mat.metalness = Math.max(mat.metalness, 0.62);
     if (camoHex && camoId && camoId !== 'factory') {
       mat.color.set(camoHex);
-    } else {
-      mat.color.setHex(0x3a4350);
+    } else if (mat.color.r < 0.03 && mat.color.g < 0.03 && mat.color.b < 0.03) {
+      mat.color.setHex(0x282d33);
     }
     mat.needsUpdate = true;
   } else if (camoHex && camoId && camoId !== 'factory') {
@@ -802,13 +923,38 @@ export interface WeaponGlbSockets {
   sightRail?: THREE.Vector3;
   rightHandIK?: THREE.Vector3;
   leftHandIK?: THREE.Vector3;
+  /** Exact local-space center of a built-in optic sightline (preserved red dot or cleared holographic lens). */
+  opticCenter?: THREE.Vector3;
+  clearedOpticMeshes?: string[];
+  preservedOpticMeshes?: string[];
+}
+
+/** Matches built-in optic glass/lens meshes that should be crystal-clear transparent glass (excludes translucent mag bodies). */
+export function isBuiltInOpticLensMesh(meshName: string): boolean {
+  const n = meshName.toLowerCase();
+  if (n.includes('glass_body') || n.includes('mag')) return false;
+  return (
+    n.includes('glass_scope') ||
+    n.includes('eotech_sight_glass') ||
+    n.includes('glass3_glass') ||
+    n.includes('optic_glass') ||
+    n.includes('scope_glass') ||
+    n.includes('sight_glass') ||
+    n.includes('reflex_lens') ||
+    n.includes('scope_lens')
+  );
+}
+
+/** Matches built-in illuminated reticle/red-dot meshes that must be preserved untouched (e.g. P90 Red_dot_Accs1_0). */
+export function isBuiltInOpticReticleMesh(meshName: string): boolean {
+  const n = meshName.toLowerCase();
+  return n.includes('red_dot') || n.includes('reddot') || n.includes('reticle');
 }
 
 /**
  * Instantiates a sculpted 3D weapon GLB normalized to targetLength along -Z (camera forward),
  * upright (top rail +Y, magazine/grip -Y), with welded smooth normals, Mastery camo support,
- * and exact embedded glTF attachment sockets (MuzzleSocket, EjectSocket, SightRailSocket,
- * RightHandIK, LeftHandIK) when present.
+ * clear built-in optic glass, preserved built-in red dots, and exact embedded glTF sockets.
  */
 export function createFittedWeaponModelInstance(
   tpl: LoadedPropTemplate,
@@ -841,6 +987,21 @@ export function createFittedWeaponModelInstance(
   // Nudge cleanly into operator's hands
   uprightPivot.position.set(0, 0.01, -targetLength * 0.06);
 
+  const opticLensMeshes: THREE.Mesh[] = [];
+  const preservedReticleMeshes: THREE.Mesh[] = [];
+  const clearedOpticMeshes: string[] = [];
+  const preservedOpticMeshes: string[] = [];
+
+  // Pre-count optic lenses so stacked multi-pane optics (e.g. AR-15 magnifier + EOTech = 4 panes)
+  // stay crystal-clear with zero haze stacking while single-pane reflex sights stay ~0.13 opacity.
+  let lensPaneCount = 0;
+  clone.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh && isBuiltInOpticLensMesh(obj.name)) {
+      lensPaneCount += 1;
+    }
+  });
+  const clearGlassOpacity = lensPaneCount >= 3 ? 0.075 : 0.13;
+
   clone.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh) {
       const mesh = obj as THREE.Mesh;
@@ -857,11 +1018,46 @@ export function createFittedWeaponModelInstance(
         ownedGeometries.push(smoothGeom);
       }
 
+      // 1. Preserve existing built-in red dot / reticle meshes untouched (e.g. P90 Red_dot_Accs1_0)
+      if (isBuiltInOpticReticleMesh(mesh.name)) {
+        mesh.renderOrder = 6;
+        const srcMat = mesh.material;
+        if (srcMat && !Array.isArray(srcMat)) {
+          const clonedReticleMat = srcMat.clone();
+          optimizeGlbMaterialTextures(clonedReticleMat);
+          mesh.material = clonedReticleMat;
+          ownedMaterials.push(clonedReticleMat);
+        }
+        preservedReticleMeshes.push(mesh);
+        preservedOpticMeshes.push(mesh.name);
+        return;
+      }
+
+      // 2. Clear opaque or heavily smoked built-in optic glass lenses to transparent clear glass
+      if (isBuiltInOpticLensMesh(mesh.name)) {
+        const clearLensMat = new THREE.MeshStandardMaterial({
+          color: 0xeef6ff,
+          transparent: true,
+          opacity: clearGlassOpacity,
+          roughness: 0.06,
+          metalness: 0.04,
+          envMapIntensity: 0.45,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        mesh.material = clearLensMat;
+        mesh.renderOrder = 4;
+        ownedMaterials.push(clearLensMat);
+        opticLensMeshes.push(mesh);
+        clearedOpticMeshes.push(mesh.name);
+        return;
+      }
+
       const srcMat = mesh.material;
       const mat =
         srcMat && !Array.isArray(srcMat) && srcMat instanceof THREE.MeshStandardMaterial
           ? srcMat.clone()
-          : new THREE.MeshStandardMaterial({ color: 0x3a424e, metalness: 0.72, roughness: 0.28 });
+          : new THREE.MeshStandardMaterial({ color: 0x3a424e, metalness: 0.68, roughness: 0.34 });
       applyCamoFinishToMaterial(mat, camoId, camoHex, true);
       mesh.material = mat;
       ownedMaterials.push(mat);
@@ -884,6 +1080,93 @@ export function createFittedWeaponModelInstance(
   sockets.sightRail = extractSocket('SightRailSocket');
   sockets.rightHandIK = extractSocket('RightHandIK');
   sockets.leftHandIK = extractSocket('LeftHandIK');
+  if (clearedOpticMeshes.length > 0) sockets.clearedOpticMeshes = clearedOpticMeshes;
+  if (preservedOpticMeshes.length > 0) sockets.preservedOpticMeshes = preservedOpticMeshes;
+
+  const computeMeshesLocalCenter = (meshes: THREE.Mesh[]): THREE.Vector3 | undefined => {
+    if (meshes.length === 0) return undefined;
+    const accBox = new THREE.Box3();
+    for (const m of meshes) {
+      accBox.expandByObject(m);
+    }
+    if (accBox.isEmpty()) return undefined;
+    const center = new THREE.Vector3();
+    accBox.getCenter(center);
+    return wrapper.worldToLocal(center);
+  };
+
+  if (preservedReticleMeshes.length > 0) {
+    // Use the exact preserved built-in red dot position (e.g. P90 Red_dot_Accs1_0) — NO duplicate reticle!
+    sockets.opticCenter = computeMeshesLocalCenter(preservedReticleMeshes);
+  } else if (opticLensMeshes.length > 0) {
+    // Blacked-out built-in optic cleared to glass (e.g. AR-15 Tactical EOTech + G33 magnifier):
+    // compute exact coaxial center and mount a crisp glowing centered red-dot holographic reticle!
+    const eotechLenses = opticLensMeshes.filter((m) => m.name.toLowerCase().includes('eotech'));
+    const reticleAnchorMeshes = eotechLenses.length > 0 ? eotechLenses : opticLensMeshes;
+    const lensCenter = computeMeshesLocalCenter(opticLensMeshes);
+    const reticleCenter = computeMeshesLocalCenter(reticleAnchorMeshes) ?? lensCenter;
+
+    if (lensCenter && reticleCenter) {
+      // Keep X/Y coaxial with the full optic tube center, placed at the EOTech glass Z plane
+      const sightPoint = new THREE.Vector3(lensCenter.x, lensCenter.y, reticleCenter.z);
+      sockets.opticCenter = sightPoint.clone();
+
+      const reticleGroup = new THREE.Group();
+      reticleGroup.name = '__builtin_optic_reticle__';
+      reticleGroup.position.copy(sightPoint);
+
+      const dotMat = new THREE.MeshBasicMaterial({
+        color: 0xff2b20,
+        transparent: true,
+        opacity: 0.98,
+        depthTest: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const haloMat = new THREE.MeshBasicMaterial({
+        color: 0xff3b2f,
+        transparent: true,
+        opacity: 0.52,
+        depthTest: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      ownedMaterials.push(dotMat, haloMat);
+
+      // Crisp 1-MOA glowing center dot
+      const dotGeo = new THREE.CircleGeometry(0.00105, 16);
+      const dotMesh = new THREE.Mesh(dotGeo, dotMat);
+      dotMesh.renderOrder = 7;
+      reticleGroup.add(dotMesh);
+      ownedGeometries.push(dotGeo);
+
+      // Subtle holographic EOTech outer ring
+      const ringGeo = new THREE.RingGeometry(0.0046, 0.00525, 28);
+      const ringMesh = new THREE.Mesh(ringGeo, haloMat);
+      ringMesh.renderOrder = 6;
+      reticleGroup.add(ringMesh);
+      ownedGeometries.push(ringGeo);
+
+      // 4 micro cardinal stadia ticks on the outer holographic ring
+      const tickGeo = new THREE.PlaneGeometry(0.00055, 0.0017);
+      ownedGeometries.push(tickGeo);
+      const tickOffsets: [number, number, number][] = [
+        [0, 0.0056, 0],
+        [0, -0.0056, 0],
+        [0.0056, 0, Math.PI / 2],
+        [-0.0056, 0, Math.PI / 2],
+      ];
+      for (const [tx, ty, rotZ] of tickOffsets) {
+        const tick = new THREE.Mesh(tickGeo, haloMat);
+        tick.position.set(tx, ty, 0);
+        tick.rotation.z = rotZ;
+        tick.renderOrder = 6;
+        reticleGroup.add(tick);
+      }
+
+      wrapper.add(reticleGroup);
+    }
+  }
 
   return {
     group: wrapper,
@@ -917,6 +1200,7 @@ export function loadMapEnvironmentModel(mapId: string, enableShadows = true): Pr
           mesh.receiveShadow = enableShadows;
           const m = mesh.material;
           if (m instanceof THREE.MeshStandardMaterial) {
+            optimizeGlbMaterialTextures(m);
             m.envMapIntensity = Math.max(m.envMapIntensity, 1.15);
           }
         }

@@ -3363,8 +3363,7 @@ export function buildOperatorAvatar(
     crouched = false,
   ) => {
     if (riggedCtrl) {
-      riggedCtrl.setState(moveSpeed > 4.2 ? 'run' : moveSpeed > 0.35 ? 'walk' : 'idle');
-      riggedCtrl.update(dt);
+      riggedCtrl.updateLocomotion(dt, moveSpeed);
     } else if (moveSpeed > 0.35) {
       walkPhase += dt * Math.min(13, Math.max(5.5, moveSpeed * 2.2));
       const swing = Math.sin(walkPhase) * 0.55;

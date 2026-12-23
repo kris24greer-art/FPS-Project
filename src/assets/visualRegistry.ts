@@ -364,7 +364,7 @@ let configuredMaxAnisotropy = 8;
 /** Call once when a WebGLRenderer initializes so registry textures use optimal GPU anisotropy. */
 export function setVisualRegistryAnisotropy(maxAnisotropy: number): void {
   if (Number.isFinite(maxAnisotropy) && maxAnisotropy >= 1) {
-    configuredMaxAnisotropy = Math.min(16, Math.max(4, Math.floor(maxAnisotropy)));
+    configuredMaxAnisotropy = Math.min(8, Math.max(4, Math.floor(maxAnisotropy)));
   }
 }
 

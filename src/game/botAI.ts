@@ -311,24 +311,23 @@ export function stepBotAI(
     const rz = nx * bot.strafeDir;
 
     if (bestDist > desiredRange + 3.0) {
-      // Advance cleanly forward with only slight diagonal angle, facing direction of travel
+      // Advance cleanly toward target while keeping chest & weapon oriented directly on target
       moveX = nx * 0.94 + rx * 0.22;
       moveZ = nz * 0.94 + rz * 0.22;
       speedScale = 0.88;
-      const moveYaw = Math.atan2(-moveX, -moveZ);
-      bot.yaw = lerpAngle(bot.yaw, moveYaw, Math.min(1, dt * 8));
+      bot.yaw = lerpAngle(bot.yaw, targetYaw, Math.min(1, dt * 10));
     } else if (bestDist < desiredRange - 3.5) {
       // Tactical backpedal while keeping rifle on target
       moveX = -nx * 0.85;
       moveZ = -nz * 0.85;
       speedScale = 0.38;
-      bot.yaw = lerpAngle(bot.yaw, targetYaw, Math.min(1, dt * 9));
+      bot.yaw = lerpAngle(bot.yaw, targetYaw, Math.min(1, dt * 11));
     } else {
       // Plant feet in firing stance (no sideways sliding!)
       moveX = 0;
       moveZ = 0;
       speedScale = 0;
-      bot.yaw = lerpAngle(bot.yaw, targetYaw, Math.min(1, dt * 9));
+      bot.yaw = lerpAngle(bot.yaw, targetYaw, Math.min(1, dt * 11));
     }
 
     // Aim telegraph warmup before firing
@@ -493,8 +492,8 @@ function pickRandomWaypoint(layout: MapLayoutData): { x: number; z: number } {
   };
 }
 
-function lerpAngle(a: number, b: number, t: number): number {
-  let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
-  if (diff < -Math.PI) diff += Math.PI * 2;
-  return a + diff * t;
+export function lerpAngle(a: number, b: number, t: number): number {
+  const twoPi = Math.PI * 2;
+  const diff = (((b - a + Math.PI) % twoPi) + twoPi) % twoPi - Math.PI;
+  return a + diff * Math.min(1, Math.max(0, t));
 }

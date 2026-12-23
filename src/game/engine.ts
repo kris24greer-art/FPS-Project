@@ -52,7 +52,12 @@ import { buildMap3D, buildOperatorAvatar, BuiltMapScene } from './mapBuilder';
 import { multiplayerNet, RemotePlayerSnapshot } from './network';
 import { TacticalPostProcessor } from './postfx';
 import { XP_REWARDS } from './progression';
-import { loadBiomeHdri, preloadSoldierTemplate, updateAnimatedCamos } from './realAssets';
+import {
+  loadBiomeHdri,
+  preloadSoldierTemplate,
+  setRealAssetsMaxAnisotropy,
+  updateAnimatedCamos,
+} from './realAssets';
 import {
   ActorOccupancy,
   clampBotTeamAllocation,
@@ -562,7 +567,9 @@ export class VanguardFPSEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
-    setVisualRegistryAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
+    const gpuMaxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    setVisualRegistryAnisotropy(gpuMaxAniso);
+    setRealAssetsMaxAnisotropy(gpuMaxAniso);
     this.applyPixelRatio();
     const initialShadowRes = this.getShadowResolution();
     this.renderer.shadowMap.enabled = initialShadowRes > 0;
@@ -577,7 +584,7 @@ export class VanguardFPSEngine {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(this.settings.fov, width / height, 0.05, 380);
+    this.camera = new THREE.PerspectiveCamera(this.settings.fov, width / height, 0.03, 380);
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
 
@@ -4333,10 +4340,14 @@ export class VanguardFPSEngine {
       !(isMagnifiedScope && this.adsFactor > 0.72) &&
       !(useUpgradedAdsOverlay && this.adsFactor > 0.62);
 
-    const hipX = 0.175;
-    const hipY = -0.165;
-    const hipZ = -0.43;
-    const adsX = 0.0;
+    const hipX = this.viewModel?.hipOffset?.[0] ?? 0.172;
+    const hipY = this.viewModel?.hipOffset?.[1] ?? -0.162;
+    const hipZ = this.viewModel?.hipOffset?.[2] ?? -0.42;
+    const hipRotX = this.viewModel?.hipRotation?.[0] ?? 0.0;
+    const hipRotY = this.viewModel?.hipRotation?.[1] ?? 0.0;
+    const hipRotZ = this.viewModel?.hipRotation?.[2] ?? 0.0;
+
+    const adsX = this.viewModel?.adsOffsetX ?? 0.0;
     const fallbackAdsY =
       activeOptic === 'iron'
         ? -(weapon.geometry.bodyHeight * 0.5 + 0.028)
@@ -4351,6 +4362,9 @@ export class VanguardFPSEngine {
         : activeOptic === 'iron'
         ? -0.34
         : -0.32;
+    const adsRotX = this.viewModel?.adsRotation?.[0] ?? 0.0;
+    const adsRotY = this.viewModel?.adsRotation?.[1] ?? 0.0;
+    const adsRotZ = this.viewModel?.adsRotation?.[2] ?? 0.0;
 
     const bobScale =
       (1 - this.adsFactor * 0.85) * (isMoving && this.grounded && this.slideTimer <= 0 ? 1 : 0.12) * shakeScale;
@@ -4424,10 +4438,13 @@ export class VanguardFPSEngine {
       THREE.MathUtils.lerp(hipY, adsY, this.adsFactor) - bobY + reloadDip + this.weaponSwayY - this.sprintBlend * 0.048 + slideTuckY + meleeY + inspY,
       THREE.MathUtils.lerp(hipZ, adsZ, this.adsFactor) + this.recoilKickPos + this.sprintBlend * 0.032 + slideTuckZ + meleeZ + inspZ,
     );
+    const baseRotX = THREE.MathUtils.lerp(hipRotX, adsRotX, this.adsFactor);
+    const baseRotY = THREE.MathUtils.lerp(hipRotY, adsRotY, this.adsFactor);
+    const baseRotZ = THREE.MathUtils.lerp(hipRotZ, adsRotZ, this.adsFactor);
     this.weaponHolder.rotation.set(
-      this.recoilKickPitch + reloadPitch - this.sprintBlend * 0.11 - this.slideBlend * 0.07 + meleeRotX + inspRotX,
-      reloadYaw + this.sprintBlend * 0.42 + this.slideBlend * 0.16 + this.weaponSwayX * 1.4 + meleeRotY + inspRotY,
-      this.weaponStrafeRoll + reloadRoll + this.sprintBlend * 0.24 + slideCant + meleeRotZ + inspRotZ,
+      baseRotX + this.recoilKickPitch + reloadPitch - this.sprintBlend * 0.11 - this.slideBlend * 0.07 + meleeRotX + inspRotX,
+      baseRotY + reloadYaw + this.sprintBlend * 0.42 + this.slideBlend * 0.16 + this.weaponSwayX * 1.4 + meleeRotY + inspRotY,
+      baseRotZ + this.weaponStrafeRoll + reloadRoll + this.sprintBlend * 0.24 + slideCant + meleeRotZ + inspRotZ,
     );
 
     // Muzzle flash star sprite & dynamic light fade (compact flash damped 60% in ADS, respects suppressor & flash_hider)

@@ -9,15 +9,170 @@ import { OperatorId, WeaponAttachments, WeaponDef } from '../types/game';
 import { applyCamoFinishToMaterial, createFittedWeaponModelInstance, loadWeaponModelTemplate } from './realAssets';
 import { getSharedCombatTextures } from './textures';
 
+export interface WeaponModelOverride {
+  /** Normalized physical weapon length along -Z in meters for authentic first-person scale. */
+  targetLength: number;
+  /** First-person hipfire position [x, y, z] in camera space. */
+  hipOffset: [number, number, number];
+  /** Subtle hipfire rotation [rx, ry, rz] in radians. */
+  hipRotation: [number, number, number];
+  /**
+   * Calibrated ADS alignment [x, yTrim, z] in camera space:
+   * - x: lateral alignment so rear/front sights or optic dot sit at exact screen x = 0
+   * - yTrim: vertical fine trim added on top of exact opticCenter/sightYFrac alignment
+   * - z: eye-relief Z distance (negative, clear of camera near plane)
+   */
+  adsOffset: [number, number, number];
+  /** Subtle ADS rotation [rx, ry, rz] in radians to co-align rear & front sights along -Z. */
+  adsRotation: [number, number, number];
+  /** Vertical height fraction [minY..maxY] of iron sightline (used when weapon has no built-in opticCenter). */
+  sightYFrac: number;
+  /** Per-weapon delta [dx, dy, dz] anchoring right hand flush onto the weapon's pistol grip socket. */
+  gripOffset: [number, number, number];
+  /** Per-weapon delta [dx, dy, dz] anchoring left hand flush onto the handguard, pistol wrap, or carry handle. */
+  leftHandOffset: [number, number, number];
+  /** First-person ergonomic hand pose style. */
+  gripStyle: 'rifle' | 'pistol' | 'chainsaw';
+}
+
+/**
+ * Calibrated per-weapon physical scale, hipfire framing, ADS centering/rotation,
+ * and first-person hand-grip offsets for all 10 sculpted 3D GLB weapons.
+ * Drop-in ready for any future swapped .glb by weapon ID.
+ */
+export const WEAPON_MODEL_OVERRIDES: Record<string, WeaponModelOverride> = {
+  ar_vx4: {
+    targetLength: 0.72,
+    hipOffset: [0.168, -0.156, -0.41],
+    hipRotation: [0.0, 0.02, 0.0],
+    // Coaxial EOTech + G33 magnifier cleared to transparent glass; opticCenter locks red dot dead-center (0,0)
+    adsOffset: [0.0, 0.0, -0.35],
+    adsRotation: [0.0, 0.0, 0.0],
+    sightYFrac: 0.915,
+    gripOffset: [-0.002, 0.01, -0.014],
+    leftHandOffset: [0.004, -0.008, 0.012],
+    gripStyle: 'rifle',
+  },
+  ar_an94: {
+    targetLength: 0.72,
+    hipOffset: [0.168, -0.154, -0.42],
+    hipRotation: [0.0, 0.02, 0.0],
+    adsOffset: [0.007, -0.003, -0.39],
+    adsRotation: [-0.008, 0.0, 0.0],
+    sightYFrac: 0.962,
+    gripOffset: [-0.002, 0.01, -0.012],
+    leftHandOffset: [0.004, -0.008, 0.01],
+    gripStyle: 'rifle',
+  },
+  ar_scarab_h: {
+    targetLength: 0.73,
+    hipOffset: [0.17, -0.16, -0.42],
+    hipRotation: [0.0, 0.02, 0.0],
+    adsOffset: [-0.003, -0.002, -0.40],
+    adsRotation: [-0.012, 0.0, 0.0],
+    sightYFrac: 0.942,
+    gripOffset: [-0.002, 0.012, -0.012],
+    leftHandOffset: [0.004, -0.006, 0.012],
+    gripStyle: 'rifle',
+  },
+  smg_vector_k: {
+    targetLength: 0.56,
+    hipOffset: [0.156, -0.15, -0.37],
+    hipRotation: [0.0, 0.024, 0.0],
+    adsOffset: [0.005, -0.010, -0.34],
+    adsRotation: [0.0, 0.016, 0.0],
+    sightYFrac: 0.935,
+    gripOffset: [-0.002, 0.006, -0.012],
+    leftHandOffset: [0.005, -0.002, 0.014],
+    gripStyle: 'rifle',
+  },
+  smg_ump45: {
+    targetLength: 0.58,
+    hipOffset: [0.158, -0.154, -0.38],
+    hipRotation: [0.0, 0.024, 0.0],
+    adsOffset: [-0.002, 0.002, -0.36],
+    adsRotation: [-0.006, 0.0, 0.0],
+    sightYFrac: 0.932,
+    gripOffset: [-0.002, 0.01, -0.01],
+    leftHandOffset: [0.005, -0.006, 0.014],
+    gripStyle: 'rifle',
+  },
+  smg_p90_pdw: {
+    targetLength: 0.52,
+    hipOffset: [0.152, -0.146, -0.36],
+    hipRotation: [0.0, 0.024, 0.0],
+    // Preserved built-in Red_dot_Accs1_0 mesh drives exact opticCenter dead-center (0,0)
+    adsOffset: [0.0, 0.0, -0.32],
+    adsRotation: [0.0, 0.0, 0.0],
+    sightYFrac: 0.938,
+    gripOffset: [-0.002, 0.016, -0.006],
+    leftHandOffset: [0.006, 0.008, 0.014],
+    gripStyle: 'rifle',
+  },
+  smg_mp40: {
+    targetLength: 0.60,
+    hipOffset: [0.16, -0.146, -0.39],
+    hipRotation: [0.0, 0.024, 0.0],
+    adsOffset: [-0.002, -0.002, -0.43],
+    adsRotation: [-0.014, 0.0, 0.0],
+    sightYFrac: 0.945,
+    gripOffset: [-0.002, 0.01, -0.014],
+    leftHandOffset: [0.004, -0.004, 0.012],
+    gripStyle: 'rifle',
+  },
+  hg_jw3_combat: {
+    targetLength: 0.24,
+    hipOffset: [0.135, -0.125, -0.32],
+    hipRotation: [0.02, 0.032, 0.0],
+    adsOffset: [0.001, 0.0, -0.33],
+    adsRotation: [0.004, 0.0, 0.0],
+    sightYFrac: 0.965,
+    gripOffset: [-0.005, 0.022, -0.02],
+    leftHandOffset: [-0.008, 0.016, -0.022],
+    gripStyle: 'pistol',
+  },
+  sp_plasma_rifle: {
+    targetLength: 0.32,
+    hipOffset: [0.145, -0.132, -0.34],
+    hipRotation: [0.02, 0.032, 0.0],
+    adsOffset: [0.002, 0.001, -0.35],
+    adsRotation: [-0.012, 0.0, 0.0],
+    sightYFrac: 0.962,
+    gripOffset: [-0.005, 0.018, -0.02],
+    leftHandOffset: [0.004, -0.014, 0.084],
+    gripStyle: 'pistol',
+  },
+  lmg_m134: {
+    targetLength: 0.80,
+    hipOffset: [0.21, -0.22, -0.44],
+    hipRotation: [0.04, 0.04, -0.04],
+    // Braced low-slung hip-ADS stance keeps rotary barrels clear below center sightline (0,0)
+    adsOffset: [0.115, -0.105, -0.42],
+    adsRotation: [0.025, 0.02, -0.02],
+    sightYFrac: 0.74,
+    gripOffset: [-0.008, 0.02, -0.022],
+    leftHandOffset: [-0.002, -0.036, -0.025],
+    gripStyle: 'chainsaw',
+  },
+};
+
 export interface BuiltWeaponModel {
   root: THREE.Group;
   muzzlePoint: THREE.Vector3;
   muzzleFlashMesh: THREE.Object3D;
   ejectionPoint: THREE.Vector3;
-  /** Exact ADS Y alignment computed from mounted 3D GLB top rail (box.max.y). */
+  /** Per-weapon hipfire camera-space position [x, y, z]. */
+  hipOffset?: [number, number, number];
+  /** Per-weapon hipfire rotation [rx, ry, rz]. */
+  hipRotation?: [number, number, number];
+  /** Exact ADS X alignment so iron sights or built-in optic dot sit at screen x = 0. */
+  adsOffsetX?: number;
+  /** Exact ADS Y alignment computed from built-in optic center or calibrated iron sightline. */
   adsOffsetY?: number;
-  /** Exact ADS Z offset computed from mounted 3D GLB rear stock (box.max.z) to prevent camera near-plane clipping. */
+  /** Exact ADS Z offset computed for comfortable eye relief with zero near-plane clipping. */
   adsOffsetZ?: number;
+  /** Subtle ADS rotation [rx, ry, rz] to co-align rear & front sights along -Z. */
+  adsRotation?: [number, number, number];
   dispose: () => void;
 }
 
@@ -1323,7 +1478,10 @@ export function buildWeaponViewmodel(
     rightGrip: THREE.Vector3,
     leftSupport: THREE.Vector3,
     handguardHalfWidth: number,
+    gripStyle: 'rifle' | 'pistol' | 'chainsaw' = isPistol ? 'pistol' : 'rifle',
   ): THREE.Group => {
+    const isPistolPose = gripStyle === 'pistol';
+    const isChainsawPose = gripStyle === 'chainsaw';
     const opPalettes: Record<string, { sleeve: string; cuff: string; glove: string; knuckle: string; accent: string }> = {
       spector_recon: { sleeve: '#384635', cuff: '#232c21', glove: '#1a201c', knuckle: '#3a4a38', accent: '#8ca478' },
       vanguard_breacher: { sleeve: '#6e583f', cuff: '#4a3a28', glove: '#231e19', knuckle: '#5c4b37', accent: '#c98a2c' },
@@ -1538,114 +1696,124 @@ export function buildWeaponViewmodel(
       parent.add(fRoot);
     };
 
-    // --- RIGHT TRIGGER HAND & FOREARM ---
+    // --- RIGHT TRIGGER HAND & FOREARM (tightly anchored to grip socket, zero floating gap) ---
     const rHand = new THREE.Group();
     rHand.position.copy(rightGrip);
 
-    // Contoured palm wrapping right side of pistol grip
+    // Contoured palm wrapping directly around right side of pistol grip
     const rPalm = new THREE.Mesh(
-      trackGeo(createBeveledExtrude(0.052, 0.062, 0.068, 0.01)),
+      trackGeo(createBeveledExtrude(0.048, 0.058, 0.064, 0.009)),
       gloveMat,
     );
-    rPalm.position.set(0.012, -0.008, 0.012);
-    rPalm.rotation.set(0.22, -0.08, -0.06);
+    rPalm.position.set(0.005, -0.004, 0.005);
+    rPalm.rotation.set(0.2, -0.08, -0.05);
     rHand.add(rPalm);
 
     // Carbon-fiber knuckle armor + 4 knuckle domes
     const rKnuckleBar = new THREE.Mesh(
-      trackGeo(createBeveledExtrude(0.016, 0.052, 0.022, 0.005)),
+      trackGeo(createBeveledExtrude(0.015, 0.048, 0.02, 0.004)),
       knuckleMat,
     );
-    rKnuckleBar.position.set(0.036, -0.004, -0.006);
-    rKnuckleBar.rotation.x = 0.22;
+    rKnuckleBar.position.set(0.028, -0.002, -0.009);
+    rKnuckleBar.rotation.x = 0.2;
     rHand.add(rKnuckleBar);
 
     for (let i = 0; i < 4; i++) {
-      const dome = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.0075, 8, 8)), knuckleMat);
-      dome.position.set(0.039, 0.014 - i * 0.0145, -0.008 + i * 0.002);
+      const dome = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.007, 8, 8)), knuckleMat);
+      dome.position.set(0.031, 0.013 - i * 0.0135, -0.011 + i * 0.002);
       rHand.add(dome);
     }
 
     // Extended trigger finger (index) reaching forward toward trigger guard
-    addFinger(rHand, new THREE.Vector3(0.026, 0.016, -0.016), 0.028, 0.022, 0.0078, [Math.PI * 0.54, 0, 0.16], -0.45);
-    // 3 articulated grip fingers (middle, ring, pinky) curled around front of grip
-    addFinger(rHand, new THREE.Vector3(0.024, 0.001, -0.018), 0.026, 0.022, 0.0078, [Math.PI * 0.5, 0.52, 0.35], 1.15);
-    addFinger(rHand, new THREE.Vector3(0.022, -0.015, -0.015), 0.024, 0.020, 0.0074, [Math.PI * 0.5, 0.56, 0.38], 1.2);
-    addFinger(rHand, new THREE.Vector3(0.020, -0.029, -0.011), 0.020, 0.016, 0.0068, [Math.PI * 0.5, 0.60, 0.42], 1.22);
+    addFinger(rHand, new THREE.Vector3(0.02, 0.014, -0.016), 0.026, 0.02, 0.0074, [Math.PI * 0.54, 0, 0.16], -0.45);
+    // 3 articulated grip fingers (middle, ring, pinky) curled snugly around front of grip
+    addFinger(rHand, new THREE.Vector3(0.018, 0.0, -0.018), 0.025, 0.02, 0.0074, [Math.PI * 0.5, 0.52, 0.35], 1.15);
+    addFinger(rHand, new THREE.Vector3(0.017, -0.014, -0.015), 0.023, 0.019, 0.007, [Math.PI * 0.5, 0.56, 0.38], 1.2);
+    addFinger(rHand, new THREE.Vector3(0.015, -0.027, -0.011), 0.019, 0.015, 0.0065, [Math.PI * 0.5, 0.60, 0.42], 1.22);
 
     // Right thumb curving over the backstrap onto the left side of the grip
-    addFinger(rHand, new THREE.Vector3(-0.008, 0.014, 0.022), 0.024, 0.019, 0.0086, [0.95, -0.55, -0.62], 0.42);
+    addFinger(rHand, new THREE.Vector3(-0.01, 0.013, 0.018), 0.023, 0.018, 0.0082, [0.95, -0.55, -0.62], 0.42);
 
     armsGroup.add(rHand);
 
-    const rWrist = rightGrip.clone().add(new THREE.Vector3(0.018, -0.026, 0.036));
-    const rElbow = rightGrip.clone().add(new THREE.Vector3(0.135, -0.175, 0.23));
+    const rWrist = rightGrip.clone().add(new THREE.Vector3(0.014, -0.022, 0.032));
+    const rElbow = rightGrip.clone().add(
+      isPistolPose
+        ? new THREE.Vector3(0.115, -0.155, 0.21)
+        : isChainsawPose
+        ? new THREE.Vector3(0.15, -0.19, 0.24)
+        : new THREE.Vector3(0.13, -0.17, 0.225),
+    );
     buildAnatomicalForearm(rWrist, rElbow, false);
 
     // --- LEFT SUPPORT HAND & FOREARM ---
     const lHand = new THREE.Group();
     lHand.position.copy(leftSupport);
+    if (isChainsawPose) {
+      // Overhand side-angled chainsaw grip on top carry bar (keeps forearm low-left, never blocking center)
+      lHand.rotation.set(0.14, 0.16, 0.48);
+    }
 
     const lPalm = new THREE.Mesh(
-      trackGeo(createBeveledExtrude(0.062, 0.044, 0.074, 0.01)),
+      trackGeo(createBeveledExtrude(0.056, 0.042, 0.068, 0.009)),
       gloveMat,
     );
-    lPalm.position.set(-0.006, -0.016, 0.006);
-    lPalm.rotation.set(0.08, 0.14, -0.24);
+    lPalm.position.set(-0.004, -0.009, 0.004);
+    lPalm.rotation.set(0.08, 0.14, isPistolPose ? 0.12 : -0.22);
     lHand.add(lPalm);
 
     // Palm suede grip pad
     const lPad = new THREE.Mesh(
-      trackGeo(createBeveledExtrude(0.052, 0.014, 0.056, 0.005)),
+      trackGeo(createBeveledExtrude(0.048, 0.013, 0.052, 0.005)),
       palmPadMat,
     );
-    lPad.position.set(0.0, 0.004, 0.002);
-    lPad.rotation.set(0.06, 0.12, -0.2);
+    lPad.position.set(0.0, 0.006, 0.002);
+    lPad.rotation.set(0.06, 0.12, isPistolPose ? 0.1 : -0.18);
     lHand.add(lPad);
 
     // Outer knuckle guard on left hand
     const lKnuckles = new THREE.Mesh(
-      trackGeo(createBeveledExtrude(0.016, 0.024, 0.056, 0.005)),
+      trackGeo(createBeveledExtrude(0.015, 0.022, 0.052, 0.005)),
       knuckleMat,
     );
-    lKnuckles.position.set(-0.032, -0.022, -0.002);
-    lKnuckles.rotation.z = -0.25;
+    lKnuckles.position.set(-0.028, -0.015, -0.002);
+    lKnuckles.rotation.z = -0.22;
     lHand.add(lKnuckles);
 
-    if (!isPistol) {
-      // C-clamp thumb wrapping cleanly up the left side of the handguard
+    if (!isPistolPose) {
+      // C-clamp thumb wrapping cleanly up the left side of the handguard or carry bar
       addFinger(
         lHand,
-        new THREE.Vector3(-handguardHalfWidth * 0.72, 0.006, 0.016),
-        0.028,
-        0.022,
-        0.0088,
-        [-0.95, 0.18, -0.35],
+        new THREE.Vector3(-Math.min(0.026, handguardHalfWidth * 0.68), 0.008, 0.014),
+        0.026,
+        0.02,
+        0.0084,
+        [-0.92, 0.18, -0.35],
         -0.55,
       );
       // 4 articulated support fingers curling underneath and up the right side of the handguard
       for (let i = 0; i < 4; i++) {
-        const zOff = -0.024 + i * 0.0155;
-        const fLen = i === 3 ? 0.021 : 0.027;
+        const zOff = -0.022 + i * 0.0145;
+        const fLen = i === 3 ? 0.02 : 0.025;
         addFinger(
           lHand,
-          new THREE.Vector3(0.018, -0.014, zOff),
+          new THREE.Vector3(0.016, -0.009, zOff),
           fLen,
           fLen * 0.82,
-          i === 3 ? 0.0068 : 0.0076,
+          i === 3 ? 0.0065 : 0.0073,
           [0, 0, Math.PI * 0.64],
           -0.85,
         );
       }
     } else {
-      // Two-handed pistol support wrap around the right hand fingers
+      // Two-handed pistol/revolver support wrap snugly cradling the right grip
       for (let i = 0; i < 4; i++) {
         addFinger(
           lHand,
-          new THREE.Vector3(0.004, 0.008 - i * 0.013, -0.022),
-          0.024,
-          0.020,
-          0.0072,
+          new THREE.Vector3(0.006, 0.008 - i * 0.0125, -0.018),
+          0.022,
+          0.018,
+          0.0068,
           [Math.PI * 0.48, -0.45, -0.32],
           -1.05,
         );
@@ -1654,8 +1822,18 @@ export function buildWeaponViewmodel(
 
     armsGroup.add(lHand);
 
-    const lWrist = leftSupport.clone().add(new THREE.Vector3(-0.012, -0.016, 0.028));
-    const lElbow = leftSupport.clone().add(new THREE.Vector3(-0.175, -0.165, 0.22));
+    const lWrist = leftSupport.clone().add(
+      isChainsawPose
+        ? new THREE.Vector3(-0.026, -0.02, 0.022)
+        : new THREE.Vector3(-0.012, -0.014, 0.026),
+    );
+    const lElbow = leftSupport.clone().add(
+      isPistolPose
+        ? new THREE.Vector3(-0.115, -0.155, 0.21)
+        : isChainsawPose
+        ? new THREE.Vector3(-0.24, -0.24, 0.16)
+        : new THREE.Vector3(-0.165, -0.16, 0.215),
+    );
     buildAnatomicalForearm(lWrist, lElbow, true);
 
     return armsGroup;
@@ -2095,12 +2273,22 @@ export function buildWeaponViewmodel(
       });
     }
   } else if (typeof window !== 'undefined') {
-    // Standard sculpted 3D weapon GLB path for all non-overhauled weapons (or future .glb drop-in for upgraded weapons)
-    const targetLen = isSniper
-      ? 0.86
-      : isPistol
-      ? 0.38
-      : Math.min(0.76, Math.max(0.62, g.bodyLength + g.barrelLength + 0.16));
+    // Standard sculpted 3D weapon GLB path calibrated via WEAPON_MODEL_OVERRIDES
+    const override = WEAPON_MODEL_OVERRIDES[weapon.id];
+    const targetLen =
+      override?.targetLength ??
+      (isSniper
+        ? 0.84
+        : isPistol
+        ? 0.25
+        : Math.min(0.74, Math.max(0.56, g.bodyLength + g.barrelLength + 0.14)));
+
+    if (override) {
+      modelHandle.hipOffset = [...override.hipOffset];
+      modelHandle.hipRotation = [...override.hipRotation];
+      modelHandle.adsRotation = [...override.adsRotation];
+    }
+
     const camoHex = camo && camo.colorHex ? camo.colorHex : undefined;
     void loadWeaponModelTemplate(weapon.id).then((tpl) => {
       if (disposed || !tpl) return;
@@ -2118,12 +2306,10 @@ export function buildWeaponViewmodel(
       if (Number.isFinite(glbBox.max.y) && Number.isFinite(glbBox.max.z)) {
         const glbW = Math.max(0.04, glbBox.max.x - glbBox.min.x);
         const glbH = Math.max(0.08, glbBox.max.y - glbBox.min.y);
-        const glbLen = Math.max(0.28, glbBox.max.z - glbBox.min.z);
-        const frontZ = glbBox.min.z + Math.max(0.045, glbLen * 0.12);
+        const glbLen = Math.max(0.2, glbBox.max.z - glbBox.min.z);
+        const frontZ = glbBox.min.z + Math.max(0.04, glbLen * 0.12);
         const rearZ = sockets.sightRail ? sockets.sightRail.z : Math.min(glbBox.max.z - glbLen * 0.34, 0.0);
 
-        // Prefer exact embedded SightRailSocket Y (seated flush on top Picatinny rail, zero air gap),
-        // falling back to live mesh surface sampling for legacy GLBs without sockets.
         const fallbackRailY = glbBox.min.y + glbH * 0.78;
         const rearSurfaceY = sockets.sightRail
           ? sockets.sightRail.y
@@ -2141,7 +2327,7 @@ export function buildWeaponViewmodel(
           ejectionPoint.copy(sockets.eject);
         }
 
-        // Rebuild operator arms anchored directly onto this sculpted GLB's RightHandIK & LeftHandIK sockets
+        // Rebuild operator arms anchored directly onto GLB RightHandIK & LeftHandIK + per-weapon gripOffset/leftHandOffset
         if (options.showArms) {
           const oldArms = root.getObjectByName('__operator_arms__');
           if (oldArms) root.remove(oldArms);
@@ -2149,39 +2335,43 @@ export function buildWeaponViewmodel(
           const glbRightGrip =
             sockets.rightHandIK?.clone() ??
             new THREE.Vector3(
-              Math.max(0.012, glbW * 0.22),
+              Math.max(0.01, glbW * 0.2),
               glbBox.min.y + glbH * 0.28,
               glbBox.min.z + glbLen * 0.64,
             );
           const glbLeftSupport =
             sockets.leftHandIK?.clone() ??
             new THREE.Vector3(
-              -Math.max(0.012, glbW * 0.22),
+              -Math.max(0.01, glbW * 0.2),
               glbBox.min.y + glbH * 0.44,
               glbBox.min.z + glbLen * 0.34,
             );
-          root.add(buildOperatorArms(glbRightGrip, glbLeftSupport, Math.max(0.024, glbW * 0.5)));
+          if (override) {
+            glbRightGrip.add(new THREE.Vector3(...override.gripOffset));
+            glbLeftSupport.add(new THREE.Vector3(...override.leftHandOffset));
+          }
+          const gripStyle = override?.gripStyle ?? (isPistol ? 'pistol' : 'rifle');
+          root.add(buildOperatorArms(glbRightGrip, glbLeftSupport, Math.max(0.022, glbW * 0.48), gripStyle));
         }
 
-        // Never mount blocky procedural optics or extra iron sights onto our real 3D GLB models!
-        // Align camera eye directly down each GLB weapon's own built-in iron sights (or built-in P90 red dot)
-        // so aiming down sights centers cleanly on the exact bullet impact line (x = 0, y = 0).
-        const BUILT_IN_SIGHT_Y_FRAC: Record<string, number> = {
-          ar_vx4: 0.96,
-          ar_an94: 0.96,
-          ar_scarab_h: 0.90,
-          smg_vector_k: 0.98,
-          smg_ump45: 0.96,
-          smg_p90_pdw: 0.93,
-          smg_mp40: 0.95,
-          hg_jw3_combat: 0.96,
-          lmg_m134: 0.85,
-          sp_plasma_rifle: 0.88,
-        };
-        const sightFrac = BUILT_IN_SIGHT_Y_FRAC[weapon.id] ?? 0.95;
-        const builtInSightY = glbBox.min.y + glbH * sightFrac;
-        modelHandle.adsOffsetY = -builtInSightY;
-        modelHandle.adsOffsetZ = -Math.max(0.28, glbBox.max.z + 0.07);
+        // Align camera eye dead-center (0, 0) onto exact built-in optic dot (P90 / AR-15 EOTech)
+        // OR calibrated iron-sight line via WEAPON_MODEL_OVERRIDES with zero near-plane clipping.
+        const [ovAdsX, ovAdsYTrim, ovAdsZ] = override?.adsOffset ?? [0, 0, -Math.max(0.32, glbBox.max.z + 0.075)];
+        if (sockets.opticCenter) {
+          modelHandle.adsOffsetX = -sockets.opticCenter.x + ovAdsX;
+          modelHandle.adsOffsetY = -sockets.opticCenter.y + ovAdsYTrim;
+        } else {
+          const sightFrac = override?.sightYFrac ?? 0.945;
+          const builtInSightY = glbBox.min.y + glbH * sightFrac;
+          modelHandle.adsOffsetX = ovAdsX;
+          modelHandle.adsOffsetY = -builtInSightY + ovAdsYTrim;
+        }
+        // Guarantee rear of weapon clears camera near plane (0.03) cleanly
+        const minSafeAdsZ = -(glbBox.max.z + 0.055);
+        modelHandle.adsOffsetZ = Math.min(ovAdsZ, minSafeAdsZ);
+        if (override) {
+          modelHandle.adsRotation = [...override.adsRotation];
+        }
       }
 
       root.add(fitted.group);
