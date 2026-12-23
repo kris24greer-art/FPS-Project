@@ -68,8 +68,12 @@ import {
 import { lerpAngle } from './botAI';
 import {
   SOLDIER_FORWARD_YAW_OFFSET,
+  WEAPON_GLB_YAW_OVERRIDES,
   computeBotLocomotionState,
+  computeWeaponMeshBounds,
   createAdjustableReticle,
+  createBuiltInOpticGlassMaterial,
+  createFittedWeaponModelInstance,
   getRealAssetsMaxAnisotropy,
   isBuiltInOpticLensMesh,
   isBuiltInOpticReticleMesh,
@@ -810,11 +814,11 @@ test('Ironbox (Shipment) maintains exact 34m x 34m square layout with double-sta
   }
 });
 
-test('WEAPON_MODEL_OVERRIDES covers all 10 GLB weapons with normalized proportions, hand-grip offsets, cheek-weld ADS, and balanced PBR materialGrade', () => {
+test('WEAPON_MODEL_OVERRIDES covers all 12 GLB weapons with normalized proportions, hand-grip offsets, cheek-weld ADS, and balanced PBR materialGrade', () => {
   for (const w of WEAPON_REGISTRY) {
     const ov = WEAPON_MODEL_OVERRIDES[w.id];
     assert.ok(ov, `Missing WEAPON_MODEL_OVERRIDES entry for ${w.id}`);
-    assert.ok(Number.isFinite(ov.targetLength) && ov.targetLength >= 0.2 && ov.targetLength <= 0.9, `${w.id} targetLength out of bounds`);
+    assert.ok(Number.isFinite(ov.targetLength) && ov.targetLength >= 0.18 && ov.targetLength <= 0.95, `${w.id} targetLength out of bounds`);
     if (w.weaponClass === 'Handgun') {
       assert.ok(ov.targetLength <= 0.30, `Handgun ${w.id} should be pistol-scaled (<= 0.30m)`);
       assert.equal(ov.gripStyle, 'pistol');
@@ -999,7 +1003,7 @@ test('Sight Alignment storage persists per-weapon Hipfire/ADS/Hands/Zoom tuning,
   const base = WEAPON_MODEL_OVERRIDES.ar_vx4;
   const initial = buildTuningFromOverride(base, 54);
   assert.equal(initial.scale, 1.0);
-  assert.equal(initial.adsZoomFov, 54);
+  assert.equal(initial.adsZoomFov, 58);
 
   // Tune Hipfire, ADS, scale, ADS zoom FOV, Right & Left hands, and hide hands in editor
   const tuned = {
@@ -1185,6 +1189,223 @@ test('Per-optic reticle storage persists placement/size/color/glow/style, resolv
   resetReticleTuning('red_dot_sight', mockStorage);
   assert.equal(loadEffectiveReticleTuning('red_dot_sight', 'ar_an94', mockStorage).source, 'default');
   assert.equal(backing.has(RETICLE_TUNING_STORAGE_KEY), false);
+});
+
+test('Honey Badger (honey_badger) flips 180° to point downrange (-Z) and normalizes to rifle scale even with stray outlier meshes', () => {
+  const hbOverride = WEAPON_MODEL_OVERRIDES.honey_badger;
+  assert.ok(hbOverride);
+  assert.equal(hbOverride.baseYawOffset, Math.PI, 'honey_badger must declare Math.PI (180°) yaw correction');
+  assert.equal(WEAPON_GLB_YAW_OVERRIDES.honey_badger, Math.PI, 'realAssets default yaw map must enforce Math.PI for honey_badger');
+  assert.ok(
+    hbOverride.targetLength >= 0.68 && hbOverride.targetLength <= 0.76,
+    `honey_badger targetLength (${hbOverride.targetLength}) should match standard carbine/rifle scale (~0.72m)`,
+  );
+
+  // Synthetic GLB oriented backwards (barrel pointing +Z, stock toward -Z) plus a distant stray outlier node
+  const rawScene = new THREE.Group();
+  const receiver = new THREE.Mesh(
+    new THREE.BoxGeometry(0.06, 0.16, 0.50),
+    new THREE.MeshStandardMaterial({ color: 0x222222 }),
+  );
+  receiver.name = 'HoneyBadger_Receiver';
+  rawScene.add(receiver);
+
+  const barrelTip = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.015, 0.015, 0.30, 8),
+    new THREE.MeshStandardMaterial({ color: 0x333333 }),
+  );
+  barrelTip.name = 'Barrel_Muzzle_Tip';
+  barrelTip.rotation.x = Math.PI / 2;
+  barrelTip.position.set(0, 0.03, 0.35); // Authored backwards (+Z)
+  rawScene.add(barrelTip);
+
+  const outlier = new THREE.Mesh(
+    new THREE.BoxGeometry(0.01, 0.01, 0.01),
+    new THREE.MeshStandardMaterial({ color: 0x111111 }),
+  );
+  outlier.name = 'StrayHelperOutlier';
+  outlier.position.set(12, 8, -15);
+  rawScene.add(outlier);
+
+  const bounds = computeWeaponMeshBounds(rawScene);
+  assert.ok(bounds.size.z > 0.7 && bounds.size.z < 1.1, 'Outlier mesh must not inflate rifle bounding length');
+
+  const fitted = createFittedWeaponModelInstance(
+    {
+      slug: 'honey_badger',
+      scene: rawScene,
+      size: bounds.size,
+      center: bounds.center,
+      minY: bounds.box.min.y,
+    },
+    hbOverride.targetLength,
+    undefined,
+    'factory',
+    hbOverride.materialGrade,
+    undefined,
+    hbOverride.baseYawOffset,
+  );
+
+  fitted.group.updateMatrixWorld(true);
+  const fittedBarrel = fitted.group.getObjectByName('Barrel_Muzzle_Tip');
+  assert.ok(fittedBarrel, 'Barrel mesh must exist in fitted weapon');
+  const barrelWorld = new THREE.Vector3();
+  fittedBarrel!.getWorldPosition(barrelWorld);
+  assert.ok(
+    barrelWorld.z < -0.2,
+    `Expected Honey Badger barrel tip to point downrange (-Z), got z=${barrelWorld.z.toFixed(3)}`,
+  );
+
+  // Verify rifle body normalized length matches targetLength (~0.72m)
+  const rifleOnlyBox = new THREE.Box3();
+  const fittedReceiver = fitted.group.getObjectByName('HoneyBadger_Receiver');
+  assert.ok(fittedReceiver);
+  rifleOnlyBox.expandByObject(fittedReceiver!);
+  rifleOnlyBox.expandByObject(fittedBarrel!);
+  const fittedSize = new THREE.Vector3();
+  rifleOnlyBox.getSize(fittedSize);
+  assert.ok(
+    Math.abs(fittedSize.z - hbOverride.targetLength) < 0.03,
+    `Expected normalized Honey Badger length ~${hbOverride.targetLength}m, got ${fittedSize.z.toFixed(3)}m`,
+  );
+
+  fitted.dispose();
+});
+
+test('FN 502 Tactical optic lens converts ONLY lens glass to crystal-clear transparent glass while keeping housing opaque and reticle centered', () => {
+  // Name/material classification checks
+  assert.equal(isBuiltInOpticLensMesh('Object_14', 'Glass'), true);
+  assert.equal(isBuiltInOpticLensMesh('Sight_0', 'RMR_Lens'), true);
+  assert.equal(isBuiltInOpticLensMesh('RedDot_Glass', 'Material_001'), true);
+  assert.equal(isBuiltInOpticLensMesh('Red_Dot_Sight_Lens', 'Default'), true);
+  assert.equal(isBuiltInOpticReticleMesh('RedDot_Glass'), false);
+  assert.equal(isBuiltInOpticReticleMesh('Red_Dot_Housing'), false);
+  assert.equal(isBuiltInOpticLensMesh('Optic_Housing', 'MatteBlack'), false);
+  assert.equal(isBuiltInOpticLensMesh('Slide_Body', 'Steel'), false);
+
+  // Glass material properties check
+  const glassMat = createBuiltInOpticGlassMaterial(0.08);
+  assert.equal(glassMat.transparent, true);
+  assert.ok(glassMat.opacity >= 0.06 && glassMat.opacity <= 0.12);
+  assert.equal(glassMat.depthWrite, false);
+  assert.equal(glassMat.roughness, 0.05);
+  assert.equal(glassMat.metalness, 0.0);
+  glassMat.dispose();
+
+  // Synthetic FN 502 pistol with opaque housing + unnamed opaque thin optic lens pane (tests geometric fallback too)
+  const pistolScene = new THREE.Group();
+  const slide = new THREE.Mesh(
+    new THREE.BoxGeometry(0.03, 0.04, 0.22),
+    new THREE.MeshStandardMaterial({ name: 'SlideMat', color: 0x202226 }),
+  );
+  slide.name = 'Pistol_Slide';
+  slide.position.set(0, 0.03, 0);
+  pistolScene.add(slide);
+
+  const grip = new THREE.Mesh(
+    new THREE.BoxGeometry(0.028, 0.09, 0.05),
+    new THREE.MeshStandardMaterial({ name: 'GripMat', color: 0x1a1c20 }),
+  );
+  grip.name = 'Pistol_Grip';
+  grip.position.set(0, -0.035, 0.06);
+  pistolScene.add(grip);
+
+  const opticHousing = new THREE.Mesh(
+    new THREE.BoxGeometry(0.028, 0.026, 0.042),
+    new THREE.MeshStandardMaterial({ name: 'OpticHousingMat', color: 0x181a1d }),
+  );
+  opticHousing.name = 'Optic_Housing';
+  opticHousing.position.set(0, 0.063, 0.03);
+  pistolScene.add(opticHousing);
+
+  const opticLens = new THREE.Mesh(
+    new THREE.BoxGeometry(0.022, 0.018, 0.002),
+    new THREE.MeshStandardMaterial({ name: 'UnnamedOpaqueMat', color: 0x262930, opacity: 1.0, transparent: false }),
+  );
+  opticLens.name = 'Object_19';
+  opticLens.position.set(0, 0.064, 0.025);
+  pistolScene.add(opticLens);
+
+  const bounds = computeWeaponMeshBounds(pistolScene);
+  const fitted = createFittedWeaponModelInstance(
+    {
+      slug: 'fn_502_tactical_.22_lr',
+      scene: pistolScene,
+      size: bounds.size,
+      center: bounds.center,
+      minY: bounds.box.min.y,
+    },
+    WEAPON_MODEL_OVERRIDES['fn_502_tactical_.22_lr'].targetLength,
+    undefined,
+    'factory',
+  );
+
+  const lensOut = fitted.group.getObjectByName('Object_19') as THREE.Mesh | undefined;
+  const housingOut = fitted.group.getObjectByName('Optic_Housing') as THREE.Mesh | undefined;
+  assert.ok(lensOut && housingOut);
+
+  const lensMat = lensOut!.material as THREE.MeshStandardMaterial;
+  assert.equal(lensMat.transparent, true, 'FN 502 lens must be converted to transparent');
+  assert.ok(lensMat.opacity >= 0.06 && lensMat.opacity <= 0.12, `FN 502 lens opacity (${lensMat.opacity}) must be 0.06..0.12`);
+  assert.equal(lensMat.depthWrite, false);
+  assert.equal(lensOut!.castShadow, false);
+  assert.equal(lensMat.roughness, 0.05);
+  assert.equal(lensMat.metalness, 0.0);
+
+  const housingMat = housingOut!.material as THREE.MeshStandardMaterial;
+  assert.equal(housingMat.transparent, false, 'FN 502 optic housing must remain opaque');
+  assert.ok(fitted.sockets.clearedOpticMeshes?.includes('Object_19'));
+  assert.ok(fitted.sockets.opticCenter, 'FN 502 opticCenter socket must be computed from cleared lens');
+  assert.ok(fitted.reticleController, 'FN 502 must mount glowing adjustable reticle centered in clear glass');
+
+  fitted.dispose();
+});
+
+test('Calibrated Export All defaults are permanently locked in WEAPON_MODEL_OVERRIDES and v2 storage key ignores stale v1 overrides', () => {
+  assert.equal(SIGHT_ALIGNMENT_STORAGE_KEY, 'vanguard_zero_sight_alignments_v2');
+  assert.equal(RETICLE_TUNING_STORAGE_KEY, 'vanguard_zero_optic_reticles_v2');
+  assert.equal(resolveActiveReticleKey('fn_502_tactical_.22_lr', 'iron'), 'builtin_fn_502');
+
+  // Verify user's calibrated Export All defaults are active
+  assert.deepEqual(WEAPON_MODEL_OVERRIDES.ar_an94.adsOffset, [0.004, -0.003, -0.215]);
+  assert.equal(WEAPON_MODEL_OVERRIDES.ar_an94.adsZoomFov, 65.5);
+  assert.deepEqual(WEAPON_MODEL_OVERRIDES.ar_scarab_h.adsOffset, [-0.002, -0.004, -0.225]);
+  assert.equal(WEAPON_MODEL_OVERRIDES.smg_vector_k.targetLength, 0.8736);
+  assert.deepEqual(WEAPON_MODEL_OVERRIDES.smg_vector_k.adsOffset, [0.002, -0.023, -0.225]);
+  assert.deepEqual(WEAPON_MODEL_OVERRIDES.smg_ump45.adsOffset, [-0.005, -0.01, -0.161]);
+  assert.equal(WEAPON_MODEL_OVERRIDES.smg_p90_pdw.targetLength, 0.7592);
+  assert.deepEqual(WEAPON_MODEL_OVERRIDES.smg_p90_pdw.adsOffset, [0, 0, -0.245]);
+  assert.deepEqual(WEAPON_MODEL_OVERRIDES.smg_mp40.adsOffset, [-0.003, -0.003, -0.185]);
+  assert.equal(WEAPON_MODEL_OVERRIDES.hg_jw3_combat.targetLength, 0.1992);
+  assert.deepEqual(WEAPON_MODEL_OVERRIDES.sp_plasma_rifle.adsOffset, [0, -0.006, -0.305]);
+  assert.equal(WEAPON_MODEL_OVERRIDES['fn_502_tactical_.22_lr'].adsZoomFov, 66);
+
+  // Returning browser with stale v1 localStorage values automatically loads fresh v2 defaults
+  const backing = new Map<string, string>();
+  backing.set(
+    'vanguard_zero_sight_alignments_v1',
+    JSON.stringify({ ar_an94: { adsOffset: [0.099, 0.099, -0.5] } }),
+  );
+  backing.set(
+    'vanguard_zero_optic_reticles_v1',
+    JSON.stringify({ builtin_ar_vx4: { color: '#0000ff', scale: 2.9 } }),
+  );
+  const mockStorage: StorageLike = {
+    getItem: (k) => (backing.has(k) ? backing.get(k)! : null),
+    setItem: (k, v) => {
+      backing.set(k, v);
+    },
+    removeItem: (k) => {
+      backing.delete(k);
+    },
+  };
+
+  assert.deepEqual(loadAllSavedAlignments(mockStorage), {});
+  assert.deepEqual(loadAllSavedReticles(mockStorage), {});
+  assert.equal(
+    loadSavedAlignment('ar_an94', buildTuningFromOverride(WEAPON_MODEL_OVERRIDES.ar_an94, 65.5), mockStorage),
+    null,
+  );
 });
 
 

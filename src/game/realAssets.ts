@@ -521,6 +521,81 @@ export function createFittedPropInstance(
 const weaponModelCache = new Map<string, Promise<LoadedPropTemplate | null>>();
 
 /**
+ * Per-weapon default yaw orientation corrections (in radians around Y) applied after
+ * aligning the weapon's longest axis along Z so every barrel faces straight downrange (-Z).
+ */
+export const WEAPON_GLB_YAW_OVERRIDES: Record<string, number> = {
+  honey_badger: Math.PI,
+};
+
+/**
+ * Computes tight physical bounds of actual visible weapon meshes, discarding empty helper nodes
+ * and detached distant outlier meshes (e.g. stray studio floor/camera/prop artifacts in Sketchfab
+ * GLBs) that would otherwise shrink the normalized weapon scale far below real-world size.
+ */
+export function computeWeaponMeshBounds(root: THREE.Object3D): {
+  box: THREE.Box3;
+  size: THREE.Vector3;
+  center: THREE.Vector3;
+} {
+  root.updateMatrixWorld(true);
+  const meshBoxes: { box: THREE.Box3; maxDim: number; center: THREE.Vector3 }[] = [];
+  root.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.visible) return;
+      const b = new THREE.Box3().setFromObject(mesh);
+      if (b.isEmpty()) return;
+      const sz = new THREE.Vector3();
+      const ct = new THREE.Vector3();
+      b.getSize(sz);
+      b.getCenter(ct);
+      const maxDim = Math.max(sz.x, sz.y, sz.z);
+      if (Number.isFinite(maxDim) && maxDim > 1e-6) {
+        meshBoxes.push({ box: b, maxDim, center: ct });
+      }
+    }
+  });
+
+  if (meshBoxes.length === 0) {
+    const fallbackBox = new THREE.Box3().setFromObject(root);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    fallbackBox.getSize(size);
+    fallbackBox.getCenter(center);
+    return { box: fallbackBox, size, center };
+  }
+
+  // Anchor around the primary weapon assembly (largest mesh by span) and filter detached outliers
+  meshBoxes.sort((a, b) => b.maxDim - a.maxDim);
+  const primary = meshBoxes[0];
+  const fullBox = new THREE.Box3();
+  const clusterBox = primary.box.clone();
+  const clusterRadius = Math.max(primary.maxDim * 1.45, 0.05);
+
+  for (const entry of meshBoxes) {
+    fullBox.union(entry.box);
+    if (entry.center.distanceTo(primary.center) <= clusterRadius) {
+      clusterBox.union(entry.box);
+    }
+  }
+
+  const fullSize = new THREE.Vector3();
+  const clusterSize = new THREE.Vector3();
+  fullBox.getSize(fullSize);
+  clusterBox.getSize(clusterSize);
+  const fullSpan = Math.max(fullSize.x, fullSize.y, fullSize.z, 1e-6);
+  const clusterSpan = Math.max(clusterSize.x, clusterSize.y, clusterSize.z, 1e-6);
+
+  const chosenBox = fullSpan > clusterSpan * 1.55 ? clusterBox : fullBox;
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  chosenBox.getSize(size);
+  chosenBox.getCenter(center);
+  return { box: chosenBox, size, center };
+}
+
+/**
  * Loads and caches a sculpted 3D weapon GLB from `/assets/models/weapons/<weaponId>.glb`.
  * Manifest-gated via `hasWeaponModelAsset` so zero 404s occur before Colab 3D weapon assets exist.
  */
@@ -530,14 +605,9 @@ export function loadWeaponModelTemplate(weaponId: string): Promise<LoadedPropTem
 
   const promise = (async (): Promise<LoadedPropTemplate | null> => {
     try {
-      const gltf = await gltfLoader.loadAsync(`${getWeaponModelAssetUrl(weaponId)}?v=glb10`);
+      const gltf = await gltfLoader.loadAsync(`${getWeaponModelAssetUrl(weaponId)}?v=glb11`);
       const root = gltf.scene;
-      root.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(root);
-      const size = new THREE.Vector3();
-      const center = new THREE.Vector3();
-      box.getSize(size);
-      box.getCenter(center);
+      const { box, size, center } = computeWeaponMeshBounds(root);
       return {
         slug: weaponId,
         scene: root,
@@ -866,25 +936,74 @@ export interface WeaponGlbSockets {
   preservedOpticMeshes?: string[];
 }
 
-/** Matches built-in optic glass/lens meshes that should be crystal-clear transparent glass (excludes translucent mag bodies). */
-export function isBuiltInOpticLensMesh(meshName: string): boolean {
-  const n = meshName.toLowerCase();
-  if (n.includes('glass_body') || n.includes('mag')) return false;
-  return (
-    n.includes('glass_scope') ||
-    n.includes('eotech_sight_glass') ||
-    n.includes('glass3_glass') ||
-    n.includes('optic_glass') ||
-    n.includes('scope_glass') ||
-    n.includes('sight_glass') ||
-    n.includes('reflex_lens') ||
-    n.includes('scope_lens')
-  );
+/**
+ * Matches built-in optic glass/lens meshes (by mesh name OR material name) that should render
+ * as crystal-clear transparent glass while keeping optic housings, slides, and translucent mags opaque/untouched.
+ */
+export function isBuiltInOpticLensMesh(meshName: string, matName?: string): boolean {
+  const meshLower = meshName.toLowerCase();
+  const matLower = (matName ?? '').toLowerCase();
+  const combined = `${meshLower} ${matLower}`;
+
+  // Never treat translucent magazine bodies, ammo, or dedicated glowing reticle meshes as lens panes
+  if (
+    combined.includes('glass_body') ||
+    combined.includes('mag') ||
+    combined.includes('bullet') ||
+    combined.includes('shell') ||
+    combined.includes('casing') ||
+    isBuiltInOpticReticleMesh(meshLower)
+  ) {
+    return false;
+  }
+
+  // Explicit compound lens/glass identifiers (e.g. AR-15 EOTech/magnifier, P90 Glass3, FN 502 RMR/Holosun/RedDot lens)
+  const explicitLensPattern =
+    /(glass_?scope|eotech_?sight_?glass|glass3_?glass|optic_?glass|scope_?glass|sight_?glass|reflex_?glass|reflex_?lens|scope_?lens|optic_?lens|sight_?lens|red_?dot_?glass|red_?dot_?lens|rmr_?glass|rmr_?lens|holosun_?glass|holosun_?lens|glass_?lens|lens_?glass|front_?glass|rear_?glass|glass_?front|glass_?rear|optic_?window|sight_?window|lense)/i;
+  if (explicitLensPattern.test(meshLower) || explicitLensPattern.test(matLower)) {
+    return true;
+  }
+
+  // Standalone glass/lens/window tokens on either mesh or material name (excluding non-lens hardware words)
+  const hardwareExcludePattern =
+    /(housing|frame|body|slide|barrel|grip|mount|rail|base|cap|turret|screw|battery|button|switch|cover|hood|shroud|suppressor|silencer|stock|receiver)/i;
+  const standaloneLensToken = /(^|[^a-z])(glass|lens|lense|window|crystal)([^a-z]|$)/i;
+  if (
+    (standaloneLensToken.test(meshLower) || standaloneLensToken.test(matLower)) &&
+    !hardwareExcludePattern.test(meshLower) &&
+    !hardwareExcludePattern.test(matLower)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/** Creates a crystal-clear transparent PBR optic lens glass material (zero gray/dark opaque fill). */
+export function createBuiltInOpticGlassMaterial(opacity = 0.08): THREE.MeshStandardMaterial {
+  const safeOpacity = THREE.MathUtils.clamp(opacity, 0.06, 0.12);
+  return new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: safeOpacity,
+    depthWrite: false,
+    roughness: 0.05,
+    metalness: 0.0,
+    envMapIntensity: 0.35,
+    side: THREE.DoubleSide,
+  });
 }
 
 /** Matches built-in illuminated reticle/red-dot meshes that must be preserved untouched (e.g. P90 Red_dot_Accs1_0). */
 export function isBuiltInOpticReticleMesh(meshName: string): boolean {
   const n = meshName.toLowerCase();
+  if (
+    /(glass|lens|lense|window|housing|frame|body|mount|rail|base|hood|shroud|cover|cap|turret|screw|battery|button|switch|slide)/i.test(
+      n,
+    )
+  ) {
+    return false;
+  }
   return n.includes('red_dot') || n.includes('reddot') || n.includes('reticle');
 }
 
@@ -1153,6 +1272,7 @@ export function createFittedWeaponModelInstance(
   camoId?: CamoId,
   materialGrade?: WeaponMaterialGrade,
   initialReticleTuning?: ReticleTuning,
+  baseYawOffset?: number,
 ): {
   group: THREE.Group;
   sockets: WeaponGlbSockets;
@@ -1166,36 +1286,122 @@ export function createFittedWeaponModelInstance(
   const ownedMaterials: THREE.Material[] = [];
   const ownedGeometries: THREE.BufferGeometry[] = [];
 
-  const maxSpan = Math.max(tpl.size.x, tpl.size.y, tpl.size.z, 0.001);
+  // Re-evaluate mesh-only cluster bounds if template has non-zero outlier spans
+  const measured = computeWeaponMeshBounds(clone);
+  const effectiveSize =
+    measured.size.lengthSq() > 1e-8 ? measured.size : tpl.size;
+  const effectiveCenter =
+    measured.size.lengthSq() > 1e-8 ? measured.center : tpl.center;
+
+  const maxSpan = Math.max(effectiveSize.x, effectiveSize.y, effectiveSize.z, 0.001);
   const s = targetLength / maxSpan;
   clone.scale.setScalar(s);
-  clone.position.set(-tpl.center.x * s, -tpl.center.y * s, -tpl.center.z * s);
+  clone.position.set(-effectiveCenter.x * s, -effectiveCenter.y * s, -effectiveCenter.z * s);
   orientPivot.add(clone);
 
   // Orient every weapon barrel strictly straight forward (-Z forward, +Y up)
-  if (tpl.size.y > tpl.size.z * 1.35 && tpl.size.y > tpl.size.x * 1.35) {
+  if (effectiveSize.y > effectiveSize.z * 1.35 && effectiveSize.y > effectiveSize.x * 1.35) {
     orientPivot.rotation.x = -Math.PI / 2;
     uprightPivot.rotation.z = Math.PI;
-  } else if (tpl.size.x > tpl.size.z * 1.35 && tpl.size.x > tpl.size.y * 1.35) {
+  } else if (effectiveSize.x > effectiveSize.z * 1.35 && effectiveSize.x > effectiveSize.y * 1.35) {
     orientPivot.rotation.y = Math.PI / 2;
   }
+
+  // Apply per-weapon horizontal yaw correction (e.g. honey_badger 180° flip so barrel points -Z downrange)
+  const resolvedYawOffset =
+    typeof baseYawOffset === 'number' && Number.isFinite(baseYawOffset)
+      ? baseYawOffset
+      : WEAPON_GLB_YAW_OVERRIDES[tpl.slug] ?? 0;
+  if (resolvedYawOffset !== 0) {
+    uprightPivot.rotation.y += resolvedYawOffset;
+  }
+
   uprightPivot.add(orientPivot);
   uprightPivot.position.set(0, 0.01, -targetLength * 0.06);
+  wrapper.add(uprightPivot);
+  wrapper.updateMatrixWorld(true);
+
+  const orientedWeaponBox = new THREE.Box3().setFromObject(uprightPivot);
+  const orientedWeaponSize = new THREE.Vector3();
+  orientedWeaponBox.getSize(orientedWeaponSize);
+  const upperOpticMinY = orientedWeaponBox.min.y + orientedWeaponSize.y * 0.68;
 
   const opticLensMeshes: THREE.Mesh[] = [];
   const preservedReticleMeshes: THREE.Mesh[] = [];
   const clearedOpticMeshes: string[] = [];
   const preservedOpticMeshes: string[] = [];
 
-  // Pre-count optic lenses so stacked multi-pane optics (e.g. AR-15 magnifier + EOTech = 4 panes)
-  // stay crystal-clear (0.06..0.08 opacity, zero gray/dark tint, depthWrite: false, castShadow: false).
-  let lensPaneCount = 0;
+  const getPrimaryMat = (mesh: THREE.Mesh): THREE.Material | null =>
+    Array.isArray(mesh.material) ? mesh.material[0] ?? null : mesh.material ?? null;
+
+  const isAuthoredTransparentOpticGlass = (mesh: THREE.Mesh, mat: THREE.Material | null): boolean => {
+    if (!mat) return false;
+    const matLower = (mat.name ?? '').toLowerCase();
+    const meshLower = mesh.name.toLowerCase();
+    if (meshLower.includes('mag') || matLower.includes('mag') || meshLower.includes('glass_body')) {
+      return false;
+    }
+    const std = mat as THREE.MeshPhysicalMaterial;
+    const hasGlassAlpha =
+      mat.transparent === true ||
+      (typeof mat.opacity === 'number' && mat.opacity < 0.98) ||
+      (typeof std.transmission === 'number' && std.transmission > 0.05);
+    if (!hasGlassAlpha) return false;
+    const mBox = new THREE.Box3().setFromObject(mesh);
+    const mCenter = new THREE.Vector3();
+    mBox.getCenter(mCenter);
+    return mCenter.y >= upperOpticMinY;
+  };
+
+  // Pre-collect optic lens meshes (by mesh name, material name, or authored glass transparency in upper optic zone)
+  const detectedLensSet = new Set<THREE.Mesh>();
   clone.traverse((obj) => {
-    if ((obj as THREE.Mesh).isMesh && isBuiltInOpticLensMesh(obj.name)) {
-      lensPaneCount += 1;
+    if ((obj as THREE.Mesh).isMesh) {
+      const mesh = obj as THREE.Mesh;
+      const srcMat = getPrimaryMat(mesh);
+      if (
+        isBuiltInOpticLensMesh(mesh.name, srcMat?.name) ||
+        isAuthoredTransparentOpticGlass(mesh, srcMat)
+      ) {
+        detectedLensSet.add(mesh);
+      }
     }
   });
-  const clearGlassOpacity = lensPaneCount >= 3 ? 0.06 : 0.08;
+
+  // Geometric fallback specifically for FN 502 Tactical if its optic lens uses an unnamed opaque material:
+  // locate only a thin, centered pane sitting inside the top reflex sight window (keeping optic housing opaque).
+  if (detectedLensSet.size === 0 && tpl.slug === 'fn_502_tactical_.22_lr') {
+    const candidates: { mesh: THREE.Mesh; volume: number }[] = [];
+    clone.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      if (isBuiltInOpticReticleMesh(mesh.name)) return;
+      const mBox = new THREE.Box3().setFromObject(mesh);
+      if (mBox.isEmpty()) return;
+      const mSize = new THREE.Vector3();
+      const mCenter = new THREE.Vector3();
+      mBox.getSize(mSize);
+      mBox.getCenter(mCenter);
+      const inUpperSightZone = mCenter.y >= orientedWeaponBox.min.y + orientedWeaponSize.y * 0.72;
+      const centeredOnBore = Math.abs(mCenter.x) <= Math.max(0.012, orientedWeaponSize.x * 0.25);
+      const isThinLensPane =
+        mSize.z <= Math.max(0.008, mSize.x * 0.45) &&
+        mSize.x >= 0.006 &&
+        mSize.x <= 0.045 &&
+        mSize.y >= 0.006 &&
+        mSize.y <= 0.04;
+      if (inUpperSightZone && centeredOnBore && isThinLensPane) {
+        candidates.push({ mesh, volume: mSize.x * mSize.y * Math.max(mSize.z, 0.0005) });
+      }
+    });
+    if (candidates.length > 0) {
+      candidates.sort((a, b) => a.volume - b.volume);
+      detectedLensSet.add(candidates[0].mesh);
+    }
+  }
+
+  // Multi-pane optics (e.g. AR-15 magnifier + EOTech = 4 panes) use 0.06 opacity; single panes use 0.08
+  const clearGlassOpacity = detectedLensSet.size >= 3 ? 0.06 : 0.08;
 
   clone.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh) {
@@ -1225,17 +1431,12 @@ export function createFittedWeaponModelInstance(
         return;
       }
 
-      // 2. Clear opaque/hazy built-in optic lenses to crystal-clear transparent glass (zero gray/dark tint)
-      if (isBuiltInOpticLensMesh(mesh.name)) {
-        const clearLensMat = new THREE.MeshBasicMaterial({
-          color: 0xffffff,
-          transparent: true,
-          opacity: clearGlassOpacity,
-          depthWrite: false,
-          toneMapped: false,
-          side: THREE.DoubleSide,
-        });
+      // 2. Convert opaque/hazy built-in optic lenses to crystal-clear transparent glass (zero gray/dark fill)
+      if (detectedLensSet.has(mesh)) {
+        const clearLensMat = createBuiltInOpticGlassMaterial(clearGlassOpacity);
         mesh.material = clearLensMat;
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
         mesh.renderOrder = 4;
         ownedMaterials.push(clearLensMat);
         opticLensMeshes.push(mesh);
@@ -1254,7 +1455,6 @@ export function createFittedWeaponModelInstance(
     }
   });
 
-  wrapper.add(uprightPivot);
   wrapper.updateMatrixWorld(true);
 
   const sockets: WeaponGlbSockets = {};

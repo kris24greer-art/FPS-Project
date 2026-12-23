@@ -1,6 +1,6 @@
 import type { WeaponModelOverride } from '../game/viewmodel';
 
-export const SIGHT_ALIGNMENT_STORAGE_KEY = 'vanguard_zero_sight_alignments_v1';
+export const SIGHT_ALIGNMENT_STORAGE_KEY = 'vanguard_zero_sight_alignments_v2';
 
 export type Vec3Tuple = [number, number, number];
 
@@ -375,7 +375,7 @@ export function computeNudgedValue(
 // PER-OPTIC RETICLE TUNING (Placement, Size, Color, Glow Intensity, Style)
 // ============================================================================
 
-export const RETICLE_TUNING_STORAGE_KEY = 'vanguard_zero_optic_reticles_v1';
+export const RETICLE_TUNING_STORAGE_KEY = 'vanguard_zero_optic_reticles_v2';
 
 export type ReticleStyle = 'dot' | 'circle_dot' | 'crosshair_dot' | 'chevron';
 
@@ -454,6 +454,14 @@ export const OPTIC_RETICLE_CATALOG: OpticReticleCatalogEntry[] = [
     weaponId: 'sp_plasma_rifle',
     opticAttachmentId: 'iron',
     defaultTuning: { offset: [0, 0, 0], scale: 1.0, color: '#00e5ff', glowIntensity: 1.7, style: 'crosshair_dot' },
+  },
+  {
+    id: 'builtin_fn_502',
+    label: 'FN 502 Tactical — Built-in Micro Red Dot',
+    group: 'builtin',
+    weaponId: 'fn_502_tactical_.22_lr',
+    opticAttachmentId: 'iron',
+    defaultTuning: { offset: [0, 0, 0], scale: 1.0, color: '#ff2218', glowIntensity: 1.4, style: 'dot' },
   },
   {
     id: 'red_dot_sight',
@@ -538,6 +546,7 @@ const BUILTIN_OPTIC_BY_WEAPON: Record<string, string> = {
   ar_vx4: 'builtin_ar_vx4',
   smg_p90_pdw: 'builtin_smg_p90_pdw',
   sp_plasma_rifle: 'builtin_sp_plasma_rifle',
+  'fn_502_tactical_.22_lr': 'builtin_fn_502',
 };
 
 /** Resolve the active optic reticle key for a given weapon + equipped optic attachment. */
