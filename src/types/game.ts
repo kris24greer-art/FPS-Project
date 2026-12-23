@@ -28,6 +28,8 @@ export type UpgradedWeaponId = 'smg_vector_k' | 'smg_ump45' | 'smg_p90_pdw';
 
 export type OpticId =
   | 'iron'
+  | 'red_dot_sight'
+  | 'crimson_trace_cts-1550_red_dot_sight'
   | 'red_dot'
   | 'red_dot_2'
   | 'red_dot_3'

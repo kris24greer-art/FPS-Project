@@ -3,6 +3,7 @@ import { ArmoryView } from './components/ArmoryView';
 import { BarracksView } from './components/BarracksView';
 import { CampaignView } from './components/CampaignView';
 import { GameHUD } from './components/GameHUD';
+import { GunDebugPanel } from './components/GunDebugPanel';
 import { LobbyView } from './components/LobbyView';
 import { MainMenu } from './components/MainMenu';
 import { SettingsModal } from './components/SettingsModal';
@@ -39,6 +40,7 @@ import {
   LoadoutSlot,
   LobbyPlayer,
   MatchXpBreakdown,
+  OpticId,
   TeamId,
   TouchControlState,
 } from './types/game';
@@ -64,6 +66,9 @@ import {
 export default function App() {
   const canvasContainerRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<VanguardFPSEngine | null>(null);
+  const isGunDebugMode =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('debug') === 'gun';
 
   // Persisted player state
   const [callsign, setCallsign] = useState<string>(() => loadCallsign());
@@ -1132,6 +1137,28 @@ export default function App() {
           settings={settings}
           onChange={handleSettingsChange}
           onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {/* LIVE WEAPON ALIGNMENT CALIBRATION PANEL (ONLY WHEN ?debug=gun IS PRESENT) */}
+      {isGunDebugMode && (
+        <GunDebugPanel
+          inMatch={screen === 'playing' || screen === 'paused'}
+          onDeployTestRange={(weaponId, opticId) => {
+            deployMatch({ mapId: 'ironbox', modeId: 'tdm' });
+            window.setTimeout(() => {
+              engineRef.current?.setDebugGunWeapon(weaponId, opticId);
+            }, 60);
+          }}
+          onSelectWeapon={(weaponId, opticId) => {
+            engineRef.current?.setDebugGunWeapon(weaponId, opticId);
+          }}
+          onSetAdsLock={(locked) => {
+            engineRef.current?.setDebugGunAdsLock(locked);
+          }}
+          onApplyTuning={(tuning) => {
+            engineRef.current?.applyDebugGunTuning(tuning);
+          }}
         />
       )}
     </div>

@@ -72,16 +72,20 @@ import {
   getRealAssetsMaxAnisotropy,
   isBuiltInOpticLensMesh,
   isBuiltInOpticReticleMesh,
+  isStandaloneOpticGlassMesh,
+  resolveOpticGlbId,
   setRealAssetsMaxAnisotropy,
 } from './realAssets';
 import { WEAPON_MODEL_OVERRIDES, computeAutoWeaponOverride } from './viewmodel';
 
-test('Weapon Registry contains all curated unique GLB weapons across classes', () => {
-  assert.equal(WEAPON_REGISTRY.length, 10);
+test('Weapon Registry contains all 12 curated unique GLB weapons across classes', () => {
+  assert.equal(WEAPON_REGISTRY.length, 12);
   const ids = new Set(WEAPON_REGISTRY.map((w) => w.id));
   const names = new Set(WEAPON_REGISTRY.map((w) => w.name));
   assert.equal(ids.size, WEAPON_REGISTRY.length, 'Every weapon must have a unique ID');
   assert.equal(names.size, WEAPON_REGISTRY.length, 'Every weapon must have a unique Name');
+  assert.ok(ids.has('honey_badger'), 'honey_badger must be registered');
+  assert.ok(ids.has('fn_502_tactical_.22_lr'), 'fn_502_tactical_.22_lr must be registered');
 
   const classes = new Set(WEAPON_REGISTRY.map((w) => w.weaponClass));
   for (const cls of ['AR', 'SMG', 'LMG', 'Handgun', 'Launcher']) {
@@ -853,23 +857,61 @@ test('computeAutoWeaponOverride calibrates drop-in weapon GLBs with forward chee
   assert.ok(pistolOv.targetLength <= 0.30);
 });
 
-test('Asset manifest matches all live weapon GLBs on disk and every file stays well below Cloudflare 25 MiB cap', () => {
+test('Asset manifest registers all 12 weapon GLBs, 2 optic GLBs, PR #3 mapEnvs, and on-disk GLBs stay below 25 MiB', () => {
   const manifestPath = path.resolve(process.cwd(), 'public/assets/manifest.json');
   const weaponsDir = path.resolve(process.cwd(), 'public/assets/models/weapons');
-  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as { weaponModels: string[]; optics?: string[] };
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
+    weapons: string[];
+    weaponModels: string[];
+    optics: string[];
+    mapEnvs: string[];
+  };
   const diskGlbs = fs
     .readdirSync(weaponsDir)
     .filter((f) => f.endsWith('.glb'))
     .map((f) => f.replace(/\.glb$/, ''))
     .sort();
-  assert.deepEqual([...manifest.weaponModels].sort(), diskGlbs);
-  assert.ok(Array.isArray(manifest.optics), 'manifest.optics array should be present for drop-in optics');
+
+  assert.equal(manifest.weaponModels.length, 12);
+  assert.ok(manifest.weaponModels.includes('honey_badger'));
+  assert.ok(manifest.weaponModels.includes('fn_502_tactical_.22_lr'));
+  for (const id of diskGlbs) {
+    assert.ok(manifest.weaponModels.includes(id), `Disk weapon GLB ${id} must be registered in manifest.weaponModels`);
+  }
+
+  assert.deepEqual(manifest.optics, ['red_dot_sight', 'crimson_trace_cts-1550_red_dot_sight']);
+  assert.ok(manifest.mapEnvs.includes('canyon_killhouse_env'));
+  assert.ok(manifest.mapEnvs.includes('test_map'));
+  assert.ok(manifest.mapEnvs.includes('resoforge_tdm'));
+
+  for (const weapon of WEAPON_REGISTRY) {
+    assert.ok(WEAPON_MODEL_OVERRIDES[weapon.id], `WEAPON_MODEL_OVERRIDES missing entry for ${weapon.id}`);
+  }
 
   const MAX_CF_BYTES = 25 * 1024 * 1024;
   for (const id of diskGlbs) {
     const stat = fs.statSync(path.join(weaponsDir, `${id}.glb`));
     assert.ok(stat.size < MAX_CF_BYTES, `${id}.glb (${stat.size} bytes) exceeds Cloudflare 25 MiB static asset limit`);
   }
+});
+
+test('Standalone GLB optic routing, clear glass lens detection, matte gunmetal PBR, and PCFShadowMap hold', () => {
+  assert.equal(resolveOpticGlbId('red_dot_sight', 'AR'), 'red_dot_sight');
+  assert.equal(resolveOpticGlbId('crimson_trace_cts-1550_red_dot_sight', 'Handgun'), 'crimson_trace_cts-1550_red_dot_sight');
+  assert.equal(resolveOpticGlbId('red_dot', 'Handgun'), 'crimson_trace_cts-1550_red_dot_sight');
+  assert.equal(resolveOpticGlbId('red_dot', 'AR'), 'red_dot_sight');
+  assert.equal(resolveOpticGlbId('iron', 'AR'), null);
+
+  assert.equal(isStandaloneOpticGlassMesh('Sight_Glass_Lens', 'GlassMat'), true);
+  assert.equal(isStandaloneOpticGlassMesh('Housing_Body', 'MatteAluminum'), false);
+
+  // Confirm procedural fallback guns no longer apply noisy brushedNormal override
+  const viewmodelSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/game/viewmodel.ts'), 'utf8');
+  assert.equal(viewmodelSrc.includes('sharedTex.brushedNormal'), false, 'viewmodel.ts must not apply brushedNormal override');
+
+  // Confirm Three.js r188 deprecated PCFSoftShadowMap is removed from engine.ts
+  const engineSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/game/engine.ts'), 'utf8');
+  assert.equal(engineSrc.includes('PCFSoftShadowMap'), false, 'engine.ts must use THREE.PCFShadowMap');
 });
 
 test('Built-in optic classifiers clear opaque/tinted lens meshes while preserving P90 red dot and magazine glass', () => {

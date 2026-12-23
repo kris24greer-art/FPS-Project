@@ -35,11 +35,13 @@
     "ar_vx4",
     "ar_an94",
     "ar_scarab_h",
+    "honey_badger",
     "smg_vector_k",
     "smg_ump45",
     "smg_p90_pdw",
     "smg_mp40",
     "hg_jw3_combat",
+    "fn_502_tactical_.22_lr",
     "lmg_m134",
     "sp_plasma_rifle"
   ],
@@ -67,15 +69,20 @@
     "ar_vx4",
     "ar_an94",
     "ar_scarab_h",
+    "honey_badger",
     "smg_vector_k",
     "smg_ump45",
     "smg_p90_pdw",
     "smg_mp40",
     "hg_jw3_combat",
+    "fn_502_tactical_.22_lr",
     "lmg_m134",
     "sp_plasma_rifle"
   ],
-  "optics": [],
+  "optics": [
+    "red_dot_sight",
+    "crimson_trace_cts-1550_red_dot_sight"
+  ],
   "mapEnvs": [
     "canyon_killhouse_env",
     "test_map",
@@ -85,11 +92,13 @@
     "ar_vx4",
     "ar_an94",
     "ar_scarab_h",
+    "honey_badger",
     "smg_vector_k",
     "smg_ump45",
     "smg_p90_pdw",
     "smg_mp40",
     "hg_jw3_combat",
+    "fn_502_tactical_.22_lr",
     "lmg_m134",
     "sp_plasma_rifle"
   ]

@@ -32,6 +32,7 @@ import {
   MedalPopup,
   MinimapBlip,
   MinimapColliderRect,
+  OpticId,
   TeamId,
   TouchControlState,
   Vec3,
@@ -79,7 +80,7 @@ import {
   stepMatchModeState,
 } from './rules';
 import { getSharedCombatTextures } from './textures';
-import { buildWeaponViewmodel, BuiltWeaponModel } from './viewmodel';
+import { buildWeaponViewmodel, BuiltWeaponModel, GunDebugTuning } from './viewmodel';
 
 interface PooledSpark {
   active: boolean;
@@ -432,6 +433,8 @@ export class VanguardFPSEngine {
   private reloadDuration = 2.0;
   private reloadStageFlags: [boolean, boolean, boolean] = [false, false, false];
   private adsFactor = 0;
+  private debugAdsLock: boolean | null = null;
+  private debugTuning: GunDebugTuning | null = null;
   private burstShotIndex = 0;
   private timeSinceLastShot = 1;
   private pendingRecoilPitch = 0;
@@ -575,7 +578,7 @@ export class VanguardFPSEngine {
     this.applyPixelRatio();
     const initialShadowRes = this.getShadowResolution();
     this.renderer.shadowMap.enabled = initialShadowRes > 0;
-    this.renderer.shadowMap.type = this.isMobileDevice ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
@@ -1641,6 +1644,41 @@ export class VanguardFPSEngine {
     }
   }
 
+  /** ?debug=gun calibration hook: swap active primary weapon & optic without altering gameplay rules. */
+  public setDebugGunWeapon(weaponId: string, opticId: OpticId = 'iron'): void {
+    if (!WEAPON_BY_ID[weaponId]) return;
+    this.activeSlot = 0;
+    this.localLoadout = {
+      ...this.localLoadout,
+      primaryId: weaponId,
+      primaryAttachments: {
+        ...this.localLoadout.primaryAttachments,
+        optic: opticId,
+      },
+    };
+    if (this.enginePhase === 'playing' || this.enginePhase === 'paused') {
+      this.equipCurrentWeapon(true);
+      this.onHudUpdate(this.buildHudSnapshot());
+    }
+  }
+
+  /** ?debug=gun calibration hook: lock camera into Hipfire (false), ADS (true), or normal live input (null). */
+  public setDebugGunAdsLock(locked: boolean | null): void {
+    this.debugAdsLock = locked;
+    if (locked !== null) {
+      this.adsFactor = locked ? 1 : 0;
+      this.adsToggled = locked;
+    }
+  }
+
+  /** ?debug=gun calibration hook: live-update viewmodel scale, rotation, ADS offset, and hand grip anchors. */
+  public applyDebugGunTuning(tuning: GunDebugTuning | null): void {
+    this.debugTuning = tuning;
+    if (tuning && this.viewModel?.applyDebugTuning) {
+      this.viewModel.applyDebugTuning(tuning);
+    }
+  }
+
   public setTouchInput(patch: Partial<TouchControlState>): void {
     if (this.enginePhase !== 'playing') return;
     Object.assign(this.touchInput, patch);
@@ -1959,10 +1997,19 @@ export class VanguardFPSEngine {
     }
 
     const { weapon, attachments } = this.getCurrentWeaponAndAttachments();
+    const pendingTuning = this.debugTuning;
     this.viewModel = buildWeaponViewmodel(weapon, attachments, {
       showArms: true,
       operatorId: this.localLoadout.operatorId,
+      onGlbMounted: () => {
+        if (this.debugTuning && this.viewModel?.applyDebugTuning) {
+          this.viewModel.applyDebugTuning(this.debugTuning);
+        }
+      },
     });
+    if (pendingTuning && this.viewModel.applyDebugTuning) {
+      this.viewModel.applyDebugTuning(pendingTuning);
+    }
     this.weaponHolder.add(this.viewModel.root);
 
     if (refillAmmo) {
@@ -4276,7 +4323,7 @@ export class VanguardFPSEngine {
 
     // Smooth ADS & FOV zoom interpolation
     const quickdrawMult = this.localLoadout.perk2 === 'quickdraw' ? 1.28 : 1.0;
-    const adsTarget = wantsAds ? 1 : 0;
+    const adsTarget = this.debugAdsLock !== null ? (this.debugAdsLock ? 1 : 0) : wantsAds ? 1 : 0;
     const adsRate = (1 / Math.max(0.08, stats.adsTime)) * 1.7 * quickdrawMult;
     this.adsFactor = THREE.MathUtils.damp(this.adsFactor, adsTarget, adsRate, realDt);
 

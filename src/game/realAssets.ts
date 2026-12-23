@@ -924,14 +924,14 @@ export function createFittedWeaponModelInstance(
   const preservedOpticMeshes: string[] = [];
 
   // Pre-count optic lenses so stacked multi-pane optics (e.g. AR-15 magnifier + EOTech = 4 panes)
-  // stay crystal-clear with zero gray haze stacking while single-pane reflex sights stay ~0.07 opacity.
+  // stay crystal-clear (0.06..0.08 opacity, zero gray/dark tint, depthWrite: false, castShadow: false).
   let lensPaneCount = 0;
   clone.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh && isBuiltInOpticLensMesh(obj.name)) {
       lensPaneCount += 1;
     }
   });
-  const clearGlassOpacity = lensPaneCount >= 3 ? 0.025 : 0.07;
+  const clearGlassOpacity = lensPaneCount >= 3 ? 0.06 : 0.08;
 
   clone.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh) {
@@ -1118,9 +1118,48 @@ export function createFittedWeaponModelInstance(
 
 const opticModelCache = new Map<string, Promise<LoadedPropTemplate | null>>();
 
+/** Maps a Gunsmith optic attachment ID + weapon class to a real 3D optic GLB slug in manifest.json. */
+export function resolveOpticGlbId(
+  opticId: string,
+  weaponClass: string,
+): 'red_dot_sight' | 'crimson_trace_cts-1550_red_dot_sight' | null {
+  if (opticId === 'red_dot_sight') return 'red_dot_sight';
+  if (opticId === 'crimson_trace_cts-1550_red_dot_sight') {
+    return 'crimson_trace_cts-1550_red_dot_sight';
+  }
+  if (
+    opticId === 'red_dot' ||
+    opticId === 'red_dot_2' ||
+    opticId === 'red_dot_3' ||
+    opticId === 'red_dot_4' ||
+    opticId === 'red_dot_5' ||
+    opticId === 'red_dot_6'
+  ) {
+    return weaponClass === 'Handgun'
+      ? 'crimson_trace_cts-1550_red_dot_sight'
+      : 'red_dot_sight';
+  }
+  return null;
+}
+
+/** Matches glass/lens meshes inside standalone optic .glb files (e.g. red_dot_sight, crimson_trace_cts-1550). */
+export function isStandaloneOpticGlassMesh(meshName: string, matName?: string): boolean {
+  const n = `${meshName} ${matName ?? ''}`.toLowerCase();
+  if (n.includes('body') && !n.includes('glass') && !n.includes('lens')) return false;
+  return (
+    n.includes('glass') ||
+    n.includes('lens') ||
+    n.includes('window') ||
+    n.includes('mirror') ||
+    n.includes('pane') ||
+    n.includes('crystal') ||
+    n.includes('optic_lens')
+  );
+}
+
 /**
  * Loads and caches a realistic 3D optic GLB from `/assets/models/optics/<opticId>.glb`
- * when listed in manifest.json (`optics`). Ready for instant drop-in optic GLBs.
+ * when listed in manifest.json (`optics`).
  */
 export function loadOpticModelTemplate(opticId: string): Promise<LoadedPropTemplate | null> {
   const existing = opticModelCache.get(opticId);
@@ -1146,6 +1185,169 @@ export function loadOpticModelTemplate(opticId: string): Promise<LoadedPropTempl
 
   opticModelCache.set(opticId, promise);
   return promise;
+}
+
+export interface FittedOpticInstance {
+  group: THREE.Group;
+  /** Local-space center of the illuminated red dot inside the optic window. */
+  reticleCenter: THREE.Vector3;
+  dispose: () => void;
+}
+
+/**
+ * Normalizes a loaded standalone optic .glb to rest flush on a rail at y = 0, facing -Z forward.
+ * Preserves native normals & embedded PBR textures (zero mergeVertices, zero brushedNormal),
+ * replaces lens meshes with crystal-clear glass (opacity 0.08, depthWrite: false, castShadow: false),
+ * and centers a glowing unlit red dot reticle dead-on the sight axis.
+ */
+export function createFittedOpticModelInstance(
+  tpl: LoadedPropTemplate,
+  targetLength: number,
+): FittedOpticInstance {
+  const wrapper = new THREE.Group();
+  wrapper.name = `OpticGLB_${tpl.slug}`;
+
+  const clone = tpl.scene.clone(true);
+  const ownedMaterials: THREE.Material[] = [];
+  const ownedGeometries: THREE.BufferGeometry[] = [];
+  const glassMeshes: THREE.Mesh[] = [];
+
+  // Orient longest horizontal axis along -Z forward, resting flush on y = 0
+  const rawLen = Math.max(tpl.size.x, tpl.size.z, 0.001);
+  const scale = targetLength / rawLen;
+  clone.scale.setScalar(scale);
+
+  const pivot = new THREE.Group();
+  if (tpl.size.x > tpl.size.z * 1.08) {
+    pivot.rotation.y = Math.PI / 2;
+  }
+  pivot.add(clone);
+  pivot.updateMatrixWorld(true);
+
+  const orientedBox = new THREE.Box3().setFromObject(pivot);
+  const orientedCenter = new THREE.Vector3();
+  orientedBox.getCenter(orientedCenter);
+  clone.position.set(
+    -orientedCenter.x,
+    -orientedBox.min.y,
+    -orientedCenter.z,
+  );
+  // Apply center offset cleanly in wrapper space
+  pivot.position.set(0, 0, 0);
+  pivot.updateMatrixWorld(true);
+  const postBox = new THREE.Box3().setFromObject(pivot);
+  const postCenter = new THREE.Vector3();
+  postBox.getCenter(postCenter);
+  pivot.position.set(-postCenter.x, -postBox.min.y, -postCenter.z);
+
+  clone.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      const mesh = obj as THREE.Mesh;
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+
+      if (!mesh.geometry.getAttribute('normal')) {
+        const clonedGeo = mesh.geometry.clone();
+        clonedGeo.computeVertexNormals();
+        mesh.geometry = clonedGeo;
+        ownedGeometries.push(clonedGeo);
+      }
+
+      const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      const matName = srcMat?.name ?? '';
+      if (isStandaloneOpticGlassMesh(mesh.name, matName)) {
+        const clearLensMat = new THREE.MeshBasicMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0.08,
+          depthWrite: false,
+          toneMapped: false,
+          side: THREE.DoubleSide,
+        });
+        mesh.material = clearLensMat;
+        mesh.renderOrder = 4;
+        ownedMaterials.push(clearLensMat);
+        glassMeshes.push(mesh);
+        return;
+      }
+
+      if (srcMat && srcMat instanceof THREE.MeshStandardMaterial) {
+        const mat = srcMat.clone();
+        optimizeGlbMaterialTextures(mat);
+        mat.vertexColors = false;
+        mat.roughness = Math.max(mat.roughness, 0.42);
+        mat.envMapIntensity = THREE.MathUtils.clamp(mat.envMapIntensity || 1.0, 0.85, 1.12);
+        mesh.material = mat;
+        ownedMaterials.push(mat);
+      }
+    }
+  });
+
+  wrapper.add(pivot);
+  wrapper.updateMatrixWorld(true);
+
+  const finalBox = new THREE.Box3().setFromObject(wrapper);
+  const finalSize = new THREE.Vector3();
+  finalBox.getSize(finalSize);
+
+  let reticleCenter = new THREE.Vector3(0, finalSize.y * 0.62, 0);
+  if (glassMeshes.length > 0) {
+    const glassBox = new THREE.Box3();
+    for (const gm of glassMeshes) glassBox.expandByObject(gm);
+    if (!glassBox.isEmpty()) {
+      const worldCenter = new THREE.Vector3();
+      glassBox.getCenter(worldCenter);
+      reticleCenter = wrapper.worldToLocal(worldCenter);
+    }
+  }
+
+  // Mount glowing unlit red dot dead-center on the optic sight axis
+  const dotGroup = new THREE.Group();
+  dotGroup.name = '__optic_glb_reticle__';
+  dotGroup.position.copy(reticleCenter);
+
+  const dotMat = new THREE.MeshBasicMaterial({
+    color: 0xff2218,
+    transparent: true,
+    opacity: 1.0,
+    depthTest: true,
+    depthWrite: false,
+    toneMapped: false,
+    side: THREE.DoubleSide,
+  });
+  const haloMat = new THREE.MeshBasicMaterial({
+    color: 0xff3528,
+    transparent: true,
+    opacity: 0.38,
+    depthTest: true,
+    depthWrite: false,
+    toneMapped: false,
+    side: THREE.DoubleSide,
+  });
+  ownedMaterials.push(dotMat, haloMat);
+
+  const dotGeo = new THREE.CircleGeometry(0.0011, 16);
+  const dotMesh = new THREE.Mesh(dotGeo, dotMat);
+  dotMesh.renderOrder = 7;
+  dotGroup.add(dotMesh);
+
+  const haloGeo = new THREE.CircleGeometry(0.0021, 16);
+  const haloMesh = new THREE.Mesh(haloGeo, haloMat);
+  haloMesh.position.z = -0.0002;
+  haloMesh.renderOrder = 6;
+  dotGroup.add(haloMesh);
+  ownedGeometries.push(dotGeo, haloGeo);
+
+  wrapper.add(dotGroup);
+
+  return {
+    group: wrapper,
+    reticleCenter,
+    dispose: () => {
+      ownedMaterials.forEach((m) => m.dispose());
+      ownedGeometries.forEach((g) => g.dispose());
+    },
+  };
 }
 
 const mapEnvCache = new Map<string, Promise<THREE.Group | null>>();

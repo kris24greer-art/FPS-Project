@@ -8,8 +8,11 @@ import { CAMO_OPTIONS } from '../data/weapons';
 import { OperatorId, WeaponAttachments, WeaponDef } from '../types/game';
 import {
   applyCamoFinishToMaterial,
+  createFittedOpticModelInstance,
   createFittedWeaponModelInstance,
+  loadOpticModelTemplate,
   loadWeaponModelTemplate,
+  resolveOpticGlbId,
   WeaponGlbSockets,
   WeaponMaterialGrade,
 } from './realAssets';
@@ -234,6 +237,40 @@ export const WEAPON_MODEL_OVERRIDES: Record<string, WeaponModelOverride> = {
     allowCheekWeldAds: false,
     materialGrade: { minRoughness: 0.36, envMapIntensity: 1.04 },
   },
+  honey_badger: {
+    targetLength: 0.64,
+    hipOffset: [0.162, -0.152, -0.39],
+    hipRotation: [0.0, 0.022, 0.0],
+    // Integrally suppressed .300 BLK PDW carbine — cheek-weld ADS framed forward past collapsible stock
+    adsOffset: [0.0, 0.002, -0.22],
+    adsRotation: [-0.006, 0.0, 0.0],
+    sightYFrac: 0.945,
+    rightHandOffset: [-0.002, 0.012, -0.014],
+    gripOffset: [-0.002, 0.012, -0.014],
+    leftHandOffset: [0.004, -0.014, 0.014],
+    hasForegrip: false,
+    handRotation: { right: [0.0, 0.0, 0.0], left: [0.04, 0.06, 0.0] },
+    gripStyle: 'rifle',
+    allowCheekWeldAds: true,
+    materialGrade: { minRoughness: 0.44, envMapIntensity: 0.96 },
+  },
+  'fn_502_tactical_.22_lr': {
+    targetLength: 0.24,
+    hipOffset: [0.135, -0.125, -0.32],
+    hipRotation: [0.02, 0.032, 0.0],
+    // Optics-ready .22 LR tactical pistol — crisp centered iron sights / micro red dot eye relief
+    adsOffset: [0.0, -0.004, -0.275],
+    adsRotation: [0.004, 0.0, 0.0],
+    sightYFrac: 0.962,
+    rightHandOffset: [-0.005, 0.02, -0.02],
+    gripOffset: [-0.005, 0.02, -0.02],
+    leftHandOffset: [-0.008, 0.015, -0.022],
+    hasForegrip: false,
+    handRotation: { right: [0.0, 0.0, 0.0], left: [0.0, 0.04, 0.0] },
+    gripStyle: 'pistol',
+    allowCheekWeldAds: false,
+    materialGrade: { minRoughness: 0.42, envMapIntensity: 0.98 },
+  },
 };
 
 /**
@@ -279,6 +316,21 @@ export function computeAutoWeaponOverride(
   };
 }
 
+export interface GunDebugTuning {
+  /** Uniform scale multiplier relative to calibrated targetLength (1.0 = default). */
+  scale: number;
+  /** ADS rotation [rx, ry, rz] in degrees. */
+  rotationDeg: [number, number, number];
+  /** ADS offset [x, yTrim, z] in camera space. */
+  adsOffset: [number, number, number];
+  /** Right hand grip offset [x, y, z] relative to RightHandIK / grip anchor. */
+  rightHandOffset: [number, number, number];
+  /** Left hand support offset [x, y, z] relative to LeftHandIK / handguard anchor. */
+  leftHandOffset: [number, number, number];
+  /** Left hand grips vertical foregrip when true, cups underbarrel/handguard when false. */
+  hasForegrip: boolean;
+}
+
 export interface BuiltWeaponModel {
   root: THREE.Group;
   muzzlePoint: THREE.Vector3;
@@ -296,6 +348,8 @@ export interface BuiltWeaponModel {
   adsOffsetZ?: number;
   /** Subtle ADS rotation [rx, ry, rz] to co-align rear & front sights along -Z. */
   adsRotation?: [number, number, number];
+  /** Live alignment hook used exclusively by the ?debug=gun calibration panel. */
+  applyDebugTuning?: (tuning: GunDebugTuning) => void;
   dispose: () => void;
 }
 
@@ -398,29 +452,26 @@ export function buildWeaponViewmodel(
   const isBrass = attachments.camo === 'gilded_brass';
   const isWood = weapon.geometry.handguardStyle === 'wood' && attachments.camo === 'factory';
 
-  // PBR Brushed Anodized Gunmetal / Cerakote Receiver Material
+  // Clean Matte Gunmetal / Cerakote Receiver Material (zero brushedNormal canvas override)
   const bodyMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: new THREE.Color(bodyColor),
-      normalMap: sharedTex.brushedNormal,
-      normalScale: new THREE.Vector2(0.24, 0.24),
-      roughnessMap: sharedTex.brushedRough,
-      roughness: isBrass ? 0.24 : 0.42,
-      metalness: isBrass ? 0.95 : 0.78,
-      envMapIntensity: 1.6,
+      roughness: isBrass ? 0.28 : 0.52,
+      metalness: isBrass ? 0.88 : 0.44,
+      envMapIntensity: 1.0,
     }),
   );
 
-  // Handguard / Secondary Accent Material (Matte Polymer or Oiled Wood)
+  // Handguard / Secondary Accent Material (Matte Polymer or Oiled Wood — zero brushedNormal)
   const accentMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: new THREE.Color(accentColor),
-      normalMap: isWood ? sharedTex.brushedNormal : sharedTex.polymerNormal,
-      normalScale: new THREE.Vector2(0.26, 0.26),
+      normalMap: isWood ? undefined : sharedTex.polymerNormal,
+      normalScale: new THREE.Vector2(0.22, 0.22),
       roughnessMap: isWood ? undefined : sharedTex.polymerRough,
-      roughness: isWood ? 0.66 : 0.84,
-      metalness: isWood ? 0.1 : 0.2,
-      envMapIntensity: 1.02,
+      roughness: isWood ? 0.58 : 0.62,
+      metalness: isWood ? 0.12 : 0.22,
+      envMapIntensity: 0.96,
     }),
   );
 
@@ -436,29 +487,23 @@ export function buildWeaponViewmodel(
     }
   }
 
-  // Cold-hammer-forged Gunmetal Steel (Barrels, Rails, Muzzle Brakes, Bolt)
+  // Clean Matte Gunmetal PBR Finish (Barrels, Rails, Muzzle Brakes, Bolt — roughness 0.48..0.58, metalness 0.35..0.50, env 0.9..1.1)
   const gunmetalMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: new THREE.Color('#2c323c'),
-      normalMap: sharedTex.brushedNormal,
-      normalScale: new THREE.Vector2(0.52, 0.52),
-      roughnessMap: sharedTex.brushedRough,
-      roughness: 0.3,
-      metalness: 0.93,
-      envMapIntensity: 1.88,
+      roughness: 0.5,
+      metalness: 0.46,
+      envMapIntensity: 1.02,
     }),
   );
 
-  // Bright Machined Steel (Bolt Carrier, Ejection Port Steel, Receiver Pins, Edge Wear)
+  // Satin Machined Steel (Bolt Carrier, Ejection Port Steel, Receiver Pins)
   const steelMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#96a0ae'),
-      normalMap: sharedTex.brushedNormal,
-      normalScale: new THREE.Vector2(0.32, 0.32),
-      roughnessMap: sharedTex.brushedRough,
-      roughness: 0.2,
-      metalness: 0.96,
-      envMapIntensity: 1.98,
+      color: new THREE.Color('#7a8492'),
+      roughness: 0.48,
+      metalness: 0.5,
+      envMapIntensity: 1.06,
     }),
   );
 
@@ -494,29 +539,29 @@ export function buildWeaponViewmodel(
     }),
   );
 
-  // Crystal-Clear Anti-Reflective Optical Lens Glass (subtle tint, unobstructed view)
+  // Crystal-Clear Anti-Reflective Optical Lens Glass (opacity 0.08, depthWrite: false, zero dark/gray tint)
   const lensGlassMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: attachments.optic === 'thermal' ? 0x38bdf8 : 0x93c5fd,
-      roughness: 0.06,
-      metalness: 0.15,
-      envMapIntensity: 0.6,
+    new THREE.MeshBasicMaterial({
+      color: attachments.optic === 'thermal' ? 0x38bdf8 : 0xffffff,
       transparent: true,
-      opacity: 0.07,
+      opacity: 0.08,
       depthWrite: false,
+      toneMapped: false,
       side: THREE.DoubleSide,
     }),
   );
 
-  // Glowing Reticle / Tritium Sight Material
+  // Glowing Reticle / Tritium Sight Material (unlit, crisp against bright sky and dark interiors)
   const reticleGlowMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: attachments.optic === 'thermal' ? 0x38bdf8 : 0xff3b30,
+      color: attachments.optic === 'thermal' ? 0x38bdf8 : 0xff2218,
+      toneMapped: false,
     }),
   );
   const tritiumGreenMat = trackMat(
     new THREE.MeshBasicMaterial({
       color: 0x34d399,
+      toneMapped: false,
     }),
   );
 
@@ -2067,16 +2112,11 @@ export function buildWeaponViewmodel(
     const coreAccentColor = hasCustomCamo && camo?.accentHex ? camo.accentHex : upgradedDef.accentHex;
 
     const coreBodyMat = trackMat(
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         color: new THREE.Color(corePrimaryColor),
-        normalMap: sharedTex.brushedNormal,
-        normalScale: new THREE.Vector2(0.28, 0.28),
-        roughnessMap: sharedTex.brushedRough,
-        roughness: attachments.camo === 'gilded_brass' ? 0.24 : 0.44,
-        metalness: attachments.camo === 'gilded_brass' ? 0.94 : 0.62,
-        clearcoat: 0.22,
-        clearcoatRoughness: 0.34,
-        envMapIntensity: 1.5,
+        roughness: attachments.camo === 'gilded_brass' ? 0.28 : 0.52,
+        metalness: attachments.camo === 'gilded_brass' ? 0.88 : 0.44,
+        envMapIntensity: 1.0,
       }),
     );
     if (isMasteryCamo) {
@@ -2371,6 +2411,60 @@ export function buildWeaponViewmodel(
     modelHandle.hipRotation = [...preOverride.hipRotation];
     modelHandle.adsRotation = [...preOverride.adsRotation];
 
+    // Live ?debug=gun calibration state (also works if GLB is still loading or using procedural fallback)
+    let activeFittedGroup: THREE.Group | null = null;
+    let baseRightAnchor: THREE.Vector3 | null = null;
+    let baseLeftAnchor: THREE.Vector3 | null = null;
+    let baseArmGripRadius = 0.024;
+    let baseGripStyle: WeaponModelOverride['gripStyle'] = preOverride.gripStyle;
+    let baseHandRot = preOverride.handRotation;
+    let baseSightAnchorX = 0;
+    let baseSightAnchorY = procSights.sightLineY;
+    let opticGlbDispose: (() => void) | null = null;
+    let pendingDebugTuning: GunDebugTuning | null = null;
+
+    const prevDispose = modelHandle.dispose;
+    modelHandle.dispose = () => {
+      opticGlbDispose?.();
+      opticGlbDispose = null;
+      prevDispose();
+    };
+
+    const applyTuningNow = (tuning: GunDebugTuning) => {
+      pendingDebugTuning = tuning;
+      const safeScale = THREE.MathUtils.clamp(tuning.scale, 0.4, 2.2);
+      if (activeFittedGroup) {
+        activeFittedGroup.scale.setScalar(safeScale);
+      }
+      const degToRad = Math.PI / 180;
+      modelHandle.adsRotation = [
+        tuning.rotationDeg[0] * degToRad,
+        tuning.rotationDeg[1] * degToRad,
+        tuning.rotationDeg[2] * degToRad,
+      ];
+      modelHandle.adsOffsetX = -baseSightAnchorX * safeScale + tuning.adsOffset[0];
+      modelHandle.adsOffsetY = -baseSightAnchorY * safeScale + tuning.adsOffset[1];
+      modelHandle.adsOffsetZ = tuning.adsOffset[2];
+
+      if (options.showArms && baseRightAnchor && baseLeftAnchor) {
+        const oldArms = root.getObjectByName('__operator_arms__');
+        if (oldArms) root.remove(oldArms);
+        const rPos = baseRightAnchor.clone().multiplyScalar(safeScale).add(new THREE.Vector3(...tuning.rightHandOffset));
+        const lPos = baseLeftAnchor.clone().multiplyScalar(safeScale).add(new THREE.Vector3(...tuning.leftHandOffset));
+        root.add(
+          buildOperatorArms(
+            rPos,
+            lPos,
+            baseArmGripRadius,
+            baseGripStyle,
+            tuning.hasForegrip,
+            baseHandRot,
+          ),
+        );
+      }
+    };
+    modelHandle.applyDebugTuning = applyTuningNow;
+
     const camoHex = camo && camo.colorHex ? camo.colorHex : undefined;
     void loadWeaponModelTemplate(weapon.id).then((tpl) => {
       if (disposed || !tpl) return;
@@ -2382,6 +2476,7 @@ export function buildWeaponViewmodel(
         preOverride.materialGrade,
       );
       glbDispose = fitted.dispose;
+      activeFittedGroup = fitted.group;
       // Hide procedural gun parts while keeping muzzle flash visible (arms & sights are rebuilt to exact GLB bounds)
       for (const child of root.children) {
         if (child === muzzleFlashGroup) continue;
@@ -2392,6 +2487,8 @@ export function buildWeaponViewmodel(
       const glbBox = new THREE.Box3().setFromObject(fitted.group);
       const { sockets } = fitted;
       const override = manualOverride ?? computeAutoWeaponOverride(weapon.weaponClass, glbBox, sockets);
+      baseGripStyle = override.gripStyle;
+      baseHandRot = override.handRotation;
 
       if (Number.isFinite(glbBox.max.y) && Number.isFinite(glbBox.max.z)) {
         const glbW = Math.max(0.04, glbBox.max.x - glbBox.min.x);
@@ -2418,32 +2515,34 @@ export function buildWeaponViewmodel(
         }
 
         // Rebuild operator arms anchored directly onto GLB RightHandIK & LeftHandIK + conditional foregrip/underbarrel offsets
+        baseRightAnchor =
+          sockets.rightHandIK?.clone() ??
+          new THREE.Vector3(
+            Math.max(0.01, glbW * 0.2),
+            glbBox.min.y + glbH * 0.28,
+            glbBox.min.z + glbLen * 0.64,
+          );
+        baseLeftAnchor =
+          sockets.leftHandIK?.clone() ??
+          new THREE.Vector3(
+            -Math.max(0.01, glbW * 0.2),
+            glbBox.min.y + glbH * 0.44,
+            glbBox.min.z + glbLen * 0.34,
+          );
+        baseArmGripRadius = Math.max(0.022, glbW * 0.48);
+
         if (options.showArms) {
           const oldArms = root.getObjectByName('__operator_arms__');
           if (oldArms) root.remove(oldArms);
 
-          const glbRightGrip =
-            sockets.rightHandIK?.clone() ??
-            new THREE.Vector3(
-              Math.max(0.01, glbW * 0.2),
-              glbBox.min.y + glbH * 0.28,
-              glbBox.min.z + glbLen * 0.64,
-            );
-          const glbLeftSupport =
-            sockets.leftHandIK?.clone() ??
-            new THREE.Vector3(
-              -Math.max(0.01, glbW * 0.2),
-              glbBox.min.y + glbH * 0.44,
-              glbBox.min.z + glbLen * 0.34,
-            );
           const rightDelta = override.rightHandOffset ?? override.gripOffset;
-          glbRightGrip.add(new THREE.Vector3(...rightDelta));
-          glbLeftSupport.add(new THREE.Vector3(...override.leftHandOffset));
+          const glbRightGrip = baseRightAnchor.clone().add(new THREE.Vector3(...rightDelta));
+          const glbLeftSupport = baseLeftAnchor.clone().add(new THREE.Vector3(...override.leftHandOffset));
           root.add(
             buildOperatorArms(
               glbRightGrip,
               glbLeftSupport,
-              Math.max(0.022, glbW * 0.48),
+              baseArmGripRadius,
               override.gripStyle,
               override.hasForegrip,
               override.handRotation,
@@ -2455,10 +2554,14 @@ export function buildWeaponViewmodel(
         // OR calibrated iron-sight line via WEAPON_MODEL_OVERRIDES, using forward cheek-weld framing past stocks.
         const [ovAdsX, ovAdsYTrim, ovAdsZ] = override.adsOffset;
         if (sockets.opticCenter) {
+          baseSightAnchorX = sockets.opticCenter.x;
+          baseSightAnchorY = sockets.opticCenter.y;
           modelHandle.adsOffsetX = -sockets.opticCenter.x + ovAdsX;
           modelHandle.adsOffsetY = -sockets.opticCenter.y + ovAdsYTrim;
         } else {
           const builtInSightY = glbBox.min.y + glbH * override.sightYFrac;
+          baseSightAnchorX = 0;
+          baseSightAnchorY = builtInSightY;
           modelHandle.adsOffsetX = ovAdsX;
           modelHandle.adsOffsetY = -builtInSightY + ovAdsYTrim;
         }
@@ -2474,9 +2577,39 @@ export function buildWeaponViewmodel(
           modelHandle.adsOffsetZ = Math.min(ovAdsZ, minSafeAdsZ);
         }
         modelHandle.adsRotation = [...override.adsRotation];
+
+        // Mount real 3D optic GLB (red_dot_sight.glb / crimson_trace_cts-1550_red_dot_sight.glb) on compatible weapons
+        const opticGlbSlug = resolveOpticGlbId(attachments.optic, weapon.weaponClass);
+        const hasFixedBuiltInOptic = Boolean(sockets.opticCenter);
+        if (opticGlbSlug && !hasFixedBuiltInOptic) {
+          const mountX = sockets.sightRail?.x ?? 0;
+          const mountY = rearSurfaceY - 0.002;
+          const mountZ = rearZ;
+          const opticLen = opticGlbSlug === 'crimson_trace_cts-1550_red_dot_sight' ? 0.042 : 0.062;
+          void loadOpticModelTemplate(opticGlbSlug).then((opticTpl) => {
+            if (disposed || !opticTpl || !activeFittedGroup) return;
+            const mountedOptic = createFittedOpticModelInstance(opticTpl, opticLen);
+            opticGlbDispose = mountedOptic.dispose;
+            mountedOptic.group.position.set(mountX, mountY, mountZ);
+            activeFittedGroup.add(mountedOptic.group);
+            // Center ADS sightline dead-on the mounted GLB optic's glowing red dot
+            baseSightAnchorX = mountX + mountedOptic.reticleCenter.x;
+            baseSightAnchorY = mountY + mountedOptic.reticleCenter.y;
+            if (pendingDebugTuning) {
+              applyTuningNow(pendingDebugTuning);
+            } else {
+              modelHandle.adsOffsetX = -baseSightAnchorX + ovAdsX;
+              modelHandle.adsOffsetY = -baseSightAnchorY + ovAdsYTrim;
+            }
+            options.onGlbMounted?.();
+          });
+        }
       }
 
       root.add(fitted.group);
+      if (pendingDebugTuning) {
+        applyTuningNow(pendingDebugTuning);
+      }
       options.onGlbMounted?.();
     });
   }

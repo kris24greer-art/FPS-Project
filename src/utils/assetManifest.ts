@@ -218,7 +218,7 @@ export function getModelAssetUrl(slug: string): string {
 }
 
 export function getWeaponModelAssetUrl(weaponId: string): string {
-  return `/assets/models/weapons/${weaponId}.glb`;
+  return `/assets/models/weapons/${encodeURIComponent(weaponId)}.glb`;
 }
 
 /** Synchronous check: returns true only when 3D optic GLB `<opticId>.glb` is listed in manifest.json. */
@@ -227,7 +227,7 @@ export function hasOpticModelAsset(opticId: string): boolean {
 }
 
 export function getOpticModelAssetUrl(opticId: string): string {
-  return `/assets/models/optics/${opticId}.glb`;
+  return `/assets/models/optics/${encodeURIComponent(opticId)}.glb`;
 }
 
 /** Synchronous check: returns true only when Blender 3D map GLB `<mapId>_env.glb` is listed in manifest.json. */
