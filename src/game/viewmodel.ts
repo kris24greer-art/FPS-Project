@@ -5,7 +5,7 @@ import {
   UpgradedWeaponVisualDef,
 } from '../assets/visualRegistry';
 import { CAMO_OPTIONS } from '../data/weapons';
-import { WeaponAttachments, WeaponDef } from '../types/game';
+import { OperatorId, WeaponAttachments, WeaponDef } from '../types/game';
 import { applyCamoFinishToMaterial, createFittedWeaponModelInstance, loadWeaponModelTemplate } from './realAssets';
 import { getSharedCombatTextures } from './textures';
 
@@ -24,6 +24,8 @@ export interface BuiltWeaponModel {
 export interface BuildWeaponOptions {
   /** Include gloved first-person operator arms & hands gripping the weapon (true in FPS view, false in Armory preview). */
   showArms?: boolean;
+  /** Active player operator skin ID so first-person sleeves, cuffs, and gloves match the chosen character model. */
+  operatorId?: OperatorId;
   /** Optional callback fired when a sculpted 3D weapon GLB finishes async mount (used by on-demand Armory preview). */
   onGlbMounted?: () => void;
 }
@@ -1322,22 +1324,31 @@ export function buildWeaponViewmodel(
     leftSupport: THREE.Vector3,
     handguardHalfWidth: number,
   ): THREE.Group => {
+    const opPalettes: Record<string, { sleeve: string; cuff: string; glove: string; knuckle: string; accent: string }> = {
+      spector_recon: { sleeve: '#384635', cuff: '#232c21', glove: '#1a201c', knuckle: '#3a4a38', accent: '#8ca478' },
+      vanguard_breacher: { sleeve: '#6e583f', cuff: '#4a3a28', glove: '#231e19', knuckle: '#5c4b37', accent: '#c98a2c' },
+      ironclad_heavy: { sleeve: '#58554c', cuff: '#3b3933', glove: '#1f2022', knuckle: '#6b6559', accent: '#c8b58a' },
+      shadow_infiltrator: { sleeve: '#1e242c', cuff: '#13171d', glove: '#111419', knuckle: '#2c3540', accent: '#7d8a96' },
+      stitch_medic: { sleeve: '#3a2224', cuff: '#261517', glove: '#19171a', knuckle: '#5c262a', accent: '#b83a2d' },
+    };
+    const opPal = opPalettes[options.operatorId ?? 'spector_recon'] ?? opPalettes.spector_recon;
+
     const sleeveMat = trackMat(
       new THREE.MeshStandardMaterial({
-        color: new THREE.Color('#27302a'),
+        color: new THREE.Color(opPal.sleeve),
         bumpMap: sharedTex.polymerBump,
         bumpScale: 0.009,
-        roughness: 0.92,
-        metalness: 0.04,
+        roughness: 0.9,
+        metalness: 0.06,
       }),
     );
     const cuffMat = trackMat(
       new THREE.MeshStandardMaterial({
-        color: new THREE.Color('#1c231f'),
+        color: new THREE.Color(opPal.cuff),
         bumpMap: sharedTex.polymerBump,
         bumpScale: 0.007,
-        roughness: 0.9,
-        metalness: 0.05,
+        roughness: 0.88,
+        metalness: 0.08,
       }),
     );
     const skinMat = trackMat(
@@ -1349,7 +1360,7 @@ export function buildWeaponViewmodel(
     );
     const gloveMat = trackMat(
       new THREE.MeshStandardMaterial({
-        color: new THREE.Color('#1a1f26'),
+        color: new THREE.Color(opPal.glove),
         bumpMap: sharedTex.polymerBump,
         bumpScale: 0.006,
         roughness: 0.84,
@@ -1365,9 +1376,9 @@ export function buildWeaponViewmodel(
     );
     const knuckleMat = trackMat(
       new THREE.MeshStandardMaterial({
-        color: new THREE.Color('#2f3642'),
-        roughness: 0.44,
-        metalness: 0.36,
+        color: new THREE.Color(opPal.knuckle),
+        roughness: 0.42,
+        metalness: 0.38,
       }),
     );
     const watchBandMat = trackMat(
@@ -1380,8 +1391,8 @@ export function buildWeaponViewmodel(
     const watchDialMat = trackMat(
       new THREE.MeshStandardMaterial({
         color: new THREE.Color('#121820'),
-        emissive: new THREE.Color('#d97706'),
-        emissiveIntensity: 0.75,
+        emissive: new THREE.Color(opPal.accent),
+        emissiveIntensity: 0.85,
         roughness: 0.25,
         metalness: 0.65,
       }),
@@ -1466,7 +1477,29 @@ export function buildWeaponViewmodel(
       // 5. Lower muscular forearm sleeve (tapers up)
       addSegment(0.28, 0.65, 0.041, 0.052, sleeveMat, 1.14, 0.92);
       // 6. Upper forearm toward elbow
-      addSegment(0.63, 1.0, 0.052, 0.057, sleeveMat, 1.12, 0.94);
+      addSegment(0.63, 1.0, 0.052, 0.058, sleeveMat, 1.12, 0.94);
+
+      // 7. Seamless wrist joint + elbow joint + upper-arm bicep extending cleanly into shoulder
+      const wristCap = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.035, 12, 10)), gloveMat);
+      wristCap.position.copy(wrist);
+      armsGroup.add(wristCap);
+
+      const elbowCap = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.062, 14, 12)), sleeveMat);
+      elbowCap.position.copy(elbow);
+      armsGroup.add(elbowCap);
+
+      const shoulder = elbow.clone().add(new THREE.Vector3(isLeft ? -0.055 : 0.055, -0.045, 0.24));
+      const upperDir = new THREE.Vector3().subVectors(shoulder, elbow);
+      const upperLen = upperDir.length();
+      const upperQuat = new THREE.Quaternion().setFromUnitVectors(yAxis, upperDir.clone().normalize());
+      const upperArm = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.068, 0.058, upperLen, 16)),
+        sleeveMat,
+      );
+      upperArm.position.copy(new THREE.Vector3().lerpVectors(elbow, shoulder, 0.5));
+      upperArm.quaternion.copy(upperQuat);
+      upperArm.scale.set(1.12, 1, 0.94);
+      armsGroup.add(upperArm);
     };
 
     // Helper to add a 2-phalange articulated gloved finger
@@ -1621,8 +1654,8 @@ export function buildWeaponViewmodel(
 
     armsGroup.add(lHand);
 
-    const lWrist = leftSupport.clone().add(new THREE.Vector3(-0.032, -0.028, 0.034));
-    const lElbow = leftSupport.clone().add(new THREE.Vector3(-0.185, -0.17, 0.215));
+    const lWrist = leftSupport.clone().add(new THREE.Vector3(-0.012, -0.016, 0.028));
+    const lElbow = leftSupport.clone().add(new THREE.Vector3(-0.175, -0.165, 0.22));
     buildAnatomicalForearm(lWrist, lElbow, true);
 
     return armsGroup;
@@ -2130,12 +2163,19 @@ export function buildWeaponViewmodel(
           root.add(buildOperatorArms(glbRightGrip, glbLeftSupport, Math.max(0.024, glbW * 0.5)));
         }
 
-        // Fuse weapon-authentic 3D iron sights OR any of the 9 selectable Dot/Holo/Scope 3D housings onto the actual GLB rail!
-        const glbSights = buildMountedOpticOrIrons(rearSurfaceY, frontSurfaceY, rearZ, frontZ);
-        fitted.group.add(glbSights.group);
-        // Align camera eye directly down the exact foresight/rear-sight or optic reticle axis (x=0, y=sightLineY)!
-        modelHandle.adsOffsetY = -glbSights.sightLineY;
-        modelHandle.adsOffsetZ = -Math.max(0.32, glbBox.max.z + 0.09);
+        if (attachments.optic === 'iron') {
+          // Use the GLB weapon's own built-in iron sights — zero extra procedural sights mounted!
+          // Center the camera eye cleanly along the built-in iron sight line (x = 0, y = builtInSightY).
+          const builtInSightY = sockets.sightRail ? sockets.sightRail.y + 0.006 : rearSurfaceY + 0.012;
+          modelHandle.adsOffsetY = -builtInSightY;
+          modelHandle.adsOffsetZ = -Math.max(0.28, glbBox.max.z + 0.07);
+        } else {
+          // Player explicitly equipped an aftermarket 3D optic (Red Dot / Holo / Scope)
+          const glbSights = buildMountedOpticOrIrons(rearSurfaceY, frontSurfaceY, rearZ, frontZ);
+          fitted.group.add(glbSights.group);
+          modelHandle.adsOffsetY = -glbSights.sightLineY;
+          modelHandle.adsOffsetZ = -Math.max(0.32, glbBox.max.z + 0.09);
+        }
       }
 
       root.add(fitted.group);

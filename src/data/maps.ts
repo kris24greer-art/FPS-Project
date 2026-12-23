@@ -69,6 +69,28 @@ export const MAP_REGISTRY: MapPreset[] = [
     seed: 111,
   },
   {
+    id: 'resoforge_tdm',
+    name: 'Resoforge Arena',
+    location: 'Urban Courtyard · Multi-Level TDM',
+    size: 'Medium',
+    biome: 'urban',
+    handcrafted: true,
+    featured: true,
+    description: 'Custom 3D low-poly tactical TDM arena (resoforge_tdm.glb) with two-story rooms, flanking lanes, and climbable cover.',
+    recommendedPlayers: '2–12',
+    skyColor: '#7ea2c7',
+    fogColor: '#8ba7c2',
+    fogDensity: 0.006,
+    sunColor: '#fff0d6',
+    sunIntensity: 2.35,
+    hemiSky: '#c7dff5',
+    hemiGround: '#4a4d52',
+    groundMaterial: 'concrete',
+    accentColor: '#f59e0b',
+    bounds: { minX: -16.8, maxX: 16.8, minZ: -32.4, maxZ: 32.4 },
+    seed: 112,
+  },
+  {
     id: 'culdesac',
     name: 'Oakridge Lane',
     location: 'Nevada Test Sector',
@@ -278,6 +300,8 @@ export function getMapLayout(mapId: string): MapLayoutData {
     case 'ironbox':
     case 'test_map':
       return buildIronboxLayout(preset);
+    case 'resoforge_tdm':
+      return buildResoforgeTdmLayout(preset);
     case 'culdesac':
       return buildCuldesacLayout(preset);
     case 'bazaar':
@@ -884,4 +908,81 @@ function buildProceduralLayout(preset: MapPreset): MapLayoutData {
   ];
 
   return { preset, colliders, spawns, zones, waypoints, landmarks };
+}
+
+function buildResoforgeTdmLayout(preset: MapPreset): MapLayoutData {
+  const colliders: MapBoxCollider[] = [];
+  let cid = 0;
+  const pushBox = (
+    x: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    material: MapBoxCollider['material'],
+    baseY = 0,
+  ) => {
+    colliders.push({
+      id: `rf_${cid++}`,
+      x,
+      y: baseY + h / 2,
+      z,
+      w,
+      h,
+      d,
+      material,
+    });
+  };
+
+  pushBox(0, -32.8, 34.4, 8, 1.0, 'concrete', 0);
+  pushBox(0, 32.8, 34.4, 8, 1.0, 'concrete', 0);
+  pushBox(-17.1, 0, 1.0, 8, 66.0, 'concrete', 0);
+  pushBox(17.1, 0, 1.0, 8, 66.0, 'concrete', 0);
+
+  pushBox(-3.0, -12.3, 6.4, 3.0, 3.1, 'crate', 0);
+  pushBox(3.0, 12.3, 6.4, 3.0, 3.1, 'crate', 0);
+  pushBox(-14.1, 21.5, 4.0, 4.2, 6.0, 'concrete', 0);
+  pushBox(14.1, -21.5, 4.0, 4.2, 6.0, 'concrete', 0);
+  pushBox(-15.2, 16.0, 2.4, 4.0, 0.9, 'concrete', 0);
+  pushBox(14.5, 15.6, 4.0, 4.0, 0.9, 'concrete', 0);
+  pushBox(-14.5, -15.6, 4.0, 4.0, 0.9, 'concrete', 0);
+  pushBox(15.2, -16.0, 2.4, 4.0, 0.9, 'concrete', 0);
+  pushBox(9.2, 16.5, 1.6, 1.4, 1.8, 'wood', 0);
+  pushBox(-9.2, -16.5, 1.6, 1.4, 1.8, 'wood', 0);
+  pushBox(-7.2, 0.0, 2.8, 2.2, 5.2, 'concrete', 0);
+  pushBox(7.2, 0.0, 2.8, 2.2, 5.2, 'concrete', 0);
+
+  const spawns: MapSpawnPoint[] = [
+    { x: -10, y: 0, z: 27, yaw: 0, team: 'alpha' },
+    { x: 0, y: 0, z: 28, yaw: 0, team: 'alpha' },
+    { x: 10, y: 0, z: 27, yaw: 0, team: 'alpha' },
+    { x: -6, y: 0, z: 23, yaw: 0, team: 'alpha' },
+    { x: 6, y: 0, z: 23, yaw: 0, team: 'alpha' },
+    { x: -10, y: 0, z: -27, yaw: Math.PI, team: 'bravo' },
+    { x: 0, y: 0, z: -28, yaw: Math.PI, team: 'bravo' },
+    { x: 10, y: 0, z: -27, yaw: Math.PI, team: 'bravo' },
+    { x: -6, y: 0, z: -23, yaw: Math.PI, team: 'bravo' },
+    { x: 6, y: 0, z: -23, yaw: Math.PI, team: 'bravo' },
+    { x: -12, y: 0, z: 4, yaw: -Math.PI / 2, team: 'any' },
+    { x: 12, y: 0, z: -4, yaw: Math.PI / 2, team: 'any' },
+  ];
+
+  const zones: MapZoneDef[] = [
+    { id: 'A', label: 'A', x: 0, y: 0, z: 20, radius: 4.5 },
+    { id: 'B', label: 'B', x: 0, y: 0, z: 0, radius: 5.0 },
+    { id: 'C', label: 'C', x: 0, y: 0, z: -20, radius: 4.5 },
+    { id: 'HP1', label: 'HP', x: 0, y: 0, z: 0, radius: 5.0 },
+    { id: 'HP2', label: 'HP', x: -10, y: 0, z: 12, radius: 4.5 },
+    { id: 'HP3', label: 'HP', x: 10, y: 0, z: -12, radius: 4.5 },
+    { id: 'HP4', label: 'HP', x: 0, y: 0, z: -18, radius: 4.5 },
+  ];
+
+  const waypoints = [
+    { x: 0, z: 0 }, { x: -11, z: 0 }, { x: 11, z: 0 },
+    { x: 0, z: 18 }, { x: 0, z: -18 },
+    { x: -10, z: 10 }, { x: 10, z: -10 },
+    { x: 10, z: 10 }, { x: -10, z: -10 },
+  ];
+
+  return { preset, colliders, spawns, zones, waypoints, landmarks: [] };
 }

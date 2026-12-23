@@ -129,9 +129,9 @@ const BOT_CALLSIGNS = [
 ];
 
 const ARCHETYPE_WEAPONS: Record<BotArchetype, string[]> = {
-  rusher: ['smg_mp5_k', 'smg_vector_k', 'smg_p90_pdw', 'smg_mp7_pdw', 'smg_ump45', 'sg_rem870', 'sg_spas12'],
-  anchor: ['ar_vx4', 'ar_kestrel47', 'ar_scarab_h', 'ar_acr_vanguard', 'ar_fal_osw', 'ar_honey_s', 'lmg_m249'],
-  overwatch: ['sr_l96', 'sr_inter', 'sr_barrett', 'mr_mk14', 'mr_spr208', 'ar_m16_legacy', 'mr_kar98'],
+  rusher: ['smg_vector_k', 'smg_ump45', 'smg_p90_pdw', 'smg_mp40'],
+  anchor: ['ar_vx4', 'ar_an94', 'ar_scarab_h', 'lmg_m134'],
+  overwatch: ['ar_scarab_h', 'ar_an94', 'sp_plasma_rifle', 'ar_vx4'],
 };
 
 export interface CreateBotOverrides {

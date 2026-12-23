@@ -129,19 +129,40 @@ export function preloadSoldierTemplate(): Promise<GLTF | null> {
  * Clones the rigged Soldier.glb with independent skeleton & AnimationMixer (Idle/Walk/Run),
  * normalized to 1.74m tall, grounded at y = 0, facing -Z with tactical Alpha/Bravo IFF styling.
  */
+const SOLDIER_SKIN_PALETTES: Record<
+  string,
+  { armor: number; visor: number; visorEmissive: number; scaleMult?: number }
+> = {
+  spector_recon: { armor: 0x8da67a, visor: 0x86efac, visorEmissive: 0x166534 },
+  bot_spector: { armor: 0x8da67a, visor: 0x86efac, visorEmissive: 0x166534 },
+  vanguard_breacher: { armor: 0xd4a66a, visor: 0xf59e0b, visorEmissive: 0x92400e },
+  bot_vanguard: { armor: 0xd4a66a, visor: 0xf59e0b, visorEmissive: 0x92400e },
+  ironclad_heavy: { armor: 0xb8ad96, visor: 0xfbbf24, visorEmissive: 0x78350f, scaleMult: 1.07 },
+  bot_ironclad: { armor: 0xb8ad96, visor: 0xfbbf24, visorEmissive: 0x78350f, scaleMult: 1.07 },
+  shadow_infiltrator: { armor: 0x4b5563, visor: 0x38bdf8, visorEmissive: 0x0c4a6e },
+  bot_shadow: { armor: 0x4b5563, visor: 0x38bdf8, visorEmissive: 0x0c4a6e },
+  stitch_medic: { armor: 0xa64d47, visor: 0xf87171, visorEmissive: 0x7f1d1d },
+  bot_stitch: { armor: 0xa64d47, visor: 0xf87171, visorEmissive: 0x7f1d1d },
+};
+
 export function createRiggedSoldierInstance(
   gltf: GLTF,
   team: TeamId,
   enableShadows: boolean,
+  skinId?: string,
 ): RiggedSoldierController {
   const group = new THREE.Group();
   const cloned = SkeletonUtils.clone(gltf.scene);
   const ownedMaterials: THREE.Material[] = [];
 
   const isAlpha = team === 'alpha';
-  const armorTint = new THREE.Color(isAlpha ? 0x9ec5eb : 0xe3b89a);
-  const visorTint = new THREE.Color(isAlpha ? 0x38bdf8 : 0xf97316);
-  const visorEmissive = new THREE.Color(isAlpha ? 0x0c4a6e : 0x7c2d12);
+  const skinPal = skinId ? SOLDIER_SKIN_PALETTES[skinId] : undefined;
+  const armorTint = new THREE.Color(skinPal ? skinPal.armor : isAlpha ? 0x9ec5eb : 0xe3b89a);
+  const visorTint = new THREE.Color(skinPal ? skinPal.visor : isAlpha ? 0x38bdf8 : 0xf97316);
+  const visorEmissive = new THREE.Color(skinPal ? skinPal.visorEmissive : isAlpha ? 0x0c4a6e : 0x7c2d12);
+  if (skinPal?.scaleMult) {
+    group.scale.setScalar(skinPal.scaleMult);
+  }
 
   cloned.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh) {
@@ -157,14 +178,14 @@ export function createRiggedSoldierInstance(
           if (mesh.name.toLowerCase().includes('visor')) {
             mat.color.copy(visorTint);
             mat.emissive.copy(visorEmissive);
-            mat.emissiveIntensity = 0.85;
+            mat.emissiveIntensity = 0.9;
             mat.roughness = 0.14;
             mat.metalness = 0.9;
             mat.envMapIntensity = 1.8;
           } else {
-            // Preserve photorealistic PBR maps while subtly tinting armor for clear team readability
+            // Preserve photorealistic PBR maps while applying the chosen operator/bot skin finish
             mat.color.multiply(armorTint);
-            mat.envMapIntensity = 1.25;
+            mat.envMapIntensity = 1.3;
           }
         }
         mesh.material = mat;

@@ -341,7 +341,7 @@ function sanitizeLoadout(raw: unknown, index: number): LoadoutSlot {
   const primaryId = WEAPON_BY_ID[rawPrimaryId] ? rawPrimaryId : 'ar_vx4';
 
   const rawSecondaryId = typeof src.secondaryId === 'string' ? src.secondaryId : fallback.secondaryId;
-  const secondaryId = WEAPON_BY_ID[rawSecondaryId] ? rawSecondaryId : 'hg_m1911';
+  const secondaryId = WEAPON_BY_ID[rawSecondaryId] ? rawSecondaryId : 'hg_jw3_combat';
 
   return {
     id: typeof src.id === 'string' && src.id.trim() ? src.id : `slot-${index + 1}`,

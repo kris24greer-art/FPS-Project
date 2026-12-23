@@ -383,7 +383,7 @@ export function enforceProgressionLoadout(
 
   const secondaryDef = WEAPON_BY_ID[loadout.secondaryId];
   const secondaryAllowed = Boolean(secondaryDef && isWeaponUnlocked(secondaryDef, profile, false));
-  const safeSecondaryId = secondaryAllowed ? loadout.secondaryId : 'hg_m1911';
+  const safeSecondaryId = secondaryAllowed ? loadout.secondaryId : 'hg_jw3_combat';
 
   const primaryDefaults: WeaponAttachments = {
     ...DEFAULT_ATTACHMENTS,

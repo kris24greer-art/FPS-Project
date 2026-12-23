@@ -61,15 +61,15 @@ import {
   getControllerLayoutBindings,
 } from './gamepad';
 
-test('Weapon Registry contains exactly 40 curated unique weapons across all 8 classes', () => {
-  assert.equal(WEAPON_REGISTRY.length, 40);
+test('Weapon Registry contains all curated unique GLB weapons across classes', () => {
+  assert.equal(WEAPON_REGISTRY.length, 10);
   const ids = new Set(WEAPON_REGISTRY.map((w) => w.id));
   const names = new Set(WEAPON_REGISTRY.map((w) => w.name));
-  assert.equal(ids.size, 40, 'Every weapon must have a unique ID');
-  assert.equal(names.size, 40, 'Every weapon must have a unique Name');
+  assert.equal(ids.size, WEAPON_REGISTRY.length, 'Every weapon must have a unique ID');
+  assert.equal(names.size, WEAPON_REGISTRY.length, 'Every weapon must have a unique Name');
 
   const classes = new Set(WEAPON_REGISTRY.map((w) => w.weaponClass));
-  for (const cls of ['AR', 'SMG', 'Shotgun', 'LMG', 'Sniper', 'Marksman', 'Handgun', 'Launcher']) {
+  for (const cls of ['AR', 'SMG', 'LMG', 'Handgun', 'Launcher']) {
     assert.ok(classes.has(cls as WeaponDef['weaponClass']), `Missing class ${cls}`);
   }
 });
@@ -550,7 +550,7 @@ test('computeMatchMvp selects Top Killer, Highest Accuracy, and Longest Killstre
       isBot: true,
       ping: 24,
       ready: true,
-      weaponId: 'sr_l96',
+      weaponId: 'sp_plasma_rifle',
       kills: 15,
       deaths: 6,
       assists: 2,
@@ -613,7 +613,7 @@ test('computeCampaignStars awards 3 stars for fast accurate zero-death clears, 2
 test('enforceProgressionLoadout falls back to starter weapons in Quick Play while preserving Private Unlock-All loadouts', () => {
   const isSec = (cls: WeaponDef['weaponClass']) => cls === 'Handgun' || cls === 'Launcher';
   const highLockPrimary = WEAPON_REGISTRY.find(
-    (w) => !isSec(w.weaponClass) && (w.unlockLevel ?? 1) >= 20,
+    (w) => !isSec(w.weaponClass) && (w.unlockLevel ?? 1) >= 10,
   )!;
   const highLockSecondary = WEAPON_REGISTRY.find(
     (w) => isSec(w.weaponClass) && (w.unlockLevel ?? 1) >= 10,

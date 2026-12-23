@@ -10,8 +10,11 @@ import { MapLayoutData } from '../data/maps';
 import { BotSkinId, MapBoxCollider, OperatorId, TeamId } from '../types/game';
 import {
   createFittedPropInstance,
+  createRiggedSoldierInstance,
   loadMapEnvironmentModel,
   loadPropTemplate,
+  preloadSoldierTemplate,
+  RiggedSoldierController,
 } from './realAssets';
 import { createProceduralMaterials, getSharedCombatTextures, MaterialBundle } from './textures';
 
@@ -963,10 +966,11 @@ export function buildMap3D(
       });
     }
 
-    // Asynchronously mount full 3D environment GLB (UE5 Test map renders all exported meshes; Canyon Killhouse keeps scenic cliffs/floor)
-    void loadMapEnvironmentModel(preset.id, preset.id === 'test_map' ? enableShadows : false).then((envGroup) => {
+    // Asynchronously mount full 3D environment GLB (UE5 Test map & Resoforge Arena render all exported meshes; Canyon Killhouse keeps scenic cliffs/floor)
+    const isFullGlbMap = preset.id === 'test_map' || preset.id === 'resoforge_tdm';
+    void loadMapEnvironmentModel(preset.id, isFullGlbMap ? enableShadows : false).then((envGroup) => {
       if (disposed || !envGroup) return;
-      if (preset.id === 'test_map') {
+      if (isFullGlbMap) {
         envGroup.traverse((obj) => {
           if ((obj as THREE.Mesh).isMesh) {
             const n = obj.name || '';
@@ -976,10 +980,10 @@ export function buildMap3D(
             }
             obj.visible = true;
             obj.receiveShadow = enableShadows;
-            obj.castShadow = enableShadows && !n.includes('Floor');
+            obj.castShadow = enableShadows && !n.includes('Floor') && !n.includes('Plane');
           }
         });
-        // Lift UE5 floor slightly (+0.025m) so it renders cleanly over the fallback ground plane without z-fighting
+        // Lift exported map floor slightly (+0.025m) so it renders cleanly over the fallback ground plane without z-fighting
         envGroup.position.y = 0.025;
       } else {
         envGroup.traverse((obj) => {
@@ -3182,18 +3186,31 @@ export function buildOperatorAvatar(
   };
 
   const isAlpha = team === 'alpha';
+  const skinKey = isBot ? resolvedBotSkin : resolvedOperatorId;
+  const skinColors: Record<string, { uniform: number; vest: number; accent: number; visor: number }> = {
+    spector_recon: { uniform: 0x384635, vest: 0x222920, accent: 0x8ca478, visor: 0x86efac },
+    bot_spector: { uniform: 0x384635, vest: 0x222920, accent: 0x8ca478, visor: 0x86efac },
+    vanguard_breacher: { uniform: 0x6e583f, vest: 0x3c3024, accent: 0xc98a2c, visor: 0xf59e0b },
+    bot_vanguard: { uniform: 0x6e583f, vest: 0x3c3024, accent: 0xc98a2c, visor: 0xf59e0b },
+    ironclad_heavy: { uniform: 0x58554c, vest: 0x2f2e2a, accent: 0xc8b58a, visor: 0xfbbf24 },
+    bot_ironclad: { uniform: 0x58554c, vest: 0x2f2e2a, accent: 0xc8b58a, visor: 0xfbbf24 },
+    shadow_infiltrator: { uniform: 0x1e242c, vest: 0x12161c, accent: 0x7d8a96, visor: 0x38bdf8 },
+    bot_shadow: { uniform: 0x1e242c, vest: 0x12161c, accent: 0x7d8a96, visor: 0x38bdf8 },
+    stitch_medic: { uniform: 0x452427, vest: 0x241618, accent: 0xb83a2d, visor: 0xf87171 },
+    bot_stitch: { uniform: 0x452427, vest: 0x241618, accent: 0xb83a2d, visor: 0xf87171 },
+  };
+  const pal = skinColors[skinKey] ?? (isAlpha ? skinColors.spector_recon : skinColors.stitch_medic);
   const factionHex = isAlpha ? 0x8ca478 : 0xd46255;
 
-  // Soft radial floor contact shadow disc grounded cleanly at y = 0.015
   const contactTex = getAvatarContactShadowTexture();
   const shadowDisc = new THREE.Mesh(
-    tg(new THREE.CircleGeometry(0.52, 24)),
+    tg(new THREE.CircleGeometry(0.5, 24)),
     tm(
       new THREE.MeshBasicMaterial({
         map: contactTex ?? undefined,
         color: contactTex ? 0xffffff : 0x000000,
         transparent: true,
-        opacity: contactTex ? 0.68 : 0.4,
+        opacity: contactTex ? 0.65 : 0.4,
         depthWrite: false,
       }),
     ),
@@ -3202,7 +3219,6 @@ export function buildOperatorAvatar(
   shadowDisc.position.y = 0.015;
   root.add(shadowDisc);
 
-  // Subtle grounded tactical faction ring (restrained matte olive-sage vs oxidized crimson)
   const factionRing = new THREE.Mesh(
     tg(new THREE.RingGeometry(0.39, 0.43, 28)),
     tm(
@@ -3219,46 +3235,60 @@ export function buildOperatorAvatar(
   factionRing.position.y = 0.019;
   root.add(factionRing);
 
-  // Hyper-realistic soldier sprite plane pivoted strictly with boots at y = 0
-  const soldierHeight = 1.78;
-  const soldierWidth = 1.24;
-  const soldierGeo = tg(new THREE.PlaneGeometry(soldierWidth, soldierHeight));
-  const soldierMat = tm(
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.72,
-      metalness: 0.06,
-      envMapIntensity: 0.85,
-      transparent: true,
-      alphaTest: 0.14,
-      side: THREE.DoubleSide,
-    }),
-  );
-  const soldierMesh = new THREE.Mesh(soldierGeo, soldierMat);
-  soldierMesh.position.set(0, soldierHeight * 0.5, 0);
-  soldierMesh.frustumCulled = false;
-  // Hide plane until texture resolves so zero blank rectangular cards ever flash
-  soldierMesh.visible = false;
-  billboardGroup.add(soldierMesh);
-
-  // Clean subtle tactical shoulder/collar IFF accent pips (non-intrusive faction readability)
+  // Articulated 3D walking operator fallback (active while rigged Soldier.glb loads)
+  const uniformMat = tm(new THREE.MeshStandardMaterial({ color: pal.uniform, roughness: 0.8, metalness: 0.12 }));
+  const vestMat = tm(new THREE.MeshStandardMaterial({ color: pal.vest, roughness: 0.66, metalness: 0.24 }));
   const accentMat = tm(
-    new THREE.MeshBasicMaterial({
-      color: factionHex,
-      transparent: true,
-      opacity: 0.58,
-      depthWrite: false,
-      side: THREE.DoubleSide,
+    new THREE.MeshStandardMaterial({
+      color: pal.accent,
+      roughness: 0.36,
+      metalness: 0.5,
+      emissive: pal.accent,
+      emissiveIntensity: 0.35,
     }),
   );
-  const chevronGeo = tg(new THREE.PlaneGeometry(0.08, 0.018));
-  const shoulderPipL = new THREE.Mesh(chevronGeo, accentMat);
-  shoulderPipL.position.set(-0.23, 1.43, 0.016);
-  const shoulderPipR = new THREE.Mesh(chevronGeo, accentMat);
-  shoulderPipR.position.set(0.23, 1.43, 0.016);
-  billboardGroup.add(shoulderPipL, shoulderPipR);
+  const helmetMat = tm(new THREE.MeshStandardMaterial({ color: 0x232832, roughness: 0.46, metalness: 0.45 }));
+  const visorMat = tm(
+    new THREE.MeshStandardMaterial({
+      color: pal.visor,
+      roughness: 0.14,
+      metalness: 0.88,
+      emissive: pal.visor,
+      emissiveIntensity: 0.45,
+    }),
+  );
+  const gunMat = tm(new THREE.MeshStandardMaterial({ color: 0x1b1e24, roughness: 0.38, metalness: 0.8 }));
 
-  // Crisp additive muzzle flash star positioned near operator rifle barrel
+  const torso = new THREE.Mesh(tg(new THREE.BoxGeometry(0.42, 0.56, 0.24)), uniformMat);
+  torso.position.set(0, 1.06, 0);
+  const vest = new THREE.Mesh(tg(new THREE.BoxGeometry(0.46, 0.42, 0.29)), vestMat);
+  vest.position.set(0, 1.09, 0);
+  const collarBadge = new THREE.Mesh(tg(new THREE.BoxGeometry(0.18, 0.06, 0.31)), accentMat);
+  collarBadge.position.set(0, 1.24, 0);
+  const headMesh = new THREE.Mesh(tg(new THREE.SphereGeometry(0.145, 14, 12)), helmetMat);
+  headMesh.position.set(0, 1.54, 0);
+  const visor = new THREE.Mesh(tg(new THREE.BoxGeometry(0.22, 0.07, 0.14)), visorMat);
+  visor.position.set(0, 1.54, -0.09);
+
+  const legGeo = tg(new THREE.CapsuleGeometry(0.085, 0.56, 6, 10));
+  const leftLeg = new THREE.Mesh(legGeo, uniformMat);
+  leftLeg.position.set(-0.12, 0.39, 0);
+  const rightLeg = new THREE.Mesh(legGeo, uniformMat);
+  rightLeg.position.set(0.12, 0.39, 0);
+
+  const armGeo = tg(new THREE.CapsuleGeometry(0.068, 0.42, 6, 10));
+  const leftArm = new THREE.Mesh(armGeo, uniformMat);
+  leftArm.position.set(-0.29, 1.05, -0.1);
+  leftArm.rotation.x = 0.65;
+  const rightArm = new THREE.Mesh(armGeo, uniformMat);
+  rightArm.position.set(0.29, 1.05, -0.1);
+  rightArm.rotation.x = 0.65;
+
+  const rifle = new THREE.Mesh(tg(new THREE.BoxGeometry(0.06, 0.09, 0.62)), gunMat);
+  rifle.position.set(0.16, 1.12, -0.34);
+
+  billboardGroup.add(torso, vest, collarBadge, headMesh, visor, leftLeg, rightLeg, leftArm, rightArm, rifle);
+
   const sharedTex = getSharedCombatTextures();
   const muzzleFlash = new THREE.Mesh(
     tg(new THREE.PlaneGeometry(0.32, 0.32)),
@@ -3274,112 +3304,82 @@ export function buildOperatorAvatar(
       }),
     ),
   );
-  muzzleFlash.position.set(0.25, 1.18, 0.04);
+  muzzleFlash.position.set(0.16, 1.15, -0.72);
   muzzleFlash.visible = false;
-  billboardGroup.add(muzzleFlash);
+  bodyGroup.add(muzzleFlash);
 
-  // Invisible compatibility anchor refs (zero rendered geometry!)
-  const dummyGeo = tg(new THREE.BufferGeometry());
-  const headMesh = new THREE.Mesh(dummyGeo, soldierMat);
-  headMesh.visible = false;
-  const leftLeg = new THREE.Mesh(dummyGeo, soldierMat);
-  leftLeg.visible = false;
-  const rightLeg = new THREE.Mesh(dummyGeo, soldierMat);
-  rightLeg.visible = false;
-
-  // Async high-resolution texture hydration from centralized visualRegistry
+  // Mount real 3D rigged walking Soldier.glb with the chosen operator/bot skin finish
   let disposed = false;
-  let frontTex: THREE.CanvasTexture | null = null;
-  let rearTex: THREE.CanvasTexture | null = null;
-  let showingFront = true;
-
+  let riggedCtrl: RiggedSoldierController | null = null;
   if (typeof window !== 'undefined') {
-    const loaderPromise = isBot
-      ? loadBotSkinTextures(resolvedBotSkin)
-      : loadOperatorTextures(resolvedOperatorId);
-    void loaderPromise.then((bundle) => {
-      if (disposed || !bundle) return;
-      frontTex = bundle.front;
-      rearTex = bundle.rear;
-      soldierMat.map = frontTex;
-      soldierMat.needsUpdate = true;
-      const aspectScale = Math.max(0.78, Math.min(1.22, bundle.aspect / (soldierWidth / soldierHeight)));
-      soldierMesh.scale.x = aspectScale;
-      soldierMesh.visible = true;
+    void preloadSoldierTemplate().then((gltf) => {
+      if (disposed || !gltf) return;
+      const ctrl = createRiggedSoldierInstance(gltf, team, opts.enableShadows !== false, skinKey);
+      riggedCtrl = ctrl;
+      billboardGroup.visible = false;
+      bodyGroup.add(ctrl.group);
     });
   }
 
   let walkPhase = Math.random() * Math.PI * 2;
   let crouchBlend = 0;
-  const baseTint = new THREE.Color(isAlpha ? 0xf6faf5 : 0xfaf5f4);
   const thermalColor = new THREE.Color(0xff7b1a);
   const whiteColor = new THREE.Color(0xffffff);
   const zeroColor = new THREE.Color(0x000000);
-  soldierMat.color.copy(baseTint);
 
   const setHighlightState = (hitFlash: boolean, thermalEnemy: boolean) => {
-    if (hitFlash) {
-      soldierMat.emissive.copy(whiteColor);
-      soldierMat.emissiveIntensity = 0.65;
-    } else if (thermalEnemy) {
-      soldierMat.emissive.copy(thermalColor);
-      soldierMat.emissiveIntensity = 0.95;
+    const applyToMat = (m: THREE.Material) => {
+      if (!(m instanceof THREE.MeshStandardMaterial)) return;
+      if (hitFlash) {
+        m.emissive.copy(whiteColor);
+        m.emissiveIntensity = 0.65;
+      } else if (thermalEnemy) {
+        m.emissive.copy(thermalColor);
+        m.emissiveIntensity = 0.95;
+      } else if (m !== accentMat && m !== visorMat) {
+        m.emissive.copy(zeroColor);
+        m.emissiveIntensity = 0;
+      }
+    };
+    if (riggedCtrl) {
+      riggedCtrl.group.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) {
+          const mat = (o as THREE.Mesh).material;
+          if (Array.isArray(mat)) mat.forEach(applyToMat);
+          else if (mat) applyToMat(mat);
+        }
+      });
     } else {
-      soldierMat.emissive.copy(zeroColor);
-      soldierMat.emissiveIntensity = 0;
+      applyToMat(uniformMat);
+      applyToMat(vestMat);
+      applyToMat(helmetMat);
     }
   };
 
   const updateAnimation = (
     dt: number,
     moveSpeed: number,
-    cameraPos?: THREE.Vector3,
+    _cameraPos?: THREE.Vector3,
     crouched = false,
   ) => {
-    // 1. Natural walk / strafe bob & subtle tactical sway
-    if (moveSpeed > 0.35) {
-      walkPhase += dt * Math.min(13, Math.max(5.5, moveSpeed * 2.15));
-      const bob = Math.abs(Math.sin(walkPhase)) * 0.055;
-      const sway = Math.sin(walkPhase * 0.5) * 0.042;
-      billboardGroup.position.y = bob;
-      billboardGroup.rotation.z = sway;
+    if (riggedCtrl) {
+      riggedCtrl.setState(moveSpeed > 4.2 ? 'run' : moveSpeed > 0.35 ? 'walk' : 'idle');
+      riggedCtrl.update(dt);
+    } else if (moveSpeed > 0.35) {
+      walkPhase += dt * Math.min(13, Math.max(5.5, moveSpeed * 2.2));
+      const swing = Math.sin(walkPhase) * 0.55;
+      leftLeg.rotation.x = swing;
+      rightLeg.rotation.x = -swing;
+      billboardGroup.position.y = Math.abs(Math.sin(walkPhase)) * 0.04;
     } else {
-      walkPhase += dt * 1.6;
+      leftLeg.rotation.x *= Math.exp(-dt * 10);
+      rightLeg.rotation.x *= Math.exp(-dt * 10);
       billboardGroup.position.y *= Math.exp(-dt * 10);
-      billboardGroup.rotation.z *= Math.exp(-dt * 10);
-      // Subtle idle combat breathing
-      soldierMesh.scale.y = 1 + Math.sin(walkPhase) * 0.008;
     }
 
-    // 2. Smooth crouch height compression keeping boots grounded at y = 0
     const targetCrouch = crouched ? 1 : 0;
     crouchBlend += (targetCrouch - crouchBlend) * Math.min(1, dt * 12);
     bodyGroup.scale.y = 1 - crouchBlend * 0.25;
-
-    // 3. Camera-aware directional front/rear switching & horizontal facing
-    if (cameraPos) {
-      const dx = cameraPos.x - root.position.x;
-      const dz = cameraPos.z - root.position.z;
-      const distSq = dx * dx + dz * dz;
-      if (distSq > 0.0004) {
-        const angleToCam = Math.atan2(dx, dz);
-        // Align billboard plane toward camera so soldier never flattens edge-on
-        billboardGroup.rotation.y = angleToCam - root.rotation.y;
-
-        // Entity forward in Three.js is (-sin(yaw), -cos(yaw))
-        const fwdX = -Math.sin(root.rotation.y);
-        const fwdZ = -Math.cos(root.rotation.y);
-        const invDist = 1 / Math.sqrt(distSq);
-        const facingDot = (dx * invDist) * fwdX + (dz * invDist) * fwdZ;
-
-        const wantFront = facingDot >= -0.12;
-        if (wantFront !== showingFront && frontTex && rearTex) {
-          showingFront = wantFront;
-          soldierMat.map = showingFront ? frontTex : rearTex;
-          soldierMat.needsUpdate = true;
-        }
-      }
-    }
 
     if (muzzleFlash.visible) {
       muzzleFlash.rotation.z = Math.random() * Math.PI * 2;
@@ -3399,10 +3399,9 @@ export function buildOperatorAvatar(
     updateAnimation,
     dispose: () => {
       disposed = true;
-      // Shared textures cached in visualRegistry & getAvatarContactShadowTexture are NOT disposed here
-      geos.forEach((g) => g.dispose());
-      mats.forEach((m) => m.dispose());
+      riggedCtrl?.dispose();
+      for (const g of geos) g.dispose();
+      for (const m of mats) m.dispose();
     },
   };
 }
-

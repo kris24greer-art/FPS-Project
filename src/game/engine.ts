@@ -1950,7 +1950,10 @@ export class VanguardFPSEngine {
     }
 
     const { weapon, attachments } = this.getCurrentWeaponAndAttachments();
-    this.viewModel = buildWeaponViewmodel(weapon, attachments, { showArms: true });
+    this.viewModel = buildWeaponViewmodel(weapon, attachments, {
+      showArms: true,
+      operatorId: this.localLoadout.operatorId,
+    });
     this.weaponHolder.add(this.viewModel.root);
 
     if (refillAmmo) {
