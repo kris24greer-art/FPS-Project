@@ -6,6 +6,7 @@ import { GameHUD } from './components/GameHUD';
 import { LobbyView } from './components/LobbyView';
 import { MainMenu } from './components/MainMenu';
 import { SettingsModal } from './components/SettingsModal';
+import { DEFAULT_OPERATOR_ID } from './assets/visualRegistry';
 import { CAMPAIGN_MISSIONS, CAMPAIGN_MISSION_BY_ID } from './data/campaign';
 import { MAP_REGISTRY } from './data/maps';
 import { DEFAULT_LOADOUTS } from './data/weapons';
@@ -522,7 +523,12 @@ export default function App() {
       setIsHost(false);
       setRoomCode(urlRoom.trim().toUpperCase());
       setScreen('lobby');
-      multiplayerNet.joinRoom(urlRoom.trim(), callsign, activeLoadout.primaryId);
+      multiplayerNet.joinRoom(
+        urlRoom.trim(),
+        callsign,
+        activeLoadout.primaryId,
+        activeLoadout.operatorId ?? DEFAULT_OPERATOR_ID,
+      );
     }
 
     return () => {
@@ -636,6 +642,10 @@ export default function App() {
     saveLoadouts(next);
     if (idx === activeLoadoutIndex) {
       engineRef.current?.switchLoadout(updated);
+      multiplayerNet.updateLocalOperator(
+        updated.operatorId ?? DEFAULT_OPERATOR_ID,
+        updated.primaryId,
+      );
     }
   };
 
@@ -650,6 +660,10 @@ export default function App() {
         previousScreen === 'lobby' && unlockAllPrivate,
       );
       engineRef.current?.switchLoadout(safe);
+      multiplayerNet.updateLocalOperator(
+        safe.operatorId ?? DEFAULT_OPERATOR_ID,
+        safe.primaryId,
+      );
     }
   };
 
@@ -682,6 +696,7 @@ export default function App() {
       healthPreset,
       headshotsOnly,
       lockPartySameTeam,
+      active.operatorId ?? DEFAULT_OPERATOR_ID,
     );
     setRoomCode(code);
     setScreen('lobby');
@@ -694,7 +709,12 @@ export default function App() {
     setRoomCode(code);
     setScreen('lobby');
     const active = loadouts[activeLoadoutIndex] ?? loadouts[0];
-    multiplayerNet.joinRoom(code, callsign || 'OPERATOR', active.primaryId);
+    multiplayerNet.joinRoom(
+      code,
+      callsign || 'OPERATOR',
+      active.primaryId,
+      active.operatorId ?? DEFAULT_OPERATOR_ID,
+    );
   };
 
   const handleSelectMap = useCallback(

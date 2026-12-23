@@ -17,6 +17,11 @@ import {
   VolumeX,
   Zap,
 } from 'lucide-react';
+import {
+  getUpgradedWeaponVisual,
+  loadWeaponAdsCutout,
+  ProcessedAdsCutout,
+} from '../assets/visualRegistry';
 import { GAME_MODE_MAP } from '../data/weapons';
 import { getRankTitle } from '../game/progression';
 import {
@@ -116,6 +121,27 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const [showScoreboard, setShowScoreboard] = useState(false);
   const [ghostHealth, setGhostHealth] = useState(hud.health);
   const [isTouchDevice, setIsTouchDevice] = useState<boolean>(() => detectTouchDevice());
+  const [adsCutoutState, setAdsCutoutState] = useState<{
+    weaponId: string;
+    cutout: ProcessedAdsCutout;
+  } | null>(null);
+
+  const upgradedWeaponDef = getUpgradedWeaponVisual(hud.weaponId);
+
+  useEffect(() => {
+    if (!upgradedWeaponDef) {
+      setAdsCutoutState(null);
+      return;
+    }
+    let cancelled = false;
+    void loadWeaponAdsCutout(upgradedWeaponDef.weaponId).then((cutout) => {
+      if (cancelled || !cutout) return;
+      setAdsCutoutState({ weaponId: upgradedWeaponDef.weaponId, cutout });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [upgradedWeaponDef]);
 
   useEffect(() => {
     const mq = window.matchMedia?.('(pointer: coarse)');
@@ -200,6 +226,48 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           style={{ opacity: Math.min(0.95, hud.flashAlpha) }}
         />
       )}
+
+      {/* Hyper-realistic ADS POV cutout for the 3 upgraded SMGs (KRISS Vector G2, HK UMP-9, QCW-05) */}
+      {hud.alive &&
+        !isPaused &&
+        !hud.matchOver &&
+        upgradedWeaponDef &&
+        (hud.activeOptic === 'iron' ||
+          (upgradedWeaponDef.hasIntegratedHoloAds && hud.activeOptic === 'holo')) &&
+        hud.adsFactor > 0.14 &&
+        adsCutoutState &&
+        adsCutoutState.weaponId === upgradedWeaponDef.weaponId && (() => {
+          const t = Math.max(0, Math.min(1, (hud.adsFactor - 0.14) / 0.62));
+          const ease = t * t * (3 - 2 * t);
+          const shiftY = (0.5 - adsCutoutState.cutout.sightNormY) * 100;
+          const slideX = (1 - ease) * 6;
+          const slideY = (1 - ease) * 10;
+          const scale = (0.94 + ease * 0.14) * upgradedWeaponDef.adsDisplayScale;
+          return (
+            <div
+              data-testid="upgraded-ads-overlay"
+              className="fixed inset-0 pointer-events-none flex items-center justify-center overflow-hidden"
+              style={{ opacity: ease }}
+            >
+              {/* Subtle edge focus vignette without backdrop-filter */}
+              <div
+                className="fixed inset-0 pointer-events-none"
+                style={{
+                  background:
+                    'radial-gradient(circle at 50% 50%, transparent 48%, rgba(6, 8, 7, 0.42) 100%)',
+                }}
+              />
+              <img
+                src={adsCutoutState.cutout.dataUrl}
+                alt={`${upgradedWeaponDef.referenceName} ADS`}
+                className="w-full h-full object-contain pointer-events-none select-none will-change-transform"
+                style={{
+                  transform: `translate3d(${slideX}vw, calc(${shiftY}% + ${slideY}vh), 0) scale(${scale})`,
+                }}
+              />
+            </div>
+          );
+        })()}
 
       {/* Center Crosshair, Hitmarker, Floating Damage & Directional Damage Arc */}
       {hud.alive && !isPaused && !hud.matchOver && (

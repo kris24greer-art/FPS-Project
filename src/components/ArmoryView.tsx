@@ -10,7 +10,15 @@ import {
   RotateCcw,
   Search,
   Unlock,
+  UserCheck,
 } from 'lucide-react';
+import {
+  DEFAULT_OPERATOR_ID,
+  OPERATORS,
+  SQUAD_BANNERS,
+  getOperatorDef,
+  isUpgradedWeapon,
+} from '../assets/visualRegistry';
 import {
   BARREL_OPTIONS,
   CAMO_OPTIONS,
@@ -47,6 +55,7 @@ import {
   GunsmithTelemetry,
   WeaponCompareModal,
 } from './GunsmithTelemetry';
+import { OperatorPreview3D } from './OperatorPreview3D';
 import { PrestigeBadge } from './PrestigeEmblem';
 import { VanguardEmblem } from './TitleEmblem';
 import { WeaponPreview3D } from './WeaponPreview3D';
@@ -101,7 +110,8 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
   onAddLoadoutSlot,
   onBack,
 }) => {
-  const [editingSlot, setEditingSlot] = useState<'primary' | 'secondary' | 'perks'>('primary');
+  const [editingSlot, setEditingSlot] = useState<'primary' | 'secondary' | 'operator' | 'perks'>('primary');
+  const [squadBannerVariant, setSquadBannerVariant] = useState<'updated' | 'original'>('updated');
   const [selectedClass, setSelectedClass] = useState<WeaponClass | 'ALL'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [activeGunsmithSlot, setActiveGunsmithSlot] = useState<FunctionalSlotKey>('optic');
@@ -112,6 +122,7 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
   const [compareOpen, setCompareOpen] = useState(false);
 
   const loadout = loadouts[activeIndex] ?? loadouts[0];
+  const selectedOperator = getOperatorDef(loadout.operatorId ?? DEFAULT_OPERATOR_ID);
   const isSecondary = editingSlot === 'secondary';
 
   const equippedWeaponId = isSecondary ? loadout.secondaryId : loadout.primaryId;
@@ -335,14 +346,14 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
         {/* Left Column: 40-Weapon Browser (4 cols) */}
         <div className="lg:col-span-4 flex flex-col gap-3 min-h-0">
           <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-1 bg-[#141716] p-1 rounded-sm border border-[rgba(214,205,184,0.14)]">
+            <div className="flex flex-wrap items-center gap-1 bg-[#141716] p-1 rounded-sm border border-[rgba(214,205,184,0.14)]">
               <button
                 type="button"
                 onClick={() => {
                   setEditingSlot('primary');
                   setSelectedClass('ALL');
                 }}
-                className={`px-2.5 py-1 text-xs font-semibold rounded-sm transition-colors cursor-pointer ${
+                className={`px-2.5 py-1 text-xs font-semibold rounded-sm transition-colors cursor-pointer whitespace-nowrap ${
                   editingSlot === 'primary' ? 'bg-[#c98a2c] text-[#0b0d0e]' : 'text-[#c8b58a] hover:text-[#e8e4da]'
                 }`}
               >
@@ -354,7 +365,7 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                   setEditingSlot('secondary');
                   setSelectedClass('ALL');
                 }}
-                className={`px-2.5 py-1 text-xs font-semibold rounded-sm transition-colors cursor-pointer ${
+                className={`px-2.5 py-1 text-xs font-semibold rounded-sm transition-colors cursor-pointer whitespace-nowrap ${
                   editingSlot === 'secondary' ? 'bg-[#c98a2c] text-[#0b0d0e]' : 'text-[#c8b58a] hover:text-[#e8e4da]'
                 }`}
               >
@@ -362,8 +373,18 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
               </button>
               <button
                 type="button"
+                data-testid="armory-tab-operator"
+                onClick={() => setEditingSlot('operator')}
+                className={`px-2.5 py-1 text-xs font-semibold rounded-sm transition-colors cursor-pointer whitespace-nowrap ${
+                  editingSlot === 'operator' ? 'bg-[#c98a2c] text-[#0b0d0e]' : 'text-[#c8b58a] hover:text-[#e8e4da]'
+                }`}
+              >
+                Operator
+              </button>
+              <button
+                type="button"
                 onClick={() => setEditingSlot('perks')}
-                className={`px-2.5 py-1 text-xs font-semibold rounded-sm transition-colors cursor-pointer ${
+                className={`px-2.5 py-1 text-xs font-semibold rounded-sm transition-colors cursor-pointer whitespace-nowrap ${
                   editingSlot === 'perks' ? 'bg-[#c98a2c] text-[#0b0d0e]' : 'text-[#c8b58a] hover:text-[#e8e4da]'
                 }`}
               >
@@ -377,11 +398,137 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
               value={loadout.name}
               maxLength={22}
               onChange={(e) => updateField({ name: e.target.value })}
-              className="bg-[#141716] border border-[rgba(214,205,184,0.16)] rounded-sm px-2.5 py-1.5 text-xs font-semibold text-[#e8e4da] w-36 focus:outline-none focus:border-[#c98a2c]"
+              className="bg-[#141716] border border-[rgba(214,205,184,0.16)] rounded-sm px-2.5 py-1.5 text-xs font-semibold text-[#e8e4da] w-32 focus:outline-none focus:border-[#c98a2c]"
             />
           </div>
 
-          {editingSlot === 'perks' ? (
+          {/* Compact Active Operator Quick Bar (visible on Weapon/Perks tabs so operator is always 1 click away) */}
+          {editingSlot !== 'operator' && (
+            <button
+              type="button"
+              onClick={() => setEditingSlot('operator')}
+              data-testid="armory-operator-quick-card"
+              className="flex items-center justify-between gap-3 px-3 py-2 rounded-sm bg-[#141716] hover:bg-[#1a1e1b] border border-[rgba(214,205,184,0.14)] transition-colors cursor-pointer shrink-0 text-left"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <img
+                  src={selectedOperator.frontUrl}
+                  alt={selectedOperator.callsign}
+                  referrerPolicy="no-referrer"
+                  className="w-9 h-9 rounded-sm object-cover border border-[rgba(214,205,184,0.2)] shrink-0"
+                  style={{ objectPosition: `50% ${selectedOperator.portraitFocusY}%` }}
+                />
+                <div className="min-w-0">
+                  <div className="text-[11px] text-[#8e948f]">Active Operator</div>
+                  <div className="text-xs font-semibold text-[#e8e4da] truncate">
+                    {selectedOperator.callsign} · {selectedOperator.role}
+                  </div>
+                </div>
+              </div>
+              <span className="text-[11px] font-semibold text-[#c98a2c] whitespace-nowrap shrink-0">
+                Change
+              </span>
+            </button>
+          )}
+
+          {editingSlot === 'operator' ? (
+            <div className="flex-1 min-h-0 flex flex-col gap-3 overflow-y-auto pr-1">
+              {/* Squad Group Overview Banner */}
+              <div className="rounded-sm border border-[rgba(214,205,184,0.16)] bg-[#141716] overflow-hidden shrink-0">
+                <div className="relative aspect-[16/9] w-full bg-[#0b0d0e]">
+                  <img
+                    src={squadBannerVariant === 'updated' ? SQUAD_BANNERS.updated : SQUAD_BANNERS.original}
+                    alt="Task Force Vanguard Squad Lineup"
+                    referrerPolicy="no-referrer"
+                    data-testid="operator-squad-banner"
+                    className="w-full h-full object-cover"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#0b0d0e]/90 via-transparent to-transparent pointer-events-none" />
+                  <div className="absolute bottom-2.5 inset-x-3 flex items-end justify-between gap-2">
+                    <div>
+                      <div className="text-[11px] font-mono-num text-[#c8b58a]">Task Force Vanguard</div>
+                      <div className="font-display text-sm font-bold tracking-wider uppercase text-[#e8e4da]">
+                        Playable Squad Roster
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 bg-[#0b0d0e]/90 p-0.5 rounded-sm border border-[rgba(214,205,184,0.18)]">
+                      <button
+                        type="button"
+                        onClick={() => setSquadBannerVariant('updated')}
+                        className={`px-2 py-0.5 text-[10px] font-semibold rounded-sm cursor-pointer ${
+                          squadBannerVariant === 'updated'
+                            ? 'bg-[#c98a2c] text-[#0b0d0e]'
+                            : 'text-[#c8b58a] hover:text-[#e8e4da]'
+                        }`}
+                      >
+                        Field
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSquadBannerVariant('original')}
+                        className={`px-2 py-0.5 text-[10px] font-semibold rounded-sm cursor-pointer ${
+                          squadBannerVariant === 'original'
+                            ? 'bg-[#c98a2c] text-[#0b0d0e]'
+                            : 'text-[#c8b58a] hover:text-[#e8e4da]'
+                        }`}
+                      >
+                        Hangar
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Selectable Operator Cards with Cropped Front Portraits */}
+              <div className="grid grid-cols-1 gap-2" data-testid="operator-card-list">
+                {OPERATORS.map((op) => {
+                  const isActive = op.id === selectedOperator.id;
+                  return (
+                    <button
+                      key={op.id}
+                      type="button"
+                      data-testid={`operator-card-${op.id}`}
+                      onClick={() => updateField({ operatorId: op.id })}
+                      className={`w-full text-left p-2 rounded-sm border transition-all cursor-pointer flex items-center gap-3 ${
+                        isActive
+                          ? 'bg-[#1a1e1b] border-[#c98a2c] text-[#e8e4da]'
+                          : 'bg-[#141716] border-[rgba(214,205,184,0.12)] text-[#e8e4da] hover:bg-[#1a1e1b] hover:border-[rgba(214,205,184,0.26)]'
+                      }`}
+                    >
+                      <div className="w-14 h-16 rounded-sm overflow-hidden border border-[rgba(214,205,184,0.18)] bg-[#0b0d0e] shrink-0">
+                        <img
+                          src={op.frontUrl}
+                          alt={`${op.callsign} — ${op.role}`}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                          style={{ objectPosition: `50% ${op.portraitFocusY}%` }}
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-display text-base font-bold tracking-wide uppercase text-[#e8e4da] truncate">
+                            {op.callsign}
+                          </span>
+                          {isActive && (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#c98a2c] shrink-0">
+                              <UserCheck className="w-3.5 h-3.5" />
+                              Equipped
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-[#c8b58a] mt-0.5">
+                          {op.code}. {op.role} · {op.faction}
+                        </div>
+                        <p className="text-[11px] text-[#8e948f] mt-1 line-clamp-2 leading-snug">
+                          {op.bio}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : editingSlot === 'perks' ? (
             <div className="flex-1 min-h-0 space-y-4 overflow-y-auto pr-1">
               <SelectorSection
                 title="Perk 1 · Mobility & Survival"
@@ -485,6 +632,11 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                           <span className={`font-semibold text-sm truncate ${unlocked ? 'text-[#e8e4da]' : 'text-[#8e948f]'}`}>
                             {w.name}
                           </span>
+                          {isUpgradedWeapon(w.id) && (
+                            <span className="text-[10px] font-mono-num font-semibold text-[#8ca478] shrink-0">
+                              HD 3-Angle
+                            </span>
+                          )}
                           {isEquipped && <Check className="w-3.5 h-3.5 text-[#c98a2c] shrink-0" />}
                         </div>
                         <div className="text-[11px] text-[#8e948f] truncate mt-0.5 font-mono-num">
@@ -515,8 +667,67 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
           )}
         </div>
 
-        {/* Right Column: Live 3D Turntable, Camos, Telemetry, 6-Slot Gunsmith (8 cols) */}
+        {/* Right Column: Operator Live 3D Inspect OR Weapon 3D Turntable + Gunsmith (8 cols) */}
         <div className="lg:col-span-8 flex flex-col gap-3 min-h-0 lg:overflow-y-auto pr-1">
+          {editingSlot === 'operator' ? (
+            <div className="flex-1 min-h-0 flex flex-col gap-3">
+              <div className="flex flex-wrap items-start justify-between gap-3 shrink-0">
+                <div className="min-w-0">
+                  <div className="text-xs font-mono-num text-[#c8b58a]">
+                    Operator {selectedOperator.code} · {selectedOperator.faction}
+                  </div>
+                  <h2 className="font-display text-3xl font-bold tracking-wider uppercase text-[#e8e4da] leading-tight mt-0.5">
+                    {selectedOperator.callsign} — {selectedOperator.role}
+                  </h2>
+                  <p className="text-xs text-[#8e948f] mt-1 max-w-2xl">
+                    {selectedOperator.bio}
+                  </p>
+                </div>
+                <div className="text-right text-xs text-[#8e948f] shrink-0">
+                  <div>Saved to Loadout #{activeIndex + 1}</div>
+                  <div className="text-[#8ca478] font-medium mt-0.5">Synced to Party &amp; Match</div>
+                </div>
+              </div>
+
+              <OperatorPreview3D
+                operatorId={selectedOperator.id}
+                className="flex-1 min-h-[340px] sm:min-h-[420px]"
+              />
+
+              {/* Front & Rear High-Res Reference Cards */}
+              <div className="grid grid-cols-2 gap-3 shrink-0">
+                <div className="bg-[#141716] border border-[rgba(214,205,184,0.14)] rounded-sm p-2.5 flex items-center gap-3">
+                  <img
+                    src={selectedOperator.frontUrl}
+                    alt={`${selectedOperator.callsign} Front`}
+                    referrerPolicy="no-referrer"
+                    className="w-16 h-20 object-cover object-top rounded-sm border border-[rgba(214,205,184,0.18)] shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-[#e8e4da]">Front Profile</div>
+                    <div className="text-[11px] text-[#8e948f] mt-0.5">
+                      Primary combat silhouette, chest rig, optics, and weapon stance.
+                    </div>
+                  </div>
+                </div>
+                <div className="bg-[#141716] border border-[rgba(214,205,184,0.14)] rounded-sm p-2.5 flex items-center gap-3">
+                  <img
+                    src={selectedOperator.rearUrl}
+                    alt={`${selectedOperator.callsign} Rear`}
+                    referrerPolicy="no-referrer"
+                    className="w-16 h-20 object-cover object-top rounded-sm border border-[rgba(214,205,184,0.18)] shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-[#e8e4da]">Rear Profile</div>
+                    <div className="text-[11px] text-[#8e948f] mt-0.5">
+                      Back pack, breach gear, comms harness, and directional rear visibility.
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <>
           {isInspectingLocked && (
             <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-sm bg-[#b83a2d]/15 border border-[#b83a2d]/50 text-xs">
               <div className="flex items-center gap-2 text-[#e8e4da]">
@@ -737,6 +948,8 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
               }}
             />
           </div>
+            </>
+          )}
         </div>
       </div>
 

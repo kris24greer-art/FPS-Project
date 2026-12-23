@@ -41,6 +41,13 @@ import { DEFAULT_KEYBINDS, formatKeyCode } from '../utils/storage';
 import { soundEngine } from './audio';
 import { BotEntity, CombatTarget, createBotEntity, getBotDifficultyProfile, stepBotAI } from './botAI';
 import { AimAssistTarget, GamepadActionState, gamepadManager } from './gamepad';
+import {
+  DEFAULT_OPERATOR_ID,
+  getUpgradedWeaponVisual,
+  preloadMatchVisualAssets,
+  sanitizeOperatorId,
+  setVisualRegistryAnisotropy,
+} from '../assets/visualRegistry';
 import { buildMap3D, buildOperatorAvatar, BuiltMapScene } from './mapBuilder';
 import { multiplayerNet, RemotePlayerSnapshot } from './network';
 import { TacticalPostProcessor } from './postfx';
@@ -134,11 +141,13 @@ interface RemotePeerActor {
   id: string;
   name: string;
   team: TeamId;
+  operatorId: import('../types/game').OperatorId;
   avatar: ReturnType<typeof buildOperatorAvatar>;
   currentPos: THREE.Vector3;
   targetPos: THREE.Vector3;
   currentYaw: number;
   targetYaw: number;
+  crouching: boolean;
   alive: boolean;
   health: number;
   firingTimer: number;
@@ -553,6 +562,7 @@ export class VanguardFPSEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
+    setVisualRegistryAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
     this.applyPixelRatio();
     const initialShadowRes = this.getShadowResolution();
     this.renderer.shadowMap.enabled = initialShadowRes > 0;
@@ -1017,6 +1027,10 @@ export class VanguardFPSEngine {
     if (typeof opts.localPrestige === 'number') this.localPrestige = opts.localPrestige;
     if (typeof opts.localLevel === 'number') this.localLevel = opts.localLevel;
     this.localLoadout = opts.loadout;
+    void preloadMatchVisualAssets(
+      [sanitizeOperatorId(opts.loadout.operatorId ?? DEFAULT_OPERATOR_ID)],
+      [opts.loadout.primaryId, opts.loadout.secondaryId],
+    );
     this.modeState = createInitialModeState(this.modeId, this.layout.zones);
     if (typeof opts.customScoreLimit === 'number' && opts.customScoreLimit > 0) {
       this.modeState.scoreLimit = opts.customScoreLimit;
@@ -1118,8 +1132,9 @@ export class VanguardFPSEngine {
       const sp = selectBestSpawn(this.layout.spawns, team, this.modeId !== 'ffa', [], true);
       const jitterX = (Math.random() - 0.5) * 2.2;
       const jitterZ = (Math.random() - 0.5) * 2.2;
+      const assignedIndex = botIndex++;
       const bot = createBotEntity(
-        botIndex++,
+        assignedIndex,
         team,
         {
           x: sp.x + jitterX,
@@ -1130,7 +1145,7 @@ export class VanguardFPSEngine {
         this.maxHealthSetting,
       );
       this.bots.push(bot);
-      const av = buildOperatorAvatar(team);
+      const av = buildOperatorAvatar(team, { isBot: true, botIndex: assignedIndex });
       av.root.position.set(bot.x, bot.y, bot.z);
       av.root.rotation.y = bot.yaw;
       this.scene.add(av.root);
@@ -1233,6 +1248,10 @@ export class VanguardFPSEngine {
     if (typeof opts.localPrestige === 'number') this.localPrestige = opts.localPrestige;
     if (typeof opts.localLevel === 'number') this.localLevel = opts.localLevel;
     this.localLoadout = activeLoadout;
+    void preloadMatchVisualAssets(
+      [sanitizeOperatorId(activeLoadout.operatorId ?? DEFAULT_OPERATOR_ID)],
+      [activeLoadout.primaryId, activeLoadout.secondaryId],
+    );
     this.modeState = createInitialModeState(this.modeId, this.layout.zones);
     this.modeState.scoreLimit = 9999;
     this.modeState.timeRemainingSec = mission.timeLimitSec;
@@ -1428,7 +1447,7 @@ export class VanguardFPSEngine {
       { weaponId },
     );
     this.bots.push(bot);
-    const av = buildOperatorAvatar('bravo');
+    const av = buildOperatorAvatar('bravo', { isBot: true, botIndex: idx });
     av.root.position.set(bot.x, bot.y, bot.z);
     av.root.rotation.y = bot.yaw;
     this.scene.add(av.root);
@@ -1467,28 +1486,20 @@ export class VanguardFPSEngine {
     this.bots.push(bot);
     this.campaignRuntime.bossBotId = bot.id;
 
-    const av = buildOperatorAvatar('bravo');
-    const bossScale = boss.kind === 'juggernaut' ? 1.24 : 1.12;
+    const av = buildOperatorAvatar('bravo', {
+      isBot: true,
+      botSkinId: boss.kind === 'juggernaut' ? 'bot_ironclad' : 'bot_shadow',
+    });
+    const bossScale = boss.kind === 'juggernaut' ? 1.22 : 1.12;
     av.root.scale.setScalar(bossScale);
 
-    // Distinct gold-crimson tactical visor + overhead diamond HVT/Boss marker beacon
-    const visorMat = new THREE.MeshStandardMaterial({
-      color: 0xc98a2c,
-      emissive: 0xb83a2d,
-      emissiveIntensity: 1.6,
-      roughness: 0.2,
-      metalness: 0.7,
-    });
-    const visorBand = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.065, 0.14), visorMat);
-    visorBand.position.set(0, 1.56, -0.09);
-    av.bodyGroup.add(visorBand);
-
-    const beaconGeo = new THREE.OctahedronGeometry(0.14, 0);
+    // Overhead diamond HVT / Juggernaut target beacon (no primitive box visor on hyper-realistic soldier!)
+    const beaconGeo = new THREE.OctahedronGeometry(0.13, 0);
     const beaconMat = new THREE.MeshBasicMaterial({
       color: boss.kind === 'juggernaut' ? 0xdc4437 : 0xe5a93c,
     });
     const beacon = new THREE.Mesh(beaconGeo, beaconMat);
-    beacon.position.set(0, 2.08, 0);
+    beacon.position.set(0, 2.04, 0);
     av.bodyGroup.add(beacon);
 
     av.root.position.set(bot.x, bot.y, bot.z);
@@ -1777,20 +1788,23 @@ export class VanguardFPSEngine {
 
   public handleRemoteSnapshot(snap: RemotePlayerSnapshot): void {
     if (this.enginePhase !== 'playing') return;
+    const snapOpId = sanitizeOperatorId(snap.operatorId ?? DEFAULT_OPERATOR_ID);
     let peer = this.remotePeers.get(snap.id);
     if (!peer) {
-      const av = buildOperatorAvatar(snap.team);
+      const av = buildOperatorAvatar(snap.team, { isBot: false, operatorId: snapOpId });
       av.root.position.set(snap.x, snap.y, snap.z);
       this.scene.add(av.root);
       peer = {
         id: snap.id,
         name: snap.name,
         team: snap.team,
+        operatorId: snapOpId,
         avatar: av,
         currentPos: new THREE.Vector3(snap.x, snap.y, snap.z),
         targetPos: new THREE.Vector3(snap.x, snap.y, snap.z),
         currentYaw: snap.yaw,
         targetYaw: snap.yaw,
+        crouching: Boolean(snap.crouching),
         alive: snap.alive,
         health: snap.health,
         firingTimer: 0,
@@ -1801,9 +1815,20 @@ export class VanguardFPSEngine {
         lastUpdate: performance.now(),
       };
       this.remotePeers.set(snap.id, peer);
+    } else if (peer.operatorId !== snapOpId || peer.team !== snap.team) {
+      // Rebuild remote peer avatar cleanly if they swapped operators or teams mid-match
+      this.scene.remove(peer.avatar.root);
+      peer.avatar.dispose();
+      const nextAv = buildOperatorAvatar(snap.team, { isBot: false, operatorId: snapOpId });
+      nextAv.root.position.copy(peer.currentPos);
+      this.scene.add(nextAv.root);
+      peer.avatar = nextAv;
+      peer.operatorId = snapOpId;
+      peer.team = snap.team;
     }
     peer.targetPos.set(snap.x, snap.y, snap.z);
     peer.targetYaw = snap.yaw;
+    peer.crouching = Boolean(snap.crouching);
     peer.alive = snap.alive;
     peer.health = snap.health;
     peer.weaponId = snap.weaponId;
@@ -3648,6 +3673,7 @@ export class VanguardFPSEngine {
           alive: this.playerAlive,
           health: this.playerHealth,
           weaponId: weapon.id,
+          operatorId: sanitizeOperatorId(this.localLoadout.operatorId ?? DEFAULT_OPERATOR_ID),
           firing: this.muzzleFlashTimer > 0,
           timestamp: nowMs,
         });
@@ -4294,8 +4320,14 @@ export class VanguardFPSEngine {
 
     const activeOptic = attachments.optic;
     const isMagnifiedScope = activeOptic === 'acog' || activeOptic === 'sniper_8x' || activeOptic === 'thermal';
-    // Hide 3D viewmodel when looking fully through magnified scope overlay so the optic is 100% unobstructed
-    this.weaponHolder.visible = !(isMagnifiedScope && this.adsFactor > 0.72);
+    const upgradedVisual = getUpgradedWeaponVisual(weapon.id);
+    const useUpgradedAdsOverlay =
+      upgradedVisual !== null &&
+      (activeOptic === 'iron' || (upgradedVisual.hasIntegratedHoloAds && activeOptic === 'holo'));
+    // Hide 3D viewmodel when looking fully through magnified scope or hyper-realistic ADS POV sight frame
+    this.weaponHolder.visible =
+      !(isMagnifiedScope && this.adsFactor > 0.72) &&
+      !(useUpgradedAdsOverlay && this.adsFactor > 0.62);
 
     const hipX = 0.175;
     const hipY = -0.165;
@@ -4501,34 +4533,9 @@ export class VanguardFPSEngine {
         avatar.root.position.set(bot.x, bot.y, bot.z);
         avatar.root.rotation.y = bot.yaw;
         const botSpeed = Math.hypot(bot.x - prevBotX, bot.z - prevBotZ) / Math.max(0.001, simDt);
-        avatar.updateAnimation(simDt, botSpeed);
+        avatar.updateAnimation(simDt, botSpeed, this.camera.position, false);
         avatar.muzzleFlash.visible = nowSec - bot.lastFireTime < 0.06;
-        // Hit flash or Thermal FLIR enemy heat signature highlight
-        const headMat = avatar.headMesh.material as THREE.MeshStandardMaterial;
-        if (bot.hitFlashTimer > 0) {
-          headMat.emissive.setHex(0xffffff);
-          headMat.emissiveIntensity = 1.0;
-        } else if (thermalActive && isEnemyBot) {
-          headMat.emissive.setHex(0xff7b1a);
-          headMat.emissiveIntensity = 1.25;
-        } else {
-          headMat.emissive.setHex(0x000000);
-          headMat.emissiveIntensity = 1.0;
-        }
-        avatar.bodyGroup.traverse((child) => {
-          if ((child as THREE.Mesh).isMesh && child !== avatar.headMesh && child !== avatar.muzzleFlash) {
-            const m = (child as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
-            if (m && m.emissive) {
-              if (thermalActive && isEnemyBot) {
-                m.emissive.setHex(0xff6a00);
-                m.emissiveIntensity = 1.15;
-              } else if (m.emissive.getHex() === 0xff6a00) {
-                m.emissive.setHex(0x000000);
-                m.emissiveIntensity = 1.0;
-              }
-            }
-          }
-        });
+        avatar.setHighlightState(bot.hitFlashTimer > 0, thermalActive && isEnemyBot);
       }
 
       // Distance-attenuated 3D enemy/teammate footsteps (louder up close, fades silently beyond 20m)
@@ -4633,7 +4640,11 @@ export class VanguardFPSEngine {
   }
 
   private updateRemotePeers(dt: number): void {
+    const { attachments: localAttachments } = this.getCurrentWeaponAndAttachments();
+    const thermalActive = localAttachments.optic === 'thermal' && this.adsFactor > 0.72;
     this.remotePeers.forEach((peer) => {
+      const prevX = peer.currentPos.x;
+      const prevZ = peer.currentPos.z;
       peer.currentPos.lerp(peer.targetPos, Math.min(1, dt * 14));
       let diff = ((peer.targetYaw - peer.currentYaw + Math.PI) % (Math.PI * 2)) - Math.PI;
       if (diff < -Math.PI) diff += Math.PI * 2;
@@ -4642,6 +4653,10 @@ export class VanguardFPSEngine {
       peer.avatar.root.visible = peer.alive;
       peer.avatar.root.position.copy(peer.currentPos);
       peer.avatar.root.rotation.y = peer.currentYaw;
+      const peerSpeed = Math.hypot(peer.currentPos.x - prevX, peer.currentPos.z - prevZ) / Math.max(0.001, dt);
+      peer.avatar.updateAnimation(dt, peerSpeed, this.camera.position, peer.crouching);
+      const isEnemyPeer = this.modeId === 'ffa' || peer.team !== this.localTeam;
+      peer.avatar.setHighlightState(false, thermalActive && isEnemyPeer);
       if (peer.firingTimer > 0) {
         peer.firingTimer -= dt;
         peer.avatar.muzzleFlash.visible = true;

@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import {
+  getUpgradedWeaponVisual,
+  loadWeaponAngleTexture,
+  UpgradedWeaponVisualDef,
+} from '../assets/visualRegistry';
 import { CAMO_OPTIONS } from '../data/weapons';
 import { WeaponAttachments, WeaponDef } from '../types/game';
 import { applyCamoFinishToMaterial, createFittedWeaponModelInstance, loadWeaponModelTemplate } from './realAssets';
@@ -1713,11 +1718,351 @@ export function buildWeaponViewmodel(
     return Number.isFinite(maxY) ? maxY : fallbackY;
   };
 
-  // If a sculpted 3D weapon GLB exists in manifest (`public/assets/models/weapons/<id>.glb`),
-  // mount it cleanly, fuse gun-specific iron sights or 3D dot/holo optics onto the real mesh rail, and anchor the operator's hands!
+  // Upgraded Hyper-Realistic Multi-Angle Weapon Assembly for the 3 modeled SMGs
+  // (KRISS Vector G2 -> smg_vector_k, HK UMP-9 -> smg_ump45, QCW-05 -> smg_p90_pdw)
   let disposed = false;
   let glbDispose: (() => void) | null = null;
-  if (typeof window !== 'undefined') {
+  const upgradedDef: UpgradedWeaponVisualDef | null = getUpgradedWeaponVisual(weapon.id);
+
+  if (upgradedDef && !upgradedDef.glbUrl) {
+    // Hide legacy procedural parts while keeping muzzle flash visible
+    for (const child of root.children) {
+      if (child === muzzleFlashGroup) continue;
+      child.visible = false;
+    }
+
+    const upgradedGroup = new THREE.Group();
+    upgradedGroup.name = '__upgraded_weapon_group__';
+    root.add(upgradedGroup);
+
+    const len = upgradedDef.length;
+    const h = upgradedDef.height;
+    const w = upgradedDef.width;
+    const coreW = w * 0.76;
+    // Calibrated default heights (refined once sideBundle aspect hydrates)
+    const barrelFrac =
+      upgradedDef.weaponId === 'smg_vector_k'
+        ? 0.27
+        : upgradedDef.weaponId === 'smg_ump45'
+        ? 0.22
+        : 0.12;
+    const railFrac =
+      upgradedDef.weaponId === 'smg_vector_k'
+        ? 0.445
+        : upgradedDef.weaponId === 'smg_ump45'
+        ? 0.415
+        : 0.465;
+
+    const topRailY = h * railFrac;
+    const barrelY = h * barrelFrac;
+
+    const isMasteryCamo =
+      attachments.camo === 'bo1_gold' ||
+      attachments.camo === 'dark_matter' ||
+      attachments.camo === 'diamond_mastery' ||
+      attachments.camo === 'dark_aether';
+    const hasCustomCamo = attachments.camo !== 'factory';
+
+    const corePrimaryColor = hasCustomCamo && camo?.colorHex ? camo.colorHex : upgradedDef.receiverBaseHex;
+    const coreAccentColor = hasCustomCamo && camo?.accentHex ? camo.accentHex : upgradedDef.accentHex;
+
+    const coreBodyMat = trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color(corePrimaryColor),
+        normalMap: sharedTex.brushedNormal,
+        normalScale: new THREE.Vector2(0.28, 0.28),
+        roughnessMap: sharedTex.brushedRough,
+        roughness: attachments.camo === 'gilded_brass' ? 0.24 : 0.44,
+        metalness: attachments.camo === 'gilded_brass' ? 0.94 : 0.62,
+        clearcoat: 0.22,
+        clearcoatRoughness: 0.34,
+        envMapIntensity: 1.5,
+      }),
+    );
+    if (isMasteryCamo) {
+      applyCamoFinishToMaterial(coreBodyMat, attachments.camo, camo?.colorHex, false);
+    }
+
+    const coreAccentMat = trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color(coreAccentColor),
+        normalMap: sharedTex.polymerNormal,
+        normalScale: new THREE.Vector2(0.35, 0.35),
+        roughnessMap: sharedTex.polymerRough,
+        roughness: 0.68,
+        metalness: 0.28,
+        clearcoat: 0.14,
+        clearcoatRoughness: 0.42,
+        envMapIntensity: 1.1,
+      }),
+    );
+
+    // Helper that mounts the volumetric 3D internal chassis tightly registered to exact side-plane height
+    const coreChassisGroup = new THREE.Group();
+    upgradedGroup.add(coreChassisGroup);
+    const buildRegisteredCore = (sH: number) => {
+      while (coreChassisGroup.children.length > 0) {
+        coreChassisGroup.remove(coreChassisGroup.children[0]);
+      }
+      const bY = sH * barrelFrac;
+      const rY = sH * railFrac;
+
+      if (upgradedDef.weaponId === 'smg_vector_k') {
+        // KRISS Vector G2: FDE upper spine + rectangular Osprey suppressor + compact stock spine (zero protruding edges)
+        const upperSpine = new THREE.Mesh(
+          trackGeo(createBeveledExtrude(coreW, sH * 0.2, len * 0.34, 0.003)),
+          coreBodyMat,
+        );
+        upperSpine.position.set(0, rY - sH * 0.14, 0.03);
+        coreChassisGroup.add(upperSpine);
+
+        const shroudLen = len * 0.33;
+        const shroud = new THREE.Mesh(
+          trackGeo(createBeveledExtrude(coreW * 0.74, sH * 0.115, shroudLen, 0.0025)),
+          coreAccentMat,
+        );
+        shroud.position.set(0, bY, -len * 0.48 + shroudLen * 0.5);
+        coreChassisGroup.add(shroud);
+
+        const bore = new THREE.Mesh(
+          trackGeo(new THREE.CylinderGeometry(0.0055, 0.0055, 0.01, 12)),
+          cavityMat,
+        );
+        bore.rotation.x = Math.PI / 2;
+        bore.position.set(0, bY, -len * 0.485);
+        coreChassisGroup.add(bore);
+
+        const stockCore = new THREE.Mesh(
+          trackGeo(createBeveledExtrude(coreW * 0.62, sH * 0.11, len * 0.17, 0.0025)),
+          coreAccentMat,
+        );
+        stockCore.position.set(0, bY, len * 0.37);
+        coreChassisGroup.add(stockCore);
+      } else if (upgradedDef.weaponId === 'smg_ump45') {
+        // HK UMP-9: Matte black polymer receiver + steel barrel & flash hider + skeletal folding stock spine
+        const receiverCore = new THREE.Mesh(
+          trackGeo(createBeveledExtrude(coreW, sH * 0.2, len * 0.48, 0.003)),
+          coreBodyMat,
+        );
+        receiverCore.position.set(0, bY + sH * 0.01, -0.04);
+        coreChassisGroup.add(receiverCore);
+
+        const barrelMesh = new THREE.Mesh(
+          trackGeo(new THREE.CylinderGeometry(0.008, 0.009, len * 0.1, 14)),
+          gunmetalMat,
+        );
+        barrelMesh.rotation.x = Math.PI / 2;
+        barrelMesh.position.set(0, bY + sH * 0.01, -len * 0.44);
+        coreChassisGroup.add(barrelMesh);
+
+        const stockCore = new THREE.Mesh(
+          trackGeo(createBeveledExtrude(coreW * 0.54, sH * 0.08, len * 0.22, 0.0025)),
+          coreAccentMat,
+        );
+        stockCore.position.set(0, bY + sH * 0.04, len * 0.34);
+        coreChassisGroup.add(stockCore);
+      } else {
+        // QCW-05 Bullpup: Compact bullpup body + ribbed cylindrical handguard + steel muzzle + carry-handle spine
+        const bullpupBody = new THREE.Mesh(
+          trackGeo(createBeveledExtrude(coreW, sH * 0.2, len * 0.64, 0.004)),
+          coreBodyMat,
+        );
+        bullpupBody.position.set(0, bY + sH * 0.02, 0.07);
+        coreChassisGroup.add(bullpupBody);
+
+        const forendCyl = new THREE.Mesh(
+          trackGeo(new THREE.CylinderGeometry(coreW * 0.46, coreW * 0.5, len * 0.18, 16)),
+          coreAccentMat,
+        );
+        forendCyl.rotation.x = Math.PI / 2;
+        forendCyl.position.set(0, bY + sH * 0.02, -len * 0.31);
+        coreChassisGroup.add(forendCyl);
+
+        const muzzleTip = new THREE.Mesh(
+          trackGeo(new THREE.CylinderGeometry(0.0075, 0.0085, len * 0.08, 14)),
+          gunmetalMat,
+        );
+        muzzleTip.rotation.x = Math.PI / 2;
+        muzzleTip.position.set(0, bY + sH * 0.02, -len * 0.44);
+        coreChassisGroup.add(muzzleTip);
+
+        const carryBridge = new THREE.Mesh(
+          trackGeo(createBeveledExtrude(coreW * 0.56, sH * 0.055, len * 0.28, 0.0025)),
+          coreBodyMat,
+        );
+        carryBridge.position.set(0, rY - sH * 0.05, -0.05);
+        coreChassisGroup.add(carryBridge);
+      }
+    };
+    buildRegisteredCore(h);
+
+    // 2. Optional aftermarket muzzle attachment (Suppressor / Heavy Brake / Flash Hider) anchored at muzzle tip
+    let finalMuzzleZ = -len * 0.5;
+    if (attachments.muzzle === 'suppressor' && upgradedDef.weaponId !== 'smg_vector_k') {
+      const supMesh = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.017, 0.017, 0.14, 16)),
+        gunmetalMat,
+      );
+      supMesh.rotation.x = Math.PI / 2;
+      supMesh.position.set(0, barrelY, -len * 0.5 - 0.065);
+      upgradedGroup.add(supMesh);
+      finalMuzzleZ = -len * 0.5 - 0.135;
+    } else if (attachments.muzzle === 'heavy_brake' || attachments.muzzle === 'flash_hider') {
+      const brakeMesh = new THREE.Mesh(
+        trackGeo(createBeveledExtrude(0.022, 0.02, 0.044, 0.003)),
+        gunmetalMat,
+      );
+      brakeMesh.position.set(0, barrelY, -len * 0.5 - 0.02);
+      upgradedGroup.add(brakeMesh);
+      finalMuzzleZ = -len * 0.5 - 0.044;
+    }
+
+    // 3. Aftermarket 3D Optic mount when the player chooses a non-default optic
+    const usesNativeAdsFrame =
+      attachments.optic === 'iron' ||
+      (upgradedDef.hasIntegratedHoloAds && attachments.optic === 'holo');
+
+    if (!usesNativeAdsFrame) {
+      const opticMount = buildMountedOpticOrIrons(
+        topRailY + 0.003,
+        topRailY + 0.003,
+        0.02,
+        -len * 0.24,
+      );
+      upgradedGroup.add(opticMount.group);
+      modelHandle.adsOffsetY = -opticMount.sightLineY;
+    } else {
+      modelHandle.adsOffsetY = -(topRailY + 0.028);
+    }
+    modelHandle.adsOffsetZ = -Math.max(0.32, len * 0.5 + 0.08);
+
+    // 4. Snap muzzle flash, ejection port, and gloved operator hands to exact upgraded dimensions
+    muzzlePoint.set(0, barrelY, finalMuzzleZ - 0.018);
+    muzzleFlashGroup.position.copy(muzzlePoint);
+    ejectionPoint.set(w * 0.62, barrelY + 0.012, -0.01);
+
+    if (options.showArms) {
+      const oldArms = root.getObjectByName('__operator_arms__');
+      if (oldArms) root.remove(oldArms);
+      const uRightGrip = new THREE.Vector3(
+        0.008,
+        -h * 0.22,
+        len * upgradedDef.gripZFrac,
+      );
+      const uLeftSupport = new THREE.Vector3(
+        -0.012,
+        barrelY - h * 0.18,
+        len * upgradedDef.supportZFrac,
+      );
+      root.add(buildOperatorArms(uRightGrip, uLeftSupport, Math.max(0.024, w * 0.55)));
+    }
+
+    // 5. Hydrate crisp high-resolution Side & Top-Down PBR cutout textures onto flanking & spine planes
+    //    Orientation verified: Stock at u=0 (+Z), Muzzle at u=1 (-Z), Top at v=1 (+Y).
+    if (typeof window !== 'undefined') {
+      void Promise.all([
+        loadWeaponAngleTexture(upgradedDef.weaponId, 'side'),
+        loadWeaponAngleTexture(upgradedDef.weaponId, 'top'),
+      ]).then(([sideBundle, topBundle]) => {
+        if (disposed) return;
+
+        const camoTint =
+          hasCustomCamo && camo?.colorHex && !isMasteryCamo
+            ? new THREE.Color('#ffffff').lerp(new THREE.Color(camo.colorHex), 0.38)
+            : new THREE.Color('#ffffff');
+
+        let actualSideH = h;
+        if (sideBundle) {
+          // Preserve exact native studio side aspect ratio — zero UV stretching!
+          actualSideH = Math.min(h * 1.18, Math.max(h * 0.72, len / Math.max(1.2, sideBundle.aspect)));
+          buildRegisteredCore(actualSideH);
+          const flankX = coreW * 0.5 + 0.0022;
+
+          const sideMat = trackMat(
+            new THREE.MeshStandardMaterial({
+              map: sideBundle.colorMap,
+              bumpMap: sideBundle.bumpMap,
+              bumpScale: 0.006,
+              roughnessMap: sideBundle.roughnessMap,
+              color: camoTint,
+              metalness: isMasteryCamo ? 0.72 : 0.44,
+              roughness: isMasteryCamo ? 0.32 : 0.56,
+              alphaTest: 0.36,
+              transparent: false,
+              side: THREE.FrontSide,
+              polygonOffset: true,
+              polygonOffsetFactor: -1,
+              polygonOffsetUnits: -1,
+              envMapIntensity: 1.35,
+            }),
+          );
+          if (attachments.camo === 'dark_matter' || attachments.camo === 'dark_aether') {
+            sideMat.emissive.set(attachments.camo === 'dark_matter' ? '#4c1d95' : '#0f766e');
+            sideMat.emissiveIntensity = 0.22;
+          }
+
+          // Right flank (+X): rotation.y = +PI/2 maps local +X (u=1, muzzle) to -Z and normal +Z to +X
+          const rightGeo = trackGeo(new THREE.PlaneGeometry(len, actualSideH));
+          const rightMesh = new THREE.Mesh(rightGeo, sideMat);
+          rightMesh.rotation.y = Math.PI / 2;
+          rightMesh.position.set(flankX, 0, 0);
+          upgradedGroup.add(rightMesh);
+
+          // Left flank (-X): rotation.y = -PI/2 maps normal +Z to -X; flip UVs (u -> 1 - u) so u=1 (muzzle) points to -Z!
+          const leftGeo = trackGeo(new THREE.PlaneGeometry(len, actualSideH));
+          const uvAttr = leftGeo.getAttribute('uv');
+          for (let i = 0; i < uvAttr.count; i++) {
+            uvAttr.setX(i, 1 - uvAttr.getX(i));
+          }
+          uvAttr.needsUpdate = true;
+          const leftMesh = new THREE.Mesh(leftGeo, sideMat);
+          leftMesh.rotation.y = -Math.PI / 2;
+          leftMesh.position.set(-flankX, 0, 0);
+          upgradedGroup.add(leftMesh);
+        }
+
+        if (topBundle) {
+          // Fuse top-down Picatinny rail & receiver plane cleanly along the exact top rail height
+          const topPlaneW = Math.min(w * 1.45, Math.max(w * 0.88, len / Math.max(3.2, topBundle.aspect)));
+          const topGeo = trackGeo(new THREE.PlaneGeometry(len, topPlaneW));
+          // Rotate X(-PI/2) -> normal +Y, then Rotate Y(+PI/2) -> local +X (u=1, muzzle) points to -Z!
+          topGeo.rotateX(-Math.PI / 2);
+          topGeo.rotateY(Math.PI / 2);
+
+          const topMat = trackMat(
+            new THREE.MeshStandardMaterial({
+              map: topBundle.colorMap,
+              bumpMap: topBundle.bumpMap,
+              bumpScale: 0.006,
+              roughnessMap: topBundle.roughnessMap,
+              color: camoTint,
+              metalness: isMasteryCamo ? 0.72 : 0.48,
+              roughness: isMasteryCamo ? 0.32 : 0.52,
+              alphaTest: 0.36,
+              transparent: false,
+              side: THREE.DoubleSide,
+              polygonOffset: true,
+              polygonOffsetFactor: -2,
+              polygonOffsetUnits: -2,
+              envMapIntensity: 1.4,
+            }),
+          );
+          if (attachments.camo === 'dark_matter' || attachments.camo === 'dark_aether') {
+            topMat.emissive.set(attachments.camo === 'dark_matter' ? '#4c1d95' : '#0f766e');
+            topMat.emissiveIntensity = 0.22;
+          }
+
+          const flushTopY = actualSideH * railFrac;
+          const topMesh = new THREE.Mesh(topGeo, topMat);
+          topMesh.position.set(0, flushTopY, 0);
+          upgradedGroup.add(topMesh);
+        }
+
+        options.onGlbMounted?.();
+      });
+    }
+  } else if (typeof window !== 'undefined') {
+    // Standard sculpted 3D weapon GLB path for all non-overhauled weapons (or future .glb drop-in for upgraded weapons)
     const targetLen = isSniper
       ? 0.86
       : isPistol

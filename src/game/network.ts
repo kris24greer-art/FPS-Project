@@ -1,4 +1,5 @@
-import { BotDifficulty, GameModeId, HealthPreset, LobbyPlayer, TeamId } from '../types/game';
+import { DEFAULT_OPERATOR_ID, sanitizeOperatorId } from '../assets/visualRegistry';
+import { BotDifficulty, GameModeId, HealthPreset, LobbyPlayer, OperatorId, TeamId } from '../types/game';
 import {
   applyHostTeamSwitch,
   clampBotTeamAllocation,
@@ -18,6 +19,7 @@ export interface RemotePlayerSnapshot {
   alive: boolean;
   health: number;
   weaponId: string;
+  operatorId?: OperatorId;
   firing: boolean;
   timestamp: number;
 }
@@ -43,7 +45,7 @@ export type NetMessage =
   | { type: 'relay_ready'; peerId: string; role: 'host' | 'guest'; peers: number }
   | { type: 'peer_left'; peerId: string }
   | { type: 'host_left'; peerId: string }
-  | { type: 'hello'; name: string; weaponId: string; _from?: string }
+  | { type: 'hello'; name: string; weaponId: string; operatorId?: OperatorId; _from?: string }
   | { type: 'lobby_sync'; state: LobbyConfigState; _from?: string }
   | { type: 'switch_team'; playerId: string; team: TeamId; _from?: string }
   | {
@@ -130,6 +132,8 @@ export class MultiplayerNetwork {
   private roomCode = '';
   private localId = `op-${Math.random().toString(36).slice(2, 9)}`;
   private localName = 'OPERATOR';
+  private localOperatorId: OperatorId = DEFAULT_OPERATOR_ID;
+  private localWeaponId = 'ar_vx4';
   private callbacks: NetworkCallbacks = {};
   private lobbyState: LobbyConfigState | null = null;
   private pingTimer: number | null = null;
@@ -182,10 +186,13 @@ export class MultiplayerNetwork {
     initialHealthPreset: HealthPreset = 100,
     initialHeadshotsOnly = false,
     initialLockPartySameTeam = true,
+    initialOperatorId: OperatorId = DEFAULT_OPERATOR_ID,
   ): string {
     this.disconnect();
     this.isHost = true;
     this.localName = playerName || 'OPERATOR';
+    this.localWeaponId = weaponId;
+    this.localOperatorId = sanitizeOperatorId(initialOperatorId);
     this.roomCode = generateRoomCode();
     this.localId = `host-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -213,6 +220,7 @@ export class MultiplayerNetwork {
           ping: 0,
           ready: true,
           weaponId,
+          operatorId: this.localOperatorId,
           kills: 0,
           deaths: 0,
           assists: 0,
@@ -265,6 +273,7 @@ export class MultiplayerNetwork {
               ping: 22,
               ready: true,
               weaponId: msg.weaponId,
+              operatorId: sanitizeOperatorId(msg.operatorId),
               kills: 0,
               deaths: 0,
               assists: 0,
@@ -274,6 +283,9 @@ export class MultiplayerNetwork {
           } else {
             existing.name = (msg.name || existing.name).slice(0, 16);
             existing.weaponId = msg.weaponId;
+            if (msg.operatorId) {
+              existing.operatorId = sanitizeOperatorId(msg.operatorId);
+            }
             if (lockedSameTeam) {
               const host = this.lobbyState.players.find((p) => p.isHost);
               if (host) existing.team = host.team;
@@ -324,10 +336,17 @@ export class MultiplayerNetwork {
     return this.roomCode;
   }
 
-  public joinRoom(code: string, playerName: string, weaponId: string): void {
+  public joinRoom(
+    code: string,
+    playerName: string,
+    weaponId: string,
+    operatorId: OperatorId = DEFAULT_OPERATOR_ID,
+  ): void {
     this.disconnect();
     this.isHost = false;
     this.localName = playerName || 'FRIEND';
+    this.localWeaponId = weaponId;
+    this.localOperatorId = sanitizeOperatorId(operatorId);
     const cleanCode = code.trim().toUpperCase().replace(/^VZ-/, '').replace(/[^A-Z0-9_-]/g, '');
     this.roomCode = cleanCode;
     this.localId = `guest-${Math.random().toString(36).slice(2, 8)}`;
@@ -340,7 +359,12 @@ export class MultiplayerNetwork {
       this.ws = ws;
 
       const sendHello = () => {
-        this.sendJson({ type: 'hello', name: this.localName, weaponId });
+        this.sendJson({
+          type: 'hello',
+          name: this.localName,
+          weaponId: this.localWeaponId,
+          operatorId: this.localOperatorId,
+        });
       };
 
       ws.onopen = () => {
@@ -483,6 +507,27 @@ export class MultiplayerNetwork {
     }
 
     this.broadcastLobbySync();
+  }
+
+  public updateLocalOperator(operatorId: OperatorId, weaponId?: string): void {
+    this.localOperatorId = sanitizeOperatorId(operatorId);
+    if (weaponId) this.localWeaponId = weaponId;
+    if (!this.isConnected()) return;
+    if (this.isHost && this.lobbyState) {
+      const me = this.lobbyState.players.find((p) => p.id === this.localId);
+      if (me) {
+        me.operatorId = this.localOperatorId;
+        if (weaponId) me.weaponId = weaponId;
+        this.broadcastLobbySync();
+      }
+    } else {
+      this.sendJson({
+        type: 'hello',
+        name: this.localName,
+        weaponId: this.localWeaponId,
+        operatorId: this.localOperatorId,
+      });
+    }
   }
 
   public requestTeamSwitch(team: TeamId): void {

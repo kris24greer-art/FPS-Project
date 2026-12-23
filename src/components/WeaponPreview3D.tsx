@@ -1,10 +1,19 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { RotateCcw, Sparkles } from 'lucide-react';
+import { Crosshair, RotateCcw, Sparkles } from 'lucide-react';
+import {
+  getUpgradedWeaponVisual,
+  loadWeaponAdsCutout,
+  loadWeaponAngleTexture,
+  ProcessedAdsCutout,
+  setVisualRegistryAnisotropy,
+} from '../assets/visualRegistry';
 import { WeaponAttachments, WeaponDef } from '../types/game';
 import { updateAnimatedCamos } from '../game/realAssets';
 import { buildWeaponViewmodel, BuiltWeaponModel } from '../game/viewmodel';
+
+type PreviewAngleMode = '3d' | 'side' | 'top' | 'ads';
 
 export interface WeaponPreview3DProps {
   weapon: WeaponDef;
@@ -34,6 +43,14 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const lastModelKeyRef = useRef<string>('');
   const pendingRafRef = useRef<number | null>(null);
+  const upgradedVisual = getUpgradedWeaponVisual(weapon.id);
+  const [angleMode, setAngleMode] = useState<PreviewAngleMode>('3d');
+  const [anglePreviews, setAnglePreviews] = useState<{
+    weaponId: string;
+    sideUrl: string | null;
+    topUrl: string | null;
+    ads: ProcessedAdsCutout | null;
+  }>({ weaponId: '', sideUrl: null, topUrl: null, ads: null });
   const sceneRef = useRef<{
     renderer: THREE.WebGLRenderer;
     scene: THREE.Scene;
@@ -45,6 +62,31 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({
     isSoftwareWebGL: boolean;
     renderOnce: () => void;
   } | null>(null);
+
+  // Reset angle switcher when changing to a non-upgraded weapon, and preload multi-angle cutouts for upgraded SMGs
+  useEffect(() => {
+    if (!upgradedVisual) {
+      setAngleMode('3d');
+      return;
+    }
+    let cancelled = false;
+    void Promise.all([
+      loadWeaponAngleTexture(upgradedVisual.weaponId, 'side'),
+      loadWeaponAngleTexture(upgradedVisual.weaponId, 'top'),
+      loadWeaponAdsCutout(upgradedVisual.weaponId),
+    ]).then(([sideB, topB, adsCut]) => {
+      if (cancelled) return;
+      setAnglePreviews({
+        weaponId: upgradedVisual.weaponId,
+        sideUrl: sideB?.dataUrl ?? upgradedVisual.sideUrl,
+        topUrl: topB?.dataUrl ?? upgradedVisual.topUrl,
+        ads: adsCut,
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [upgradedVisual]);
 
   // Mount WebGL canvas once
   useEffect(() => {
@@ -60,6 +102,7 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.28;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    setVisualRegistryAnisotropy(renderer.capabilities.getMaxAnisotropy());
 
     const w = el.clientWidth || 480;
     const h = el.clientHeight || 220;
@@ -244,7 +287,7 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({
         onGlbMounted: () => {
           const cur = sceneRef.current;
           if (!cur || cur.model !== built) return;
-          built.root.position.set(0, 0.012, 0.04);
+          built.root.position.set(0, upgradedVisual ? 0.0 : 0.012, upgradedVisual ? 0.0 : 0.04);
           cur.renderOnce();
         },
       });
@@ -258,17 +301,22 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({
           : attachments.barrel === 'fluted_match'
           ? 1.07
           : 1.0;
-      const scale =
-        weapon.weaponClass === 'Handgun'
-          ? 1.85
-          : weapon.weaponClass === 'Sniper'
-          ? 0.9
-          : weapon.weaponClass === 'LMG'
-          ? 1.04
-          : 1.16;
+      const scale = upgradedVisual
+        ? 1.28
+        : weapon.weaponClass === 'Handgun'
+        ? 1.85
+        : weapon.weaponClass === 'Sniper'
+        ? 0.9
+        : weapon.weaponClass === 'LMG'
+        ? 1.04
+        : 1.16;
 
       built.root.scale.setScalar(scale);
-      built.root.position.set(0, 0.018, weapon.geometry.barrelLength * barrelMult * 0.34 * scale);
+      built.root.position.set(
+        0,
+        upgradedVisual ? 0.0 : 0.018,
+        upgradedVisual ? 0.0 : weapon.geometry.barrelLength * barrelMult * 0.34 * scale,
+      );
 
       const previousModel = activeCtx.model;
       activeCtx.holder.add(built.root);
@@ -336,6 +384,9 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({
     ctx.renderOnce();
   };
 
+  const activeAnglePreviews =
+    upgradedVisual && anglePreviews.weaponId === upgradedVisual.weaponId ? anglePreviews : null;
+
   return (
     <div
       className={`relative w-full ${className} bg-[#0b0d0e] border ${
@@ -351,12 +402,98 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({
       />
       <div
         ref={mountRef}
-        className="relative w-full h-full cursor-grab active:cursor-grabbing"
+        className={`relative w-full h-full cursor-grab active:cursor-grabbing ${
+          angleMode === '3d' ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        }`}
         data-testid="armory-weapon-preview"
       />
 
+      {/* Multi-Angle Studio Inspection Views (Side Profile, Top-Down, ADS Sight) for the 3 Upgraded SMGs */}
+      {upgradedVisual && angleMode !== '3d' && (
+        <div
+          data-testid={`armory-weapon-angle-${angleMode}`}
+          className="absolute inset-0 flex items-center justify-center overflow-hidden"
+          style={{
+            background:
+              angleMode === 'ads'
+                ? 'radial-gradient(circle at 50% 50%, #1d2220 0%, #111413 62%, #090b0c 100%)'
+                : 'radial-gradient(ellipse at 50% 48%, rgba(214,205,184,0.13) 0%, rgba(20,23,22,0.65) 58%, rgba(11,13,14,0.96) 100%)',
+          }}
+        >
+          {angleMode === 'ads' && (
+            <>
+              {/* Subtle range-target alignment reticle behind the transparent ADS cutout */}
+              <div className="absolute inset-0 pointer-events-none opacity-25 flex items-center justify-center">
+                <div className="w-full h-px bg-[#c8b58a]/40" />
+              </div>
+              <div className="absolute inset-0 pointer-events-none opacity-25 flex items-center justify-center">
+                <div className="h-full w-px bg-[#c8b58a]/40" />
+              </div>
+              <div className="absolute w-12 h-12 rounded-full border border-[#c8b58a]/25 pointer-events-none" />
+              <img
+                src={activeAnglePreviews?.ads?.dataUrl ?? upgradedVisual.adsUrl}
+                alt={`${upgradedVisual.referenceName} ADS Sight Picture`}
+                className="relative w-full h-full object-contain pointer-events-none select-none"
+                style={{
+                  transform: `translate3d(0, ${(0.5 - (activeAnglePreviews?.ads?.sightNormY ?? upgradedVisual.adsSightNormY)) * 100}%, 0) scale(1.12)`,
+                }}
+              />
+            </>
+          )}
+          {angleMode === 'side' && (
+            <img
+              src={activeAnglePreviews?.sideUrl ?? upgradedVisual.sideUrl}
+              alt={`${upgradedVisual.referenceName} Side Profile`}
+              className="max-w-[88%] max-h-[78%] object-contain drop-shadow-[0_14px_24px_rgba(0,0,0,0.85)] pointer-events-none select-none"
+            />
+          )}
+          {angleMode === 'top' && (
+            <img
+              src={activeAnglePreviews?.topUrl ?? upgradedVisual.topUrl}
+              alt={`${upgradedVisual.referenceName} Top-Down View`}
+              className="max-w-[90%] max-h-[68%] object-contain drop-shadow-[0_14px_24px_rgba(0,0,0,0.85)] pointer-events-none select-none"
+            />
+          )}
+        </div>
+      )}
+
+      {/* Multi-Angle Inspect Switcher for Upgraded Weapons */}
+      {upgradedVisual && (
+        <div
+          data-testid="armory-weapon-angle-bar"
+          className="absolute top-2.5 left-2.5 z-10 flex items-center gap-1 p-0.5 rounded-sm bg-[#0b0d0e]/92 border border-[rgba(214,205,184,0.18)]"
+        >
+          {(
+            [
+              ['3d', '3D Orbit'],
+              ['side', 'Side'],
+              ['top', 'Top'],
+              ['ads', 'ADS'],
+            ] as const
+          ).map(([mode, label]) => (
+            <button
+              key={mode}
+              type="button"
+              data-testid={`weapon-angle-btn-${mode}`}
+              onClick={() => setAngleMode(mode)}
+              className={`px-2 py-0.5 rounded-sm text-[10px] font-mono-num uppercase tracking-wider font-semibold transition-colors cursor-pointer ${
+                angleMode === mode
+                  ? 'bg-[#c98a2c] text-[#0b0d0e]'
+                  : 'text-[#c8b58a] hover:text-[#e8e4da] hover:bg-[#1a1e1b]'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+
       {isPreviewing && (
-        <div className="absolute top-2.5 left-3 flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-[#1a1e1b]/95 border border-[#c98a2c]/60 text-[11px] font-mono-num font-semibold text-[#c98a2c] pointer-events-none select-none">
+        <div
+          className={`absolute ${
+            upgradedVisual ? 'top-10' : 'top-2.5'
+          } left-3 z-10 flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-[#1a1e1b]/95 border border-[#c98a2c]/60 text-[11px] font-mono-num font-semibold text-[#c98a2c] pointer-events-none select-none`}
+        >
           <span className="w-1.5 h-1.5 rounded-full bg-[#c98a2c]" />
           PREVIEW{previewLabel ? `: ${previewLabel}` : ''}
         </div>
@@ -365,27 +502,48 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({
       {isAnimatedCamo && (
         <div
           data-testid="armory-live-camo-badge"
-          className="absolute top-2.5 right-3 flex items-center gap-1.5 px-2 py-0.5 rounded-sm bg-[#1a1e1b]/95 border border-[#c98a2c]/50 text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#c8b58a] pointer-events-none select-none"
+          className="absolute top-2.5 right-3 z-10 flex items-center gap-1.5 px-2 py-0.5 rounded-sm bg-[#1a1e1b]/95 border border-[#c98a2c]/50 text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#c8b58a] pointer-events-none select-none"
         >
           <Sparkles className="w-3 h-3 text-[#c98a2c]" />
           Live Camo
         </div>
       )}
 
-      <button
-        type="button"
-        onClick={handleResetView}
-        aria-label="Reset 3D camera angle"
-        title="Reset camera angle"
-        className="absolute bottom-2 left-2.5 flex items-center gap-1 px-2 py-1 rounded-sm bg-[#141716]/90 hover:bg-[#1a1e1b] border border-[rgba(214,205,184,0.16)] text-[10px] font-mono-num uppercase tracking-wider text-[#c8b58a] hover:text-[#e8e4da] transition-colors cursor-pointer"
-      >
-        <RotateCcw className="w-3 h-3" />
-        Reset
-      </button>
+      {upgradedVisual && !isAnimatedCamo && (
+        <div className="absolute top-2.5 right-3 z-10 flex items-center gap-1.5 px-2 py-0.5 rounded-sm bg-[#141716]/92 border border-[rgba(214,205,184,0.16)] text-[10px] font-mono-num uppercase tracking-wider text-[#c8b58a] pointer-events-none select-none">
+          <Crosshair className="w-3 h-3 text-[#c98a2c]" />
+          {upgradedVisual.referenceName}
+        </div>
+      )}
 
-      <span className="absolute bottom-2 right-3 text-[10px] font-mono-num tracking-wider uppercase text-[#8e948f] pointer-events-none select-none">
-        Drag to Orbit
-      </span>
+      {angleMode === '3d' ? (
+        <>
+          <button
+            type="button"
+            onClick={handleResetView}
+            aria-label="Reset 3D camera angle"
+            title="Reset camera angle"
+            className="absolute bottom-2 left-2.5 z-10 flex items-center gap-1 px-2 py-1 rounded-sm bg-[#141716]/90 hover:bg-[#1a1e1b] border border-[rgba(214,205,184,0.16)] text-[10px] font-mono-num uppercase tracking-wider text-[#c8b58a] hover:text-[#e8e4da] transition-colors cursor-pointer"
+          >
+            <RotateCcw className="w-3 h-3" />
+            Reset
+          </button>
+
+          <span className="absolute bottom-2 right-3 z-10 text-[10px] font-mono-num tracking-wider uppercase text-[#8e948f] pointer-events-none select-none">
+            Drag to Orbit
+          </span>
+        </>
+      ) : (
+        <span className="absolute bottom-2 right-3 z-10 text-[10px] font-mono-num tracking-wider uppercase text-[#8e948f] pointer-events-none select-none">
+          {angleMode === 'ads'
+            ? upgradedVisual?.hasIntegratedHoloAds
+              ? 'Holo ADS Sight Picture'
+              : 'Iron Sight ADS Picture'
+            : angleMode === 'top'
+            ? 'Top-Down Rail Profile'
+            : 'High-Res Side Profile'}
+        </span>
+      )}
     </div>
   );
 };

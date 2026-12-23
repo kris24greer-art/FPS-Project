@@ -690,6 +690,7 @@ export const DEFAULT_LOADOUTS: LoadoutSlot[] = [
   {
     id: 'slot-1',
     name: 'Assault Vanguard',
+    operatorId: 'vanguard_breacher',
     primaryId: 'ar_vx4',
     primaryAttachments: {
       optic: 'red_dot',
@@ -711,6 +712,7 @@ export const DEFAULT_LOADOUTS: LoadoutSlot[] = [
   {
     id: 'slot-2',
     name: 'CQB Breacher',
+    operatorId: 'shadow_infiltrator',
     primaryId: 'smg_mp5_k',
     primaryAttachments: {
       optic: 'holo',
@@ -732,6 +734,7 @@ export const DEFAULT_LOADOUTS: LoadoutSlot[] = [
   {
     id: 'slot-3',
     name: 'Overwatch Recon',
+    operatorId: 'spector_recon',
     primaryId: 'sr_inter',
     primaryAttachments: {
       optic: 'sniper_8x',
@@ -753,6 +756,7 @@ export const DEFAULT_LOADOUTS: LoadoutSlot[] = [
   {
     id: 'slot-4',
     name: 'Heavy Anchor',
+    operatorId: 'ironclad_heavy',
     primaryId: 'lmg_m249',
     primaryAttachments: {
       optic: 'acog',
@@ -774,6 +778,7 @@ export const DEFAULT_LOADOUTS: LoadoutSlot[] = [
   {
     id: 'slot-5',
     name: 'Killbox Sweeper',
+    operatorId: 'stitch_medic',
     primaryId: 'sg_rem870',
     primaryAttachments: {
       optic: 'red_dot',

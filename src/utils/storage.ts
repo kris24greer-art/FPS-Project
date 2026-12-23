@@ -1,3 +1,4 @@
+import { DEFAULT_OPERATOR_ID, sanitizeOperatorId } from '../assets/visualRegistry';
 import { DEFAULT_LOADOUTS, WEAPON_BY_ID } from '../data/weapons';
 import {
   AudioMixPreset,
@@ -345,6 +346,7 @@ function sanitizeLoadout(raw: unknown, index: number): LoadoutSlot {
   return {
     id: typeof src.id === 'string' && src.id.trim() ? src.id : `slot-${index + 1}`,
     name: typeof src.name === 'string' && src.name.trim() ? src.name.trim().slice(0, 24) : fallback.name,
+    operatorId: sanitizeOperatorId(src.operatorId ?? fallback.operatorId ?? DEFAULT_OPERATOR_ID),
     primaryId,
     primaryAttachments: sanitizeAttachments(src.primaryAttachments ?? fallback.primaryAttachments, false),
     secondaryId,

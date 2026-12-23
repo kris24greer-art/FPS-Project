@@ -10,6 +10,22 @@ export type WeaponClass =
 
 export type FireMode = 'auto' | 'burst' | 'semi' | 'bolt' | 'pump';
 
+export type OperatorId =
+  | 'spector_recon'
+  | 'vanguard_breacher'
+  | 'ironclad_heavy'
+  | 'shadow_infiltrator'
+  | 'stitch_medic';
+
+export type BotSkinId =
+  | 'bot_spector'
+  | 'bot_vanguard'
+  | 'bot_ironclad'
+  | 'bot_shadow'
+  | 'bot_stitch';
+
+export type UpgradedWeaponId = 'smg_vector_k' | 'smg_ump45' | 'smg_p90_pdw';
+
 export type OpticId =
   | 'iron'
   | 'red_dot'
@@ -163,6 +179,7 @@ export type TacticalId = 'flashbang' | 'stun' | 'smoke' | 'stim';
 export interface LoadoutSlot {
   id: string;
   name: string;
+  operatorId?: OperatorId;
   primaryId: string;
   primaryAttachments: WeaponAttachments;
   secondaryId: string;
@@ -278,6 +295,7 @@ export interface LobbyPlayer {
   ping: number;
   ready: boolean;
   weaponId: string;
+  operatorId?: OperatorId;
   kills: number;
   deaths: number;
   assists: number;
