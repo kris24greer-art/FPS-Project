@@ -1,20 +1,32 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
-import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { CamoId, MapBiome, TeamId } from '../types/game';
 import {
   getHdriAssetUrl,
   getMapEnvAssetUrl,
   getModelAssetUrl,
+  getOpticModelAssetUrl,
   getWeaponModelAssetUrl,
   hasHdriAsset,
   hasMapEnvAsset,
   hasModelAsset,
+  hasOpticModelAsset,
   hasWeaponModelAsset,
   loadAssetManifest,
 } from '../utils/assetManifest';
+
+export interface WeaponMaterialGrade {
+  /** Subtle multiplicative tonal grade applied on factory finish to prevent daylight blowout. */
+  tintHex?: number;
+  /** Minimum matte roughness floor so composite polymer/anodized receivers stay realistic. */
+  minRoughness?: number;
+  /** Optional metalness ceiling for matte composite polymer/FDE chassis. */
+  maxMetalness?: number;
+  /** Balanced PMREM environment reflection intensity (0.85 - 1.15). */
+  envMapIntensity?: number;
+}
 
 export interface LoadedHdriBundle {
   slug: string;
@@ -724,12 +736,13 @@ function getMasteryCamoTexture(kind: 'bo1_gold' | 'dark_matter' | 'diamond_maste
   return tex;
 }
 
-/** Applies HD BO1 Gold, animated Dark Matter, HD Diamond, animated Dark Aether, or tactical anodized finish to any PBR material. */
+/** Applies HD BO1 Gold, animated Dark Matter, HD Diamond, animated Dark Aether, or realistic UHD factory PBR finish. */
 export function applyCamoFinishToMaterial(
   mat: THREE.MeshStandardMaterial,
   camoId?: CamoId,
   camoHex?: string,
   isGlbMesh = false,
+  materialGrade?: WeaponMaterialGrade,
 ): void {
   if (camoId === 'bo1_gold') {
     const tex = getMasteryCamoTexture('bo1_gold');
@@ -738,9 +751,9 @@ export function applyCamoFinishToMaterial(
     mat.color.setHex(0xffd459);
     mat.metalness = 0.96;
     mat.roughness = 0.13;
-    mat.envMapIntensity = 2.8;
+    mat.envMapIntensity = 2.2;
     mat.emissive.setHex(0x3a2504);
-    mat.emissiveIntensity = 0.45;
+    mat.emissiveIntensity = 0.35;
     mat.needsUpdate = true;
     return;
   }
@@ -752,9 +765,9 @@ export function applyCamoFinishToMaterial(
     mat.color.setHex(0x2a1448);
     mat.metalness = 0.84;
     mat.roughness = 0.18;
-    mat.envMapIntensity = 2.25;
+    mat.envMapIntensity = 1.85;
     mat.emissive.setHex(0xffffff);
-    mat.emissiveIntensity = 1.25;
+    mat.emissiveIntensity = 1.15;
     mat.needsUpdate = true;
     animatedCamoMaterials.add({ mat, kind: 'dark_matter' });
     return;
@@ -766,9 +779,9 @@ export function applyCamoFinishToMaterial(
     mat.color.setHex(0xf8fafc);
     mat.metalness = 0.96;
     mat.roughness = 0.1;
-    mat.envMapIntensity = 2.85;
+    mat.envMapIntensity = 2.25;
     mat.emissive.setHex(0x1e293b);
-    mat.emissiveIntensity = 0.35;
+    mat.emissiveIntensity = 0.3;
     mat.needsUpdate = true;
     return;
   }
@@ -780,42 +793,52 @@ export function applyCamoFinishToMaterial(
     mat.color.setHex(0x1e1038);
     mat.metalness = 0.82;
     mat.roughness = 0.2;
-    mat.envMapIntensity = 2.1;
+    mat.envMapIntensity = 1.75;
     mat.emissive.setHex(0xc4b5fd);
-    mat.emissiveIntensity = 1.1;
+    mat.emissiveIntensity = 1.05;
     mat.needsUpdate = true;
     animatedCamoMaterials.add({ mat, kind: 'dark_aether' });
     return;
   }
 
-  // Standard tactical camo or clean factory PBR finish (no aggressive procedural normal overrides on GLB meshes)
+  // Standard tactical camo or authentic UHD factory PBR finish (zero forced procedural brushed-normal overrides)
   if (isGlbMesh) {
+    mat.vertexColors = false;
     optimizeGlbMaterialTextures(mat);
+    const balancedEnv = Math.min(1.15, Math.max(0.85, materialGrade?.envMapIntensity ?? 1.0));
     const hasNativePbrMaps = Boolean(mat.map || mat.normalMap || mat.roughnessMap || mat.metalnessMap);
     if (hasNativePbrMaps) {
-      mat.envMapIntensity = Math.max(mat.envMapIntensity ?? 1.0, 1.35);
+      mat.envMapIntensity = balancedEnv;
       if (mat.normalMap && mat.normalScale) {
         mat.normalScale.set(
           Math.min(1.0, Math.max(-1.0, mat.normalScale.x)),
           Math.min(1.0, Math.max(-1.0, mat.normalScale.y)),
         );
       }
-      if (!mat.roughnessMap && mat.roughness < 0.08) {
-        mat.roughness = 0.32;
+      if (!mat.roughnessMap) {
+        mat.roughness = Math.max(mat.roughness, materialGrade?.minRoughness ?? 0.36);
+      } else if (materialGrade?.minRoughness) {
+        mat.roughness = Math.max(mat.roughness, materialGrade.minRoughness);
+      }
+      if (materialGrade?.maxMetalness !== undefined) {
+        mat.metalness = Math.min(mat.metalness, materialGrade.maxMetalness);
       }
       if (camoHex && camoId && camoId !== 'factory') {
         mat.color.set(camoHex);
+      } else if (materialGrade?.tintHex !== undefined) {
+        mat.color.setHex(materialGrade.tintHex);
       }
       mat.needsUpdate = true;
       return;
     }
-    // Unmapped GLB sub-material (e.g. machined barrels/cylinders/screws): clean satin gunmetal without noisy normal override
-    mat.vertexColors = false;
-    mat.envMapIntensity = 1.45;
-    mat.roughness = Math.max(mat.roughness, 0.36);
-    mat.metalness = Math.max(mat.metalness, 0.62);
+    // Unmapped GLB sub-material (e.g. machined barrels/cylinders/screws): clean anodized gunmetal
+    mat.envMapIntensity = balancedEnv;
+    mat.roughness = Math.max(mat.roughness, materialGrade?.minRoughness ?? 0.38);
+    mat.metalness = Math.min(materialGrade?.maxMetalness ?? 0.82, Math.max(mat.metalness, 0.58));
     if (camoHex && camoId && camoId !== 'factory') {
       mat.color.set(camoHex);
+    } else if (materialGrade?.tintHex !== undefined) {
+      mat.color.setHex(materialGrade.tintHex);
     } else if (mat.color.r < 0.03 && mat.color.g < 0.03 && mat.color.b < 0.03) {
       mat.color.setHex(0x282d33);
     }
@@ -824,97 +847,6 @@ export function applyCamoFinishToMaterial(
     mat.color.set(camoHex);
     mat.needsUpdate = true;
   }
-}
-
-function ensureTriplanarUvsAndSmoothNormals(srcGeom: THREE.BufferGeometry): THREE.BufferGeometry {
-  let geom = srcGeom.clone();
-  try {
-    // Strip per-corner color/normal attributes so mergeVertices welds 100% of shared triangle edges!
-    const nonIndexed = geom.index ? geom.toNonIndexed() : geom;
-    if (nonIndexed.getAttribute('color')) nonIndexed.deleteAttribute('color');
-    if (nonIndexed.getAttribute('normal')) nonIndexed.deleteAttribute('normal');
-    geom = BufferGeometryUtils.mergeVertices(nonIndexed, 2e-3);
-    if (nonIndexed !== srcGeom) nonIndexed.dispose();
-
-    // 2 passes of light Laplacian smoothing removes jagged marching-cubes stairsteps for sleek curved metal
-    const posAttr = geom.getAttribute('position');
-    const idxAttr = geom.index;
-    if (posAttr && idxAttr && posAttr.count > 0 && posAttr.count < 120000) {
-      const vCount = posAttr.count;
-      const adj: number[][] = Array.from({ length: vCount }, () => []);
-      const idxArr = idxAttr.array;
-      for (let i = 0; i < idxArr.length; i += 3) {
-        const a = idxArr[i];
-        const b = idxArr[i + 1];
-        const c = idxArr[i + 2];
-        adj[a].push(b, c);
-        adj[b].push(a, c);
-        adj[c].push(a, b);
-      }
-      const nextPos = new Float32Array(vCount * 3);
-      for (let pass = 0; pass < 2; pass++) {
-        for (let i = 0; i < vCount; i++) {
-          const nbrs = adj[i];
-          const px = posAttr.getX(i);
-          const py = posAttr.getY(i);
-          const pz = posAttr.getZ(i);
-          if (nbrs.length === 0) {
-            nextPos[i * 3] = px;
-            nextPos[i * 3 + 1] = py;
-            nextPos[i * 3 + 2] = pz;
-            continue;
-          }
-          let sx = 0;
-          let sy = 0;
-          let sz = 0;
-          for (let j = 0; j < nbrs.length; j++) {
-            const n = nbrs[j];
-            sx += posAttr.getX(n);
-            sy += posAttr.getY(n);
-            sz += posAttr.getZ(n);
-          }
-          const inv = 1 / nbrs.length;
-          const lam = 0.36;
-          nextPos[i * 3] = px + (sx * inv - px) * lam;
-          nextPos[i * 3 + 1] = py + (sy * inv - py) * lam;
-          nextPos[i * 3 + 2] = pz + (sz * inv - pz) * lam;
-        }
-        for (let i = 0; i < vCount; i++) {
-          posAttr.setXYZ(i, nextPos[i * 3], nextPos[i * 3 + 1], nextPos[i * 3 + 2]);
-        }
-      }
-      posAttr.needsUpdate = true;
-    }
-  } catch {
-    // Keep original clone if welding fails
-  }
-  geom.computeVertexNormals();
-
-  if (!geom.getAttribute('uv')) {
-    const pos = geom.getAttribute('position');
-    const norm = geom.getAttribute('normal');
-    const uvs = new Float32Array(pos.count * 2);
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const y = pos.getY(i);
-      const z = pos.getZ(i);
-      const nx = Math.abs(norm.getX(i));
-      const ny = Math.abs(norm.getY(i));
-      const nz = Math.abs(norm.getZ(i));
-      if (nx >= ny && nx >= nz) {
-        uvs[i * 2] = y * 3.0;
-        uvs[i * 2 + 1] = z * 3.0;
-      } else if (ny >= nx && ny >= nz) {
-        uvs[i * 2] = x * 3.0;
-        uvs[i * 2 + 1] = z * 3.0;
-      } else {
-        uvs[i * 2] = x * 3.0;
-        uvs[i * 2 + 1] = y * 3.0;
-      }
-    }
-    geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  }
-  return geom;
 }
 
 export interface WeaponGlbSockets {
@@ -961,6 +893,7 @@ export function createFittedWeaponModelInstance(
   targetLength: number,
   camoHex?: string,
   camoId?: CamoId,
+  materialGrade?: WeaponMaterialGrade,
 ): { group: THREE.Group; sockets: WeaponGlbSockets; dispose: () => void } {
   const wrapper = new THREE.Group();
   const uprightPivot = new THREE.Group();
@@ -975,8 +908,7 @@ export function createFittedWeaponModelInstance(
   clone.position.set(-tpl.center.x * s, -tpl.center.y * s, -tpl.center.z * s);
   orientPivot.add(clone);
 
-  // Legacy TripoSR GLBs export weapon length along +Y and magazine/grip along +Z.
-  // Upgraded AAA GLBs are pre-oriented along -Z forward / +Y up, so neither branch triggers.
+  // Orient every weapon barrel strictly straight forward (-Z forward, +Y up)
   if (tpl.size.y > tpl.size.z * 1.35 && tpl.size.y > tpl.size.x * 1.35) {
     orientPivot.rotation.x = -Math.PI / 2;
     uprightPivot.rotation.z = Math.PI;
@@ -984,7 +916,6 @@ export function createFittedWeaponModelInstance(
     orientPivot.rotation.y = Math.PI / 2;
   }
   uprightPivot.add(orientPivot);
-  // Nudge cleanly into operator's hands
   uprightPivot.position.set(0, 0.01, -targetLength * 0.06);
 
   const opticLensMeshes: THREE.Mesh[] = [];
@@ -993,14 +924,14 @@ export function createFittedWeaponModelInstance(
   const preservedOpticMeshes: string[] = [];
 
   // Pre-count optic lenses so stacked multi-pane optics (e.g. AR-15 magnifier + EOTech = 4 panes)
-  // stay crystal-clear with zero haze stacking while single-pane reflex sights stay ~0.13 opacity.
+  // stay crystal-clear with zero gray haze stacking while single-pane reflex sights stay ~0.07 opacity.
   let lensPaneCount = 0;
   clone.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh && isBuiltInOpticLensMesh(obj.name)) {
       lensPaneCount += 1;
     }
   });
-  const clearGlassOpacity = lensPaneCount >= 3 ? 0.075 : 0.13;
+  const clearGlassOpacity = lensPaneCount >= 3 ? 0.025 : 0.07;
 
   clone.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh) {
@@ -1008,19 +939,16 @@ export function createFittedWeaponModelInstance(
       mesh.castShadow = false;
       mesh.receiveShadow = false;
 
-      // Reuse pre-baked welded smooth normals & triplanar UVs when present for instant 60 FPS mounting
-      const hasBakedNormals = Boolean(mesh.geometry.getAttribute('normal'));
-      const hasBakedUvs = Boolean(mesh.geometry.getAttribute('uv'));
-      const hasRawVertexColors = Boolean(mesh.geometry.getAttribute('color'));
-      if (!hasBakedNormals || !hasBakedUvs || hasRawVertexColors) {
-        const smoothGeom = ensureTriplanarUvsAndSmoothNormals(mesh.geometry);
-        mesh.geometry = smoothGeom;
-        ownedGeometries.push(smoothGeom);
+      // Preserve native GLB normals and embedded PBR UVs — zero mergeVertices/Laplacian smoothing!
+      if (!mesh.geometry.getAttribute('normal')) {
+        const clonedGeo = mesh.geometry.clone();
+        clonedGeo.computeVertexNormals();
+        mesh.geometry = clonedGeo;
+        ownedGeometries.push(clonedGeo);
       }
 
-      // 1. Preserve existing built-in red dot / reticle meshes untouched (e.g. P90 Red_dot_Accs1_0)
+      // 1. Preserve existing built-in red dot / reflex accessory mesh untouched (e.g. P90 Red_dot_Accs1_0)
       if (isBuiltInOpticReticleMesh(mesh.name)) {
-        mesh.renderOrder = 6;
         const srcMat = mesh.material;
         if (srcMat && !Array.isArray(srcMat)) {
           const clonedReticleMat = srcMat.clone();
@@ -1033,16 +961,14 @@ export function createFittedWeaponModelInstance(
         return;
       }
 
-      // 2. Clear opaque or heavily smoked built-in optic glass lenses to transparent clear glass
+      // 2. Clear opaque/hazy built-in optic lenses to crystal-clear transparent glass (zero gray/dark tint)
       if (isBuiltInOpticLensMesh(mesh.name)) {
-        const clearLensMat = new THREE.MeshStandardMaterial({
-          color: 0xeef6ff,
+        const clearLensMat = new THREE.MeshBasicMaterial({
+          color: 0xffffff,
           transparent: true,
           opacity: clearGlassOpacity,
-          roughness: 0.06,
-          metalness: 0.04,
-          envMapIntensity: 0.45,
           depthWrite: false,
+          toneMapped: false,
           side: THREE.DoubleSide,
         });
         mesh.material = clearLensMat;
@@ -1057,8 +983,8 @@ export function createFittedWeaponModelInstance(
       const mat =
         srcMat && !Array.isArray(srcMat) && srcMat instanceof THREE.MeshStandardMaterial
           ? srcMat.clone()
-          : new THREE.MeshStandardMaterial({ color: 0x3a424e, metalness: 0.68, roughness: 0.34 });
-      applyCamoFinishToMaterial(mat, camoId, camoHex, true);
+          : new THREE.MeshStandardMaterial({ color: 0x3a424e, metalness: 0.65, roughness: 0.38 });
+      applyCamoFinishToMaterial(mat, camoId, camoHex, true, materialGrade);
       mesh.material = mat;
       ownedMaterials.push(mat);
     }
@@ -1095,19 +1021,18 @@ export function createFittedWeaponModelInstance(
     return wrapper.worldToLocal(center);
   };
 
-  if (preservedReticleMeshes.length > 0) {
-    // Use the exact preserved built-in red dot position (e.g. P90 Red_dot_Accs1_0) — NO duplicate reticle!
-    sockets.opticCenter = computeMeshesLocalCenter(preservedReticleMeshes);
-  } else if (opticLensMeshes.length > 0) {
-    // Blacked-out built-in optic cleared to glass (e.g. AR-15 Tactical EOTech + G33 magnifier):
-    // compute exact coaxial center and mount a crisp glowing centered red-dot holographic reticle!
+  if (opticLensMeshes.length > 0) {
+    // Built-in optic lenses cleared to crystal-clear glass:
+    // - Multi-pane EOTech + magnifier (ar_vx4): mount glowing EOTech holographic ring + 1-MOA center dot
+    // - Single-pane reflex sight (smg_p90_pdw Glass3_glass_0): preserve housing + project crisp glowing red dot dead-center
     const eotechLenses = opticLensMeshes.filter((m) => m.name.toLowerCase().includes('eotech'));
-    const reticleAnchorMeshes = eotechLenses.length > 0 ? eotechLenses : opticLensMeshes;
+    const isHoloEotech = eotechLenses.length > 0;
+    const reticleAnchorMeshes = isHoloEotech ? eotechLenses : opticLensMeshes;
     const lensCenter = computeMeshesLocalCenter(opticLensMeshes);
     const reticleCenter = computeMeshesLocalCenter(reticleAnchorMeshes) ?? lensCenter;
 
     if (lensCenter && reticleCenter) {
-      // Keep X/Y coaxial with the full optic tube center, placed at the EOTech glass Z plane
+      // Keep X/Y coaxial with the full optic tube/lens center, placed at the glass Z plane
       const sightPoint = new THREE.Vector3(lensCenter.x, lensCenter.y, reticleCenter.z);
       sockets.opticCenter = sightPoint.clone();
 
@@ -1116,56 +1041,69 @@ export function createFittedWeaponModelInstance(
       reticleGroup.position.copy(sightPoint);
 
       const dotMat = new THREE.MeshBasicMaterial({
-        color: 0xff2b20,
+        color: 0xff2218,
         transparent: true,
-        opacity: 0.98,
+        opacity: 1.0,
         depthTest: true,
         depthWrite: false,
+        toneMapped: false,
         side: THREE.DoubleSide,
       });
       const haloMat = new THREE.MeshBasicMaterial({
-        color: 0xff3b2f,
+        color: 0xff3528,
         transparent: true,
-        opacity: 0.52,
+        opacity: isHoloEotech ? 0.68 : 0.35,
         depthTest: true,
         depthWrite: false,
+        toneMapped: false,
         side: THREE.DoubleSide,
       });
       ownedMaterials.push(dotMat, haloMat);
 
-      // Crisp 1-MOA glowing center dot
-      const dotGeo = new THREE.CircleGeometry(0.00105, 16);
+      // Crisp glowing center red dot (unlit, toneMapped: false so it stays bright against sky & dark rooms)
+      const dotGeo = new THREE.CircleGeometry(isHoloEotech ? 0.00105 : 0.00125, 16);
       const dotMesh = new THREE.Mesh(dotGeo, dotMat);
       dotMesh.renderOrder = 7;
       reticleGroup.add(dotMesh);
       ownedGeometries.push(dotGeo);
 
-      // Subtle holographic EOTech outer ring
-      const ringGeo = new THREE.RingGeometry(0.0046, 0.00525, 28);
-      const ringMesh = new THREE.Mesh(ringGeo, haloMat);
-      ringMesh.renderOrder = 6;
-      reticleGroup.add(ringMesh);
-      ownedGeometries.push(ringGeo);
+      if (isHoloEotech) {
+        // Holographic EOTech outer ring + 4 micro stadia ticks
+        const ringGeo = new THREE.RingGeometry(0.0046, 0.00525, 28);
+        const ringMesh = new THREE.Mesh(ringGeo, haloMat);
+        ringMesh.renderOrder = 6;
+        reticleGroup.add(ringMesh);
+        ownedGeometries.push(ringGeo);
 
-      // 4 micro cardinal stadia ticks on the outer holographic ring
-      const tickGeo = new THREE.PlaneGeometry(0.00055, 0.0017);
-      ownedGeometries.push(tickGeo);
-      const tickOffsets: [number, number, number][] = [
-        [0, 0.0056, 0],
-        [0, -0.0056, 0],
-        [0.0056, 0, Math.PI / 2],
-        [-0.0056, 0, Math.PI / 2],
-      ];
-      for (const [tx, ty, rotZ] of tickOffsets) {
-        const tick = new THREE.Mesh(tickGeo, haloMat);
-        tick.position.set(tx, ty, 0);
-        tick.rotation.z = rotZ;
-        tick.renderOrder = 6;
-        reticleGroup.add(tick);
+        const tickGeo = new THREE.PlaneGeometry(0.00055, 0.0017);
+        ownedGeometries.push(tickGeo);
+        const tickOffsets: [number, number, number][] = [
+          [0, 0.0056, 0],
+          [0, -0.0056, 0],
+          [0.0056, 0, Math.PI / 2],
+          [-0.0056, 0, Math.PI / 2],
+        ];
+        for (const [tx, ty, rotZ] of tickOffsets) {
+          const tick = new THREE.Mesh(tickGeo, haloMat);
+          tick.position.set(tx, ty, 0);
+          tick.rotation.z = rotZ;
+          tick.renderOrder = 6;
+          reticleGroup.add(tick);
+        }
+      } else {
+        // Subtle crisp optical glow halo around the single-pane reflex red dot
+        const glowGeo = new THREE.CircleGeometry(0.0022, 16);
+        const glowMesh = new THREE.Mesh(glowGeo, haloMat);
+        glowMesh.position.z = -0.0002;
+        glowMesh.renderOrder = 6;
+        reticleGroup.add(glowMesh);
+        ownedGeometries.push(glowGeo);
       }
 
       wrapper.add(reticleGroup);
     }
+  } else if (preservedReticleMeshes.length > 0) {
+    sockets.opticCenter = computeMeshesLocalCenter(preservedReticleMeshes);
   }
 
   return {
@@ -1176,6 +1114,38 @@ export function createFittedWeaponModelInstance(
       ownedGeometries.forEach((g) => g.dispose());
     },
   };
+}
+
+const opticModelCache = new Map<string, Promise<LoadedPropTemplate | null>>();
+
+/**
+ * Loads and caches a realistic 3D optic GLB from `/assets/models/optics/<opticId>.glb`
+ * when listed in manifest.json (`optics`). Ready for instant drop-in optic GLBs.
+ */
+export function loadOpticModelTemplate(opticId: string): Promise<LoadedPropTemplate | null> {
+  const existing = opticModelCache.get(opticId);
+  if (existing) return existing;
+
+  const promise = (async (): Promise<LoadedPropTemplate | null> => {
+    await loadAssetManifest();
+    if (!hasOpticModelAsset(opticId)) return null;
+    try {
+      const gltf = await gltfLoader.loadAsync(getOpticModelAssetUrl(opticId));
+      const root = gltf.scene;
+      root.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(root);
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      box.getSize(size);
+      box.getCenter(center);
+      return { slug: opticId, scene: root, size, center, minY: box.min.y };
+    } catch {
+      return null;
+    }
+  })();
+
+  opticModelCache.set(opticId, promise);
+  return promise;
 }
 
 const mapEnvCache = new Map<string, Promise<THREE.Group | null>>();

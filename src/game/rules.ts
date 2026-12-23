@@ -54,6 +54,19 @@ export function computeCustomShotDamage(
   return computeShotDamage(weapon, distanceMeters, isHeadshot, rangeMult);
 }
 
+/**
+ * Returns true only for true explosive rocket launchers (blastRadius > 0).
+ * Directed-energy weapons like sp_plasma_rifle fire pinpoint hitscan plasma bolts
+ * so hits reliably deal damage, headshots, hitmarkers, XP, and kill feed entries.
+ */
+export function isExplosiveLauncherWeapon(weapon: WeaponDef): boolean {
+  return weapon.weaponClass === 'Launcher' && (weapon.blastRadius ?? 0) > 0 && weapon.id !== 'sp_plasma_rifle';
+}
+
+export function isPlasmaWeapon(weapon: WeaponDef): boolean {
+  return weapon.id === 'sp_plasma_rifle';
+}
+
 export const KILLSTREAK_THRESHOLDS: Record<KillstreakId, number> = {
   uav: 3,
   counter_uav: 5,

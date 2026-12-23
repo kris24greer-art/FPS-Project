@@ -5,6 +5,7 @@ export interface AssetManifest {
   hdris: string[];
   models: string[];
   weaponModels: string[];
+  optics?: string[];
   mapEnvs?: string[];
 }
 
@@ -24,6 +25,7 @@ const audioSet = new Set<string>();
 const hdriSet = new Set<string>();
 const modelSet = new Set<string>();
 const weaponModelSet = new Set<string>();
+const opticModelSet = new Set<string>();
 const mapEnvSet = new Set<string>();
 
 let cachedManifest: AssetManifest = {
@@ -33,6 +35,7 @@ let cachedManifest: AssetManifest = {
   hdris: [],
   models: [],
   weaponModels: [],
+  optics: [],
   mapEnvs: [],
 };
 let manifestLoaded = false;
@@ -77,8 +80,9 @@ function applyManifestData(data: unknown): AssetManifest {
   const hdris = populateSet(hdriSet, obj.hdris);
   const models = populateSet(modelSet, obj.models);
   const weaponModels = populateSet(weaponModelSet, obj.weaponModels);
+  const optics = populateSet(opticModelSet, obj.optics);
   const mapEnvs = populateSet(mapEnvSet, obj.mapEnvs);
-  cachedManifest = { textures, maps, audio, hdris, models, weaponModels, mapEnvs };
+  cachedManifest = { textures, maps, audio, hdris, models, weaponModels, optics, mapEnvs };
   manifestLoaded = true;
   listeners.forEach((cb) => {
     try {
@@ -137,6 +141,8 @@ export function getAssetManifest(): AssetManifest {
     hdris: [...cachedManifest.hdris],
     models: [...cachedManifest.models],
     weaponModels: [...cachedManifest.weaponModels],
+    optics: [...(cachedManifest.optics ?? [])],
+    mapEnvs: [...(cachedManifest.mapEnvs ?? [])],
   };
 }
 
@@ -213,6 +219,15 @@ export function getModelAssetUrl(slug: string): string {
 
 export function getWeaponModelAssetUrl(weaponId: string): string {
   return `/assets/models/weapons/${weaponId}.glb`;
+}
+
+/** Synchronous check: returns true only when 3D optic GLB `<opticId>.glb` is listed in manifest.json. */
+export function hasOpticModelAsset(opticId: string): boolean {
+  return opticModelSet.has(opticId);
+}
+
+export function getOpticModelAssetUrl(opticId: string): string {
+  return `/assets/models/optics/${opticId}.glb`;
 }
 
 /** Synchronous check: returns true only when Blender 3D map GLB `<mapId>_env.glb` is listed in manifest.json. */

@@ -62,6 +62,8 @@ import {
   ActorOccupancy,
   clampBotTeamAllocation,
   computeCustomShotDamage,
+  isExplosiveLauncherWeapon,
+  isPlasmaWeapon,
   createInitialModeState,
   evaluateKillstreakUnlocks,
   hasLineOfSight,
@@ -2630,8 +2632,8 @@ export class VanguardFPSEngine {
     const eyeY = this.playerPos.y + (this.crouching ? 1.15 : 1.58);
     const origin: Vec3 = { x: this.playerPos.x, y: eyeY, z: this.playerPos.z };
 
-    // Launcher shoots physical explosive rocket
-    if (weapon.weaponClass === 'Launcher') {
+    // True explosive launchers shoot physical rockets; directed-energy plasma guns use pinpoint hitscan bolts
+    if (isExplosiveLauncherWeapon(weapon)) {
       const dir = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(this.playerPitch, this.playerYaw, 0, 'YXZ'));
       const mesh = new THREE.Mesh(
         new THREE.CylinderGeometry(0.06, 0.06, 0.42, 8),
@@ -2748,12 +2750,13 @@ export class VanguardFPSEngine {
         z: origin.z + dir.z * hitDist,
       };
 
-      // Spawn sleek tapered bullet tracer + subtle smoke trail
+      // Spawn sleek tapered bullet tracer (or high-energy cyan plasma bolt for Vanguard X-9 Plasma)
+      const isPlasma = isPlasmaWeapon(weapon);
       if (p === 0 || p % 2 === 0) {
         this.spawnTracer(
           { x: origin.x + dir.x * 0.7, y: origin.y - 0.08 + dir.y * 0.7, z: origin.z + dir.z * 0.7 },
           endPoint,
-          weapon.weaponClass === 'Sniper' ? 0xfff3c4 : 0xffdf8e,
+          isPlasma ? 0x38bdf8 : weapon.weaponClass === 'Sniper' ? 0xfff3c4 : 0xffdf8e,
           p === 0,
         );
       }
@@ -2775,7 +2778,7 @@ export class VanguardFPSEngine {
           this.spawnBulletDecal(endPoint, wallNormal);
         }
         if (p === 0 || p === 2) {
-          const puffColor = isMetalHit ? 0xdbe4ee : isWoodHit ? 0xc8a477 : hitMaterial === 'snow' ? 0xf1f5f9 : 0xd4cdc0;
+          const puffColor = isPlasma ? 0x7dd3fc : isMetalHit ? 0xdbe4ee : isWoodHit ? 0xc8a477 : hitMaterial === 'snow' ? 0xf1f5f9 : 0xd4cdc0;
           const puffEnd = isMetalHit ? 0.42 : isWoodHit ? 0.56 : 0.72;
           const puffOpacity = isMetalHit ? 0.3 : isWoodHit ? 0.42 : 0.54;
           this.spawnSmokePuff(
@@ -2795,12 +2798,16 @@ export class VanguardFPSEngine {
       }
 
       // Surface-matched impact burst particles
-      const sparkCount = hitBot || hitPeer ? 5 : isMetalHit ? 8 : isWoodHit ? 6 : 5;
+      const sparkCount = isPlasma ? 7 : hitBot || hitPeer ? 5 : isMetalHit ? 8 : isWoodHit ? 6 : 5;
       for (let s = 0; s < sparkCount; s++) {
         let sparkColor = 0xffd068;
         let speedMult = 1.0;
         let sparkScale = 0.9;
-        if (hitBot || hitPeer) {
+        if (isPlasma) {
+          sparkColor = hitBot || hitPeer ? (isHead ? 0xff4d4d : 0x38bdf8) : s % 2 === 0 ? 0x38bdf8 : 0xbae6fd;
+          speedMult = 1.25;
+          sparkScale = 1.2;
+        } else if (hitBot || hitPeer) {
           sparkColor = isHead ? 0xff4d4d : 0xffb347;
           sparkScale = 1.25;
         } else if (isMetalHit) {

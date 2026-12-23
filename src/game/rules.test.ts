@@ -10,6 +10,9 @@ import {
 import { MAP_BY_ID, MAP_REGISTRY, getMapLayout } from '../data/maps';
 import { CAMPAIGN_MISSIONS, computeCampaignStars } from '../data/campaign';
 import { CareerProfile, WeaponDef } from '../types/game';
+import fs from 'node:fs';
+import path from 'node:path';
+import * as THREE from 'three';
 import {
   KILLSTREAK_THRESHOLDS,
   MAX_FRIENDLY_BOTS,
@@ -23,6 +26,8 @@ import {
   createInitialModeState,
   evaluateKillstreakUnlocks,
   hasLineOfSight,
+  isExplosiveLauncherWeapon,
+  isPlasmaWeapon,
   rayHitActor,
   rayIntersectsBoxWithNormal,
   resolveCylinderCollisions,
@@ -69,7 +74,7 @@ import {
   isBuiltInOpticReticleMesh,
   setRealAssetsMaxAnisotropy,
 } from './realAssets';
-import { WEAPON_MODEL_OVERRIDES } from './viewmodel';
+import { WEAPON_MODEL_OVERRIDES, computeAutoWeaponOverride } from './viewmodel';
 
 test('Weapon Registry contains all curated unique GLB weapons across classes', () => {
   assert.equal(WEAPON_REGISTRY.length, 10);
@@ -778,7 +783,7 @@ test('Ironbox (Shipment) maintains exact 34m x 34m square layout with double-sta
   }
 });
 
-test('WEAPON_MODEL_OVERRIDES covers all 10 GLB weapons with normalized proportions, hand-grip offsets, and safe ADS eye relief', () => {
+test('WEAPON_MODEL_OVERRIDES covers all 10 GLB weapons with normalized proportions, hand-grip offsets, cheek-weld ADS, and balanced PBR materialGrade', () => {
   for (const w of WEAPON_REGISTRY) {
     const ov = WEAPON_MODEL_OVERRIDES[w.id];
     assert.ok(ov, `Missing WEAPON_MODEL_OVERRIDES entry for ${w.id}`);
@@ -787,13 +792,83 @@ test('WEAPON_MODEL_OVERRIDES covers all 10 GLB weapons with normalized proportio
       assert.ok(ov.targetLength <= 0.30, `Handgun ${w.id} should be pistol-scaled (<= 0.30m)`);
       assert.equal(ov.gripStyle, 'pistol');
     }
-    assert.ok(ov.adsOffset[2] <= -0.30, `${w.id} adsOffsetZ must keep rear stock clear of camera near plane`);
-    for (const vec of [ov.hipOffset, ov.hipRotation, ov.adsOffset, ov.adsRotation, ov.gripOffset, ov.leftHandOffset]) {
+    assert.ok(ov.adsOffset[2] <= -0.14 && ov.adsOffset[2] >= -0.60, `${w.id} adsOffsetZ (${ov.adsOffset[2]}) out of cheek-weld ADS range`);
+    assert.equal(typeof ov.hasForegrip, 'boolean', `${w.id} must explicitly declare hasForegrip`);
+    if (ov.materialGrade?.envMapIntensity !== undefined) {
+      assert.ok(
+        ov.materialGrade.envMapIntensity >= 0.85 && ov.materialGrade.envMapIntensity <= 1.15,
+        `${w.id} envMapIntensity (${ov.materialGrade.envMapIntensity}) must stay within [0.85, 1.15]`,
+      );
+    }
+    for (const vec of [
+      ov.hipOffset,
+      ov.hipRotation,
+      ov.adsOffset,
+      ov.adsRotation,
+      ov.rightHandOffset,
+      ov.gripOffset,
+      ov.leftHandOffset,
+    ]) {
       assert.equal(vec.length, 3);
       for (const n of vec) {
         assert.ok(Number.isFinite(n), `${w.id} override contains non-finite value`);
       }
     }
+  }
+});
+
+test('Plasma Gun (sp_plasma_rifle) routes through hitscan plasma bolt damage instead of wall-only explosive rockets', () => {
+  const plasma = WEAPON_BY_ID['sp_plasma_rifle'];
+  assert.ok(plasma, 'sp_plasma_rifle must exist in WEAPON_BY_ID');
+  assert.equal(isPlasmaWeapon(plasma), true);
+  assert.equal(isExplosiveLauncherWeapon(plasma), false, 'Plasma Gun must NOT use explosive wall-only rocket routing');
+
+  const bodyDmg = computeCustomShotDamage(plasma, 12, false, 1.0, false);
+  const headDmg = computeCustomShotDamage(plasma, 12, true, 1.0, false);
+  assert.equal(bodyDmg, 38, 'Plasma Gun must deal full 38 body damage at 12m');
+  assert.equal(headDmg, 57, 'Plasma Gun must deal full 57 headshot damage at 12m');
+
+  // Verify true explosive launchers with blastRadius > 0 still route as explosive
+  const mockRocket: WeaponDef = { ...plasma, id: 'rl_rpg7', blastRadius: 4.5 };
+  assert.equal(isExplosiveLauncherWeapon(mockRocket), true);
+});
+
+test('computeAutoWeaponOverride calibrates drop-in weapon GLBs with forward cheek-weld ADS and two-hand grip sockets', () => {
+  const rifleBox = new THREE.Box3(new THREE.Vector3(-0.04, -0.11, -0.34), new THREE.Vector3(0.04, 0.09, 0.34));
+  const rifleOv = computeAutoWeaponOverride('AR', rifleBox, {
+    rightHandIK: new THREE.Vector3(0, -0.08, 0.14),
+    leftHandIK: new THREE.Vector3(0, -0.02, -0.14),
+    sightRail: new THREE.Vector3(0, 0.08, 0.02),
+  }, true);
+  assert.equal(rifleOv.hasForegrip, true);
+  assert.equal(rifleOv.allowCheekWeldAds, true);
+  assert.ok(rifleOv.adsOffset[2] <= -0.16 && rifleOv.adsOffset[2] >= -0.36);
+  assert.equal(rifleOv.rightHandOffset.length, 3);
+  assert.equal(rifleOv.leftHandOffset.length, 3);
+
+  const pistolBox = new THREE.Box3(new THREE.Vector3(-0.02, -0.09, -0.12), new THREE.Vector3(0.02, 0.05, 0.12));
+  const pistolOv = computeAutoWeaponOverride('Handgun', pistolBox, {}, false);
+  assert.equal(pistolOv.gripStyle, 'pistol');
+  assert.equal(pistolOv.hasForegrip, false);
+  assert.ok(pistolOv.targetLength <= 0.30);
+});
+
+test('Asset manifest matches all live weapon GLBs on disk and every file stays well below Cloudflare 25 MiB cap', () => {
+  const manifestPath = path.resolve(process.cwd(), 'public/assets/manifest.json');
+  const weaponsDir = path.resolve(process.cwd(), 'public/assets/models/weapons');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as { weaponModels: string[]; optics?: string[] };
+  const diskGlbs = fs
+    .readdirSync(weaponsDir)
+    .filter((f) => f.endsWith('.glb'))
+    .map((f) => f.replace(/\.glb$/, ''))
+    .sort();
+  assert.deepEqual([...manifest.weaponModels].sort(), diskGlbs);
+  assert.ok(Array.isArray(manifest.optics), 'manifest.optics array should be present for drop-in optics');
+
+  const MAX_CF_BYTES = 25 * 1024 * 1024;
+  for (const id of diskGlbs) {
+    const stat = fs.statSync(path.join(weaponsDir, `${id}.glb`));
+    assert.ok(stat.size < MAX_CF_BYTES, `${id}.glb (${stat.size} bytes) exceeds Cloudflare 25 MiB static asset limit`);
   }
 });
 

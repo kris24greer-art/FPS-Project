@@ -6,8 +6,19 @@ import {
 } from '../assets/visualRegistry';
 import { CAMO_OPTIONS } from '../data/weapons';
 import { OperatorId, WeaponAttachments, WeaponDef } from '../types/game';
-import { applyCamoFinishToMaterial, createFittedWeaponModelInstance, loadWeaponModelTemplate } from './realAssets';
+import {
+  applyCamoFinishToMaterial,
+  createFittedWeaponModelInstance,
+  loadWeaponModelTemplate,
+  WeaponGlbSockets,
+  WeaponMaterialGrade,
+} from './realAssets';
 import { getSharedCombatTextures } from './textures';
+
+export interface WeaponHandRotation {
+  right?: [number, number, number];
+  left?: [number, number, number];
+}
 
 export interface WeaponModelOverride {
   /** Normalized physical weapon length along -Z in meters for authentic first-person scale. */
@@ -20,127 +31,191 @@ export interface WeaponModelOverride {
    * Calibrated ADS alignment [x, yTrim, z] in camera space:
    * - x: lateral alignment so rear/front sights or optic dot sit at exact screen x = 0
    * - yTrim: vertical fine trim added on top of exact opticCenter/sightYFrac alignment
-   * - z: eye-relief Z distance (negative, clear of camera near plane)
+   * - z: forward cheek-weld eye-relief Z distance (negative, clear of receiver & near plane)
    */
   adsOffset: [number, number, number];
   /** Subtle ADS rotation [rx, ry, rz] in radians to co-align rear & front sights along -Z. */
   adsRotation: [number, number, number];
   /** Vertical height fraction [minY..maxY] of iron sightline (used when weapon has no built-in opticCenter). */
   sightYFrac: number;
-  /** Per-weapon delta [dx, dy, dz] anchoring right hand flush onto the weapon's pistol grip socket. */
+  /** Per-weapon delta [dx, dy, dz] anchoring right hand flush onto the rear pistol grip socket. */
+  rightHandOffset: [number, number, number];
+  /** Alias for rightHandOffset kept for full compatibility with existing overrides & tooling. */
   gripOffset: [number, number, number];
-  /** Per-weapon delta [dx, dy, dz] anchoring left hand flush onto the handguard, pistol wrap, or carry handle. */
+  /** Per-weapon delta [dx, dy, dz] anchoring left hand onto front foregrip or underbarrel/handguard. */
   leftHandOffset: [number, number, number];
+  /** True when the weapon features a front vertical/angled foregrip or chainsaw handle; false cups underbarrel. */
+  hasForegrip: boolean;
+  /** Optional subtle wrist/hand Euler rotation trims [rx, ry, rz] for right and left hands. */
+  handRotation?: WeaponHandRotation;
   /** First-person ergonomic hand pose style. */
   gripStyle: 'rifle' | 'pistol' | 'chainsaw';
+  /** Allow cheek-weld ADS forward past the buttstock while clamping safely behind the rear receiver/sight. */
+  allowCheekWeldAds?: boolean;
+  /** Realistic UHD PBR tonal & reflection calibration (balanced envMapIntensity 0.85 - 1.15). */
+  materialGrade?: WeaponMaterialGrade;
 }
 
 /**
- * Calibrated per-weapon physical scale, hipfire framing, ADS centering/rotation,
- * and first-person hand-grip offsets for all 10 sculpted 3D GLB weapons.
- * Drop-in ready for any future swapped .glb by weapon ID.
+ * Calibrated per-weapon physical scale, hipfire framing, forward cheek-weld ADS centering,
+ * conditional foregrip/underbarrel two-hand grip offsets, and UHD PBR material grades
+ * for all 10 live sculpted 3D GLB weapons.
  */
 export const WEAPON_MODEL_OVERRIDES: Record<string, WeaponModelOverride> = {
   ar_vx4: {
     targetLength: 0.72,
     hipOffset: [0.168, -0.156, -0.41],
     hipRotation: [0.0, 0.02, 0.0],
-    // Coaxial EOTech + G33 magnifier cleared to transparent glass; opticCenter locks red dot dead-center (0,0)
-    adsOffset: [0.0, 0.0, -0.35],
+    // Crystal-clear EOTech + G33 magnifier; cheek-weld forward for wide unobstructed sight window
+    adsOffset: [0.0, 0.0, -0.255],
     adsRotation: [0.0, 0.0, 0.0],
     sightYFrac: 0.915,
-    gripOffset: [-0.002, 0.01, -0.014],
-    leftHandOffset: [0.004, -0.008, 0.012],
+    rightHandOffset: [-0.002, 0.012, -0.014],
+    gripOffset: [-0.002, 0.012, -0.014],
+    leftHandOffset: [0.004, -0.024, 0.018],
+    hasForegrip: true,
+    handRotation: { right: [0.0, 0.0, 0.0], left: [0.16, 0.08, -0.24] },
     gripStyle: 'rifle',
+    allowCheekWeldAds: true,
+    materialGrade: { minRoughness: 0.38, envMapIntensity: 0.96 },
   },
   ar_an94: {
     targetLength: 0.72,
-    hipOffset: [0.168, -0.154, -0.42],
+    hipOffset: [0.168, -0.154, -0.41],
     hipRotation: [0.0, 0.02, 0.0],
-    adsOffset: [0.007, -0.003, -0.39],
+    // Pull ADS forward past the long stock so iron sights frame large, crisp, and centered at (0,0)
+    adsOffset: [0.005, 0.002, -0.215],
     adsRotation: [-0.008, 0.0, 0.0],
     sightYFrac: 0.962,
-    gripOffset: [-0.002, 0.01, -0.012],
-    leftHandOffset: [0.004, -0.008, 0.01],
+    rightHandOffset: [-0.002, 0.012, -0.014],
+    gripOffset: [-0.002, 0.012, -0.014],
+    leftHandOffset: [0.004, -0.014, 0.012],
+    hasForegrip: false,
+    handRotation: { right: [0.0, 0.0, 0.0], left: [0.04, 0.06, 0.0] },
     gripStyle: 'rifle',
+    allowCheekWeldAds: true,
+    // Deep Russian parkerized steel & dark matte composite polymer (fixes washed-out white daylight glare)
+    materialGrade: { tintHex: 0x565d66, minRoughness: 0.46, maxMetalness: 0.62, envMapIntensity: 0.9 },
   },
   ar_scarab_h: {
     targetLength: 0.73,
-    hipOffset: [0.17, -0.16, -0.42],
+    hipOffset: [0.17, -0.16, -0.41],
     hipRotation: [0.0, 0.02, 0.0],
-    adsOffset: [-0.003, -0.002, -0.40],
-    adsRotation: [-0.012, 0.0, 0.0],
+    // Pull ADS forward past the stock so hooded front sight sits prominent & centered inside rear sight
+    adsOffset: [-0.002, 0.002, -0.225],
+    adsRotation: [-0.01, 0.0, 0.0],
     sightYFrac: 0.942,
-    gripOffset: [-0.002, 0.012, -0.012],
-    leftHandOffset: [0.004, -0.006, 0.012],
+    rightHandOffset: [-0.002, 0.014, -0.014],
+    gripOffset: [-0.002, 0.014, -0.014],
+    leftHandOffset: [0.004, -0.014, 0.014],
+    hasForegrip: false,
+    handRotation: { right: [0.0, 0.0, 0.0], left: [0.04, 0.06, 0.0] },
     gripStyle: 'rifle',
+    allowCheekWeldAds: true,
+    // Authentic matte Coyote/FDE anodized tone (fixes blown-out pale cream/white stock in sunlight)
+    materialGrade: { tintHex: 0x8b7c65, minRoughness: 0.48, maxMetalness: 0.52, envMapIntensity: 0.9 },
   },
   smg_vector_k: {
     targetLength: 0.56,
     hipOffset: [0.156, -0.15, -0.37],
     hipRotation: [0.0, 0.024, 0.0],
-    adsOffset: [0.005, -0.010, -0.34],
-    adsRotation: [0.0, 0.016, 0.0],
+    // Move ADS closer & vertically aligned so front post sits crisp and dead-center inside rear sight
+    adsOffset: [0.004, -0.009, -0.225],
+    adsRotation: [0.0, 0.014, 0.0],
     sightYFrac: 0.935,
-    gripOffset: [-0.002, 0.006, -0.012],
-    leftHandOffset: [0.005, -0.002, 0.014],
+    rightHandOffset: [-0.002, 0.008, -0.014],
+    gripOffset: [-0.002, 0.008, -0.014],
+    leftHandOffset: [0.005, -0.008, 0.016],
+    hasForegrip: false,
+    handRotation: { right: [0.0, 0.0, 0.0], left: [0.04, 0.08, 0.0] },
     gripStyle: 'rifle',
+    allowCheekWeldAds: true,
+    materialGrade: { minRoughness: 0.42, envMapIntensity: 0.96 },
   },
   smg_ump45: {
     targetLength: 0.58,
     hipOffset: [0.158, -0.154, -0.38],
     hipRotation: [0.0, 0.024, 0.0],
-    adsOffset: [-0.002, 0.002, -0.36],
+    // Pull ADS forward past the flat black rectangular buttplate so rear aperture cleanly frames front post at (0,0)
+    adsOffset: [-0.002, -0.008, -0.165],
     adsRotation: [-0.006, 0.0, 0.0],
     sightYFrac: 0.932,
-    gripOffset: [-0.002, 0.01, -0.01],
-    leftHandOffset: [0.005, -0.006, 0.014],
+    rightHandOffset: [-0.002, 0.012, -0.012],
+    gripOffset: [-0.002, 0.012, -0.012],
+    leftHandOffset: [0.005, -0.012, 0.016],
+    hasForegrip: false,
+    handRotation: { right: [0.0, 0.0, 0.0], left: [0.04, 0.06, 0.0] },
     gripStyle: 'rifle',
+    allowCheekWeldAds: true,
+    materialGrade: { minRoughness: 0.44, envMapIntensity: 0.95 },
   },
   smg_p90_pdw: {
     targetLength: 0.52,
     hipOffset: [0.152, -0.146, -0.36],
     hipRotation: [0.0, 0.024, 0.0],
-    // Preserved built-in Red_dot_Accs1_0 mesh drives exact opticCenter dead-center (0,0)
-    adsOffset: [0.0, 0.0, -0.32],
+    // Crystal-clear circular Glass3_glass_0 window + luminous red dot locked dead-center (0,0)
+    adsOffset: [0.0, 0.0, -0.245],
     adsRotation: [0.0, 0.0, 0.0],
     sightYFrac: 0.938,
-    gripOffset: [-0.002, 0.016, -0.006],
-    leftHandOffset: [0.006, 0.008, 0.014],
+    rightHandOffset: [-0.002, 0.016, -0.008],
+    gripOffset: [-0.002, 0.016, -0.008],
+    leftHandOffset: [0.006, 0.006, 0.014],
+    hasForegrip: false,
+    handRotation: { right: [0.0, 0.0, 0.0], left: [0.02, 0.08, 0.0] },
     gripStyle: 'rifle',
+    allowCheekWeldAds: true,
+    materialGrade: { minRoughness: 0.44, envMapIntensity: 0.96 },
   },
   smg_mp40: {
     targetLength: 0.60,
     hipOffset: [0.16, -0.146, -0.39],
     hipRotation: [0.0, 0.024, 0.0],
-    adsOffset: [-0.002, -0.002, -0.43],
-    adsRotation: [-0.014, 0.0, 0.0],
+    // Push ADS forward past the hollow folding wire-loop stock for wide, unobstructed sight clarity
+    adsOffset: [-0.002, 0.004, -0.185],
+    adsRotation: [-0.012, 0.0, 0.0],
     sightYFrac: 0.945,
-    gripOffset: [-0.002, 0.01, -0.014],
-    leftHandOffset: [0.004, -0.004, 0.012],
+    rightHandOffset: [-0.002, 0.012, -0.014],
+    gripOffset: [-0.002, 0.012, -0.014],
+    leftHandOffset: [0.004, -0.008, 0.012],
+    hasForegrip: false,
+    handRotation: { right: [0.0, 0.0, 0.0], left: [0.04, 0.06, 0.0] },
     gripStyle: 'rifle',
+    allowCheekWeldAds: true,
+    materialGrade: { minRoughness: 0.36, envMapIntensity: 1.0 },
   },
   hg_jw3_combat: {
     targetLength: 0.24,
     hipOffset: [0.135, -0.125, -0.32],
     hipRotation: [0.02, 0.032, 0.0],
-    adsOffset: [0.001, 0.0, -0.33],
-    adsRotation: [0.004, 0.0, 0.0],
+    // Closer eye relief widens visual separation between rear notch and centered front post at (0,0)
+    adsOffset: [0.001, -0.0065, -0.275],
+    adsRotation: [0.007, 0.0, 0.0],
     sightYFrac: 0.965,
+    rightHandOffset: [-0.005, 0.022, -0.02],
     gripOffset: [-0.005, 0.022, -0.02],
     leftHandOffset: [-0.008, 0.016, -0.022],
+    hasForegrip: false,
+    handRotation: { right: [0.0, 0.0, 0.0], left: [0.0, 0.04, 0.0] },
     gripStyle: 'pistol',
+    allowCheekWeldAds: false,
+    materialGrade: { minRoughness: 0.34, envMapIntensity: 1.02 },
   },
   sp_plasma_rifle: {
     targetLength: 0.32,
     hipOffset: [0.145, -0.132, -0.34],
     hipRotation: [0.02, 0.032, 0.0],
-    adsOffset: [0.002, 0.001, -0.35],
-    adsRotation: [-0.012, 0.0, 0.0],
+    // Centered shooting-axis sight picture + tight two-hand grip (zero floating)
+    adsOffset: [0.002, 0.001, -0.305],
+    adsRotation: [-0.01, 0.0, 0.0],
     sightYFrac: 0.962,
-    gripOffset: [-0.005, 0.018, -0.02],
-    leftHandOffset: [0.004, -0.014, 0.084],
+    rightHandOffset: [-0.004, 0.022, -0.022],
+    gripOffset: [-0.004, 0.022, -0.022],
+    leftHandOffset: [0.006, -0.024, 0.072],
+    hasForegrip: false,
+    handRotation: { right: [0.0, 0.0, 0.0], left: [0.06, 0.08, 0.06] },
     gripStyle: 'pistol',
+    allowCheekWeldAds: false,
+    materialGrade: { minRoughness: 0.36, envMapIntensity: 1.04 },
   },
   lmg_m134: {
     targetLength: 0.80,
@@ -150,11 +225,59 @@ export const WEAPON_MODEL_OVERRIDES: Record<string, WeaponModelOverride> = {
     adsOffset: [0.115, -0.105, -0.42],
     adsRotation: [0.025, 0.02, -0.02],
     sightYFrac: 0.74,
+    rightHandOffset: [-0.008, 0.02, -0.022],
     gripOffset: [-0.008, 0.02, -0.022],
     leftHandOffset: [-0.002, -0.036, -0.025],
+    hasForegrip: true,
+    handRotation: { right: [0.0, 0.0, 0.0], left: [0.14, 0.16, 0.48] },
     gripStyle: 'chainsaw',
+    allowCheekWeldAds: false,
+    materialGrade: { minRoughness: 0.36, envMapIntensity: 1.04 },
   },
 };
+
+/**
+ * Unified first-pass auto-calibration pipeline for any newly added weapon .glb
+ * without a manual WEAPON_MODEL_OVERRIDES entry.
+ */
+export function computeAutoWeaponOverride(
+  weaponClass: WeaponDef['weaponClass'],
+  glbBox?: THREE.Box3,
+  sockets?: WeaponGlbSockets,
+  hasForegrip = false,
+): WeaponModelOverride {
+  const isPistol = weaponClass === 'Handgun';
+  const isSniper = weaponClass === 'Sniper';
+  const isSmg = weaponClass === 'SMG';
+  const targetLength = isPistol ? 0.25 : isSniper ? 0.84 : isSmg ? 0.56 : 0.72;
+  const maxZ = glbBox && Number.isFinite(glbBox.max.z) ? glbBox.max.z : targetLength * 0.42;
+  const railZ = sockets?.sightRail?.z ?? 0;
+  // Auto-compute forward cheek-weld ADS Z safely ahead of the buttstock yet behind the rear sight
+  const autoAdsZ = isPistol ? -0.28 : -Math.max(0.18, Math.min(maxZ + 0.04, Math.abs(railZ) + 0.19));
+  const rightHandOffset: [number, number, number] = isPistol ? [-0.005, 0.02, -0.02] : [-0.002, 0.012, -0.014];
+  const leftHandOffset: [number, number, number] = isPistol
+    ? [-0.008, 0.016, -0.022]
+    : hasForegrip
+    ? [0.004, -0.024, 0.016]
+    : [0.004, -0.012, 0.014];
+
+  return {
+    targetLength,
+    hipOffset: isPistol ? [0.138, -0.128, -0.32] : isSmg ? [0.156, -0.15, -0.37] : [0.168, -0.156, -0.41],
+    hipRotation: isPistol ? [0.02, 0.032, 0.0] : [0.0, 0.022, 0.0],
+    adsOffset: [0.0, 0.002, Number(autoAdsZ.toFixed(3))],
+    adsRotation: [-0.006, 0.0, 0.0],
+    sightYFrac: isPistol ? 0.962 : 0.94,
+    rightHandOffset,
+    gripOffset: [...rightHandOffset],
+    leftHandOffset,
+    hasForegrip,
+    handRotation: hasForegrip ? { left: [0.14, 0.08, -0.22] } : undefined,
+    gripStyle: isPistol ? 'pistol' : 'rifle',
+    allowCheekWeldAds: !isPistol,
+    materialGrade: { minRoughness: 0.4, envMapIntensity: 0.98 },
+  };
+}
 
 export interface BuiltWeaponModel {
   root: THREE.Group;
@@ -1479,80 +1602,82 @@ export function buildWeaponViewmodel(
     leftSupport: THREE.Vector3,
     handguardHalfWidth: number,
     gripStyle: 'rifle' | 'pistol' | 'chainsaw' = isPistol ? 'pistol' : 'rifle',
+    hasForegrip = false,
+    handRotation?: WeaponHandRotation,
   ): THREE.Group => {
     const isPistolPose = gripStyle === 'pistol';
     const isChainsawPose = gripStyle === 'chainsaw';
-    const opPalettes: Record<string, { sleeve: string; cuff: string; glove: string; knuckle: string; accent: string }> = {
-      spector_recon: { sleeve: '#384635', cuff: '#232c21', glove: '#1a201c', knuckle: '#3a4a38', accent: '#8ca478' },
-      vanguard_breacher: { sleeve: '#6e583f', cuff: '#4a3a28', glove: '#231e19', knuckle: '#5c4b37', accent: '#c98a2c' },
-      ironclad_heavy: { sleeve: '#58554c', cuff: '#3b3933', glove: '#1f2022', knuckle: '#6b6559', accent: '#c8b58a' },
-      shadow_infiltrator: { sleeve: '#1e242c', cuff: '#13171d', glove: '#111419', knuckle: '#2c3540', accent: '#7d8a96' },
-      stitch_medic: { sleeve: '#3a2224', cuff: '#261517', glove: '#19171a', knuckle: '#5c262a', accent: '#b83a2d' },
+    // Darker, gritty matte tactical combat-shirt & glove palettes (zero plastic tan/orange glare)
+    const opPalettes: Record<string, { sleeve: string; cuff: string; glove: string; knuckle: string }> = {
+      spector_recon: { sleeve: '#252d24', cuff: '#181e17', glove: '#15181a', knuckle: '#283028' },
+      vanguard_breacher: { sleeve: '#383026', cuff: '#26201a', glove: '#171615', knuckle: '#332d25' },
+      ironclad_heavy: { sleeve: '#31302c', cuff: '#22211e', glove: '#161719', knuckle: '#32312d' },
+      shadow_infiltrator: { sleeve: '#181c22', cuff: '#101318', glove: '#101216', knuckle: '#232931' },
+      stitch_medic: { sleeve: '#2a1f20', cuff: '#1c1415', glove: '#151417', knuckle: '#302325' },
     };
     const opPal = opPalettes[options.operatorId ?? 'spector_recon'] ?? opPalettes.spector_recon;
 
     const sleeveMat = trackMat(
       new THREE.MeshStandardMaterial({
         color: new THREE.Color(opPal.sleeve),
+        normalMap: sharedTex.polymerNormal,
+        normalScale: new THREE.Vector2(0.55, 0.55),
         bumpMap: sharedTex.polymerBump,
-        bumpScale: 0.009,
-        roughness: 0.9,
-        metalness: 0.06,
+        bumpScale: 0.012,
+        roughnessMap: sharedTex.polymerRough,
+        roughness: 0.94,
+        metalness: 0.03,
+        envMapIntensity: 0.72,
       }),
     );
     const cuffMat = trackMat(
       new THREE.MeshStandardMaterial({
         color: new THREE.Color(opPal.cuff),
+        normalMap: sharedTex.polymerNormal,
+        normalScale: new THREE.Vector2(0.45, 0.45),
         bumpMap: sharedTex.polymerBump,
-        bumpScale: 0.007,
-        roughness: 0.88,
-        metalness: 0.08,
+        bumpScale: 0.01,
+        roughnessMap: sharedTex.polymerRough,
+        roughness: 0.92,
+        metalness: 0.04,
+        envMapIntensity: 0.7,
       }),
     );
     const skinMat = trackMat(
       new THREE.MeshStandardMaterial({
-        color: new THREE.Color('#c89674'),
-        roughness: 0.72,
+        color: new THREE.Color('#9c745a'),
+        roughness: 0.82,
         metalness: 0.02,
+        envMapIntensity: 0.65,
       }),
     );
     const gloveMat = trackMat(
       new THREE.MeshStandardMaterial({
         color: new THREE.Color(opPal.glove),
+        normalMap: sharedTex.polymerNormal,
+        normalScale: new THREE.Vector2(0.42, 0.42),
         bumpMap: sharedTex.polymerBump,
-        bumpScale: 0.006,
-        roughness: 0.84,
-        metalness: 0.08,
+        bumpScale: 0.008,
+        roughnessMap: sharedTex.polymerRough,
+        roughness: 0.88,
+        metalness: 0.05,
+        envMapIntensity: 0.75,
       }),
     );
     const palmPadMat = trackMat(
       new THREE.MeshStandardMaterial({
-        color: new THREE.Color('#2c313a'),
-        roughness: 0.92,
-        metalness: 0.05,
+        color: new THREE.Color('#22262c'),
+        roughness: 0.95,
+        metalness: 0.03,
+        envMapIntensity: 0.65,
       }),
     );
     const knuckleMat = trackMat(
       new THREE.MeshStandardMaterial({
         color: new THREE.Color(opPal.knuckle),
-        roughness: 0.42,
-        metalness: 0.38,
-      }),
-    );
-    const watchBandMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: new THREE.Color('#16191e'),
-        roughness: 0.88,
-        metalness: 0.1,
-      }),
-    );
-    const watchDialMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: new THREE.Color('#121820'),
-        emissive: new THREE.Color(opPal.accent),
-        emissiveIntensity: 0.85,
-        roughness: 0.25,
-        metalness: 0.65,
+        roughness: 0.56,
+        metalness: 0.18,
+        envMapIntensity: 0.8,
       }),
     );
 
@@ -1560,7 +1685,7 @@ export function buildWeaponViewmodel(
     armsGroup.name = '__operator_arms__';
     const yAxis = new THREE.Vector3(0, 1, 0);
 
-    // Anatomically contoured forearm: glove wrist cuff -> exposed wrist skin (+ watch on left) -> rolled sleeve cuff -> muscular forearm
+    // Clean, clip-free anatomical tactical forearm: matte glove cuff -> snug wrist -> textured ripstop combat sleeve
     const buildAnatomicalForearm = (
       wrist: THREE.Vector3,
       elbow: THREE.Vector3,
@@ -1576,7 +1701,7 @@ export function buildWeaponViewmodel(
         rStart: number,
         rEnd: number,
         mat: THREE.Material,
-        scaleX = 1.12,
+        scaleX = 1.1,
         scaleZ = 0.88,
       ) => {
         const segLen = Math.max(0.008, (t1 - t0) * totalLen);
@@ -1591,58 +1716,23 @@ export function buildWeaponViewmodel(
         armsGroup.add(mesh);
       };
 
-      // 1. Glove velcro wrist strap
-      addSegment(0.0, 0.08, 0.032, 0.034, gloveMat, 1.14, 0.88);
-      // 2. Exposed human forearm wrist skin
-      addSegment(0.07, 0.22, 0.031, 0.035, skinMat, 1.12, 0.86);
+      // 1. Snug tactical glove wrist closure (zero protruding watch/bezel clipping)
+      addSegment(0.0, 0.11, 0.03, 0.032, gloveMat, 1.1, 0.86);
+      // 2. Narrow transition wrist band
+      addSegment(0.10, 0.17, 0.029, 0.032, skinMat, 1.08, 0.85);
+      // 3. Fitted tactical combat-shirt sleeve cuff
+      addSegment(0.16, 0.27, 0.036, 0.039, cuffMat, 1.12, 0.9);
+      // 4. Lower contoured ripstop sleeve with fabric fold taper
+      addSegment(0.26, 0.64, 0.038, 0.048, sleeveMat, 1.12, 0.9);
+      // 5. Upper forearm sleeve toward elbow
+      addSegment(0.62, 1.0, 0.048, 0.055, sleeveMat, 1.1, 0.92);
 
-      // 3. Tactical wristwatch on left operator wrist
-      if (isLeft) {
-        const watchPos = new THREE.Vector3().lerpVectors(wrist, elbow, 0.13);
-        const watchPivot = new THREE.Group();
-        watchPivot.position.copy(watchPos);
-        watchPivot.quaternion.copy(quat);
-
-        const strap = new THREE.Mesh(
-          trackGeo(new THREE.CylinderGeometry(0.036, 0.035, 0.022, 16)),
-          watchBandMat,
-        );
-        strap.scale.set(1.13, 1, 0.89);
-        watchPivot.add(strap);
-
-        const bezel = new THREE.Mesh(
-          trackGeo(new THREE.CylinderGeometry(0.017, 0.018, 0.008, 16)),
-          knuckleMat,
-        );
-        bezel.position.set(0.032, 0, -0.014);
-        bezel.rotation.z = -Math.PI / 2;
-        bezel.rotation.x = 0.35;
-        watchPivot.add(bezel);
-
-        const dial = new THREE.Mesh(
-          trackGeo(new THREE.CylinderGeometry(0.013, 0.013, 0.009, 16)),
-          watchDialMat,
-        );
-        dial.position.copy(bezel.position);
-        dial.rotation.copy(bezel.rotation);
-        watchPivot.add(dial);
-
-        armsGroup.add(watchPivot);
-      }
-
-      // 4. Rolled tactical combat-shirt sleeve cuff
-      addSegment(0.20, 0.29, 0.043, 0.045, cuffMat, 1.15, 0.92);
-      // 5. Lower muscular forearm sleeve (tapers up)
-      addSegment(0.28, 0.65, 0.041, 0.052, sleeveMat, 1.14, 0.92);
-      // 6. Upper forearm toward elbow
-      addSegment(0.63, 1.0, 0.052, 0.058, sleeveMat, 1.12, 0.94);
-
-      // 7. Seamless wrist joint + elbow joint + upper-arm bicep extending cleanly into shoulder
-      const wristCap = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.035, 12, 10)), gloveMat);
+      // 6. Seamless wrist + elbow + upper-arm transition
+      const wristCap = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.031, 12, 10)), gloveMat);
       wristCap.position.copy(wrist);
       armsGroup.add(wristCap);
 
-      const elbowCap = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.062, 14, 12)), sleeveMat);
+      const elbowCap = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.056, 14, 12)), sleeveMat);
       elbowCap.position.copy(elbow);
       armsGroup.add(elbowCap);
 
@@ -1651,12 +1741,12 @@ export function buildWeaponViewmodel(
       const upperLen = upperDir.length();
       const upperQuat = new THREE.Quaternion().setFromUnitVectors(yAxis, upperDir.clone().normalize());
       const upperArm = new THREE.Mesh(
-        trackGeo(new THREE.CylinderGeometry(0.068, 0.058, upperLen, 16)),
+        trackGeo(new THREE.CylinderGeometry(0.064, 0.055, upperLen, 16)),
         sleeveMat,
       );
       upperArm.position.copy(new THREE.Vector3().lerpVectors(elbow, shoulder, 0.5));
       upperArm.quaternion.copy(upperQuat);
-      upperArm.scale.set(1.12, 1, 0.94);
+      upperArm.scale.set(1.1, 1, 0.92);
       armsGroup.add(upperArm);
     };
 
@@ -1696,47 +1786,39 @@ export function buildWeaponViewmodel(
       parent.add(fRoot);
     };
 
-    // --- RIGHT TRIGGER HAND & FOREARM (tightly anchored to grip socket, zero floating gap) ---
+    // --- RIGHT TRIGGER HAND & FOREARM (snug rear pistol grip, zero protruding blocks) ---
     const rHand = new THREE.Group();
     rHand.position.copy(rightGrip);
+    if (handRotation?.right) {
+      rHand.rotation.set(...handRotation.right);
+    }
 
-    // Contoured palm wrapping directly around right side of pistol grip
     const rPalm = new THREE.Mesh(
-      trackGeo(createBeveledExtrude(0.048, 0.058, 0.064, 0.009)),
+      trackGeo(createBeveledExtrude(0.044, 0.054, 0.058, 0.008)),
       gloveMat,
     );
-    rPalm.position.set(0.005, -0.004, 0.005);
+    rPalm.position.set(0.004, -0.004, 0.004);
     rPalm.rotation.set(0.2, -0.08, -0.05);
     rHand.add(rPalm);
 
-    // Carbon-fiber knuckle armor + 4 knuckle domes
-    const rKnuckleBar = new THREE.Mesh(
-      trackGeo(createBeveledExtrude(0.015, 0.048, 0.02, 0.004)),
-      knuckleMat,
-    );
-    rKnuckleBar.position.set(0.028, -0.002, -0.009);
-    rKnuckleBar.rotation.x = 0.2;
-    rHand.add(rKnuckleBar);
-
+    // Flush low-profile molded knuckle domes (no boxy floating wrist/knuckle cubes)
     for (let i = 0; i < 4; i++) {
-      const dome = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.007, 8, 8)), knuckleMat);
-      dome.position.set(0.031, 0.013 - i * 0.0135, -0.011 + i * 0.002);
+      const dome = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.0062, 8, 8)), knuckleMat);
+      dome.position.set(0.024, 0.012 - i * 0.0125, -0.01 + i * 0.002);
       rHand.add(dome);
     }
 
-    // Extended trigger finger (index) reaching forward toward trigger guard
-    addFinger(rHand, new THREE.Vector3(0.02, 0.014, -0.016), 0.026, 0.02, 0.0074, [Math.PI * 0.54, 0, 0.16], -0.45);
-    // 3 articulated grip fingers (middle, ring, pinky) curled snugly around front of grip
-    addFinger(rHand, new THREE.Vector3(0.018, 0.0, -0.018), 0.025, 0.02, 0.0074, [Math.PI * 0.5, 0.52, 0.35], 1.15);
-    addFinger(rHand, new THREE.Vector3(0.017, -0.014, -0.015), 0.023, 0.019, 0.007, [Math.PI * 0.5, 0.56, 0.38], 1.2);
-    addFinger(rHand, new THREE.Vector3(0.015, -0.027, -0.011), 0.019, 0.015, 0.0065, [Math.PI * 0.5, 0.60, 0.42], 1.22);
-
-    // Right thumb curving over the backstrap onto the left side of the grip
-    addFinger(rHand, new THREE.Vector3(-0.01, 0.013, 0.018), 0.023, 0.018, 0.0082, [0.95, -0.55, -0.62], 0.42);
+    // Trigger finger (index) resting near trigger guard + 3 grip fingers curled around pistol grip
+    addFinger(rHand, new THREE.Vector3(0.018, 0.013, -0.015), 0.025, 0.019, 0.007, [Math.PI * 0.54, 0, 0.16], -0.45);
+    addFinger(rHand, new THREE.Vector3(0.016, 0.0, -0.017), 0.024, 0.019, 0.007, [Math.PI * 0.5, 0.52, 0.35], 1.15);
+    addFinger(rHand, new THREE.Vector3(0.015, -0.013, -0.014), 0.022, 0.018, 0.0066, [Math.PI * 0.5, 0.56, 0.38], 1.2);
+    addFinger(rHand, new THREE.Vector3(0.013, -0.025, -0.01), 0.018, 0.014, 0.0062, [Math.PI * 0.5, 0.6, 0.42], 1.22);
+    // Thumb wrapping over backstrap
+    addFinger(rHand, new THREE.Vector3(-0.009, 0.012, 0.017), 0.022, 0.017, 0.0078, [0.95, -0.55, -0.62], 0.42);
 
     armsGroup.add(rHand);
 
-    const rWrist = rightGrip.clone().add(new THREE.Vector3(0.014, -0.022, 0.032));
+    const rWrist = rightGrip.clone().add(new THREE.Vector3(0.012, -0.02, 0.03));
     const rElbow = rightGrip.clone().add(
       isPistolPose
         ? new THREE.Vector3(0.115, -0.155, 0.21)
@@ -1746,76 +1828,81 @@ export function buildWeaponViewmodel(
     );
     buildAnatomicalForearm(rWrist, rElbow, false);
 
-    // --- LEFT SUPPORT HAND & FOREARM ---
+    // --- LEFT SUPPORT HAND & FOREARM (conditional: front foregrip wrap vs underbarrel cup vs pistol wrap) ---
     const lHand = new THREE.Group();
     lHand.position.copy(leftSupport);
-    if (isChainsawPose) {
-      // Overhand side-angled chainsaw grip on top carry bar (keeps forearm low-left, never blocking center)
+    if (handRotation?.left) {
+      lHand.rotation.set(...handRotation.left);
+    } else if (isChainsawPose) {
       lHand.rotation.set(0.14, 0.16, 0.48);
     }
 
     const lPalm = new THREE.Mesh(
-      trackGeo(createBeveledExtrude(0.056, 0.042, 0.068, 0.009)),
+      trackGeo(createBeveledExtrude(0.05, 0.038, 0.062, 0.008)),
       gloveMat,
     );
-    lPalm.position.set(-0.004, -0.009, 0.004);
-    lPalm.rotation.set(0.08, 0.14, isPistolPose ? 0.12 : -0.22);
+    lPalm.position.set(-0.004, -0.008, 0.004);
+    lPalm.rotation.set(0.08, 0.12, isPistolPose ? 0.12 : hasForegrip ? -0.42 : -0.18);
     lHand.add(lPalm);
 
-    // Palm suede grip pad
+    // Suede grip palm pad
     const lPad = new THREE.Mesh(
-      trackGeo(createBeveledExtrude(0.048, 0.013, 0.052, 0.005)),
+      trackGeo(createBeveledExtrude(0.044, 0.012, 0.048, 0.004)),
       palmPadMat,
     );
-    lPad.position.set(0.0, 0.006, 0.002);
-    lPad.rotation.set(0.06, 0.12, isPistolPose ? 0.1 : -0.18);
+    lPad.position.set(0.0, 0.005, 0.002);
+    lPad.rotation.set(0.06, 0.1, isPistolPose ? 0.1 : hasForegrip ? -0.38 : -0.16);
     lHand.add(lPad);
 
-    // Outer knuckle guard on left hand
-    const lKnuckles = new THREE.Mesh(
-      trackGeo(createBeveledExtrude(0.015, 0.022, 0.052, 0.005)),
-      knuckleMat,
-    );
-    lKnuckles.position.set(-0.028, -0.015, -0.002);
-    lKnuckles.rotation.z = -0.22;
-    lHand.add(lKnuckles);
-
-    if (!isPistolPose) {
-      // C-clamp thumb wrapping cleanly up the left side of the handguard or carry bar
-      addFinger(
-        lHand,
-        new THREE.Vector3(-Math.min(0.026, handguardHalfWidth * 0.68), 0.008, 0.014),
-        0.026,
-        0.02,
-        0.0084,
-        [-0.92, 0.18, -0.35],
-        -0.55,
-      );
-      // 4 articulated support fingers curling underneath and up the right side of the handguard
+    if (isPistolPose) {
+      // Two-handed pistol/plasma support wrap cradling the right grip
       for (let i = 0; i < 4; i++) {
-        const zOff = -0.022 + i * 0.0145;
-        const fLen = i === 3 ? 0.02 : 0.025;
         addFinger(
           lHand,
-          new THREE.Vector3(0.016, -0.009, zOff),
-          fLen,
-          fLen * 0.82,
-          i === 3 ? 0.0065 : 0.0073,
-          [0, 0, Math.PI * 0.64],
-          -0.85,
+          new THREE.Vector3(0.006, 0.008 - i * 0.012, -0.017),
+          0.021,
+          0.017,
+          0.0065,
+          [Math.PI * 0.48, -0.45, -0.32],
+          -1.05,
+        );
+      }
+    } else if (hasForegrip && !isChainsawPose) {
+      // Vertical / angled front foregrip wrap (curled snugly around front grip post)
+      addFinger(lHand, new THREE.Vector3(-0.012, 0.016, 0.014), 0.023, 0.018, 0.0076, [0.75, 0.45, 0.32], 0.48);
+      for (let i = 0; i < 4; i++) {
+        addFinger(
+          lHand,
+          new THREE.Vector3(-0.014, 0.012 - i * 0.0125, -0.014),
+          0.023,
+          0.018,
+          i === 3 ? 0.0062 : 0.0069,
+          [Math.PI * 0.48, -0.52, -0.34],
+          1.15,
         );
       }
     } else {
-      // Two-handed pistol/revolver support wrap snugly cradling the right grip
+      // Clean underbarrel / handguard cup directly below barrel (or chainsaw top bar wrap)
+      addFinger(
+        lHand,
+        new THREE.Vector3(-Math.min(0.024, handguardHalfWidth * 0.66), 0.007, 0.013),
+        0.024,
+        0.019,
+        0.0078,
+        [-0.9, 0.16, -0.32],
+        -0.55,
+      );
       for (let i = 0; i < 4; i++) {
+        const zOff = -0.02 + i * 0.0135;
+        const fLen = i === 3 ? 0.019 : 0.024;
         addFinger(
           lHand,
-          new THREE.Vector3(0.006, 0.008 - i * 0.0125, -0.018),
-          0.022,
-          0.018,
-          0.0068,
-          [Math.PI * 0.48, -0.45, -0.32],
-          -1.05,
+          new THREE.Vector3(0.015, -0.008, zOff),
+          fLen,
+          fLen * 0.82,
+          i === 3 ? 0.0062 : 0.0069,
+          [0, 0, Math.PI * 0.64],
+          -0.85,
         );
       }
     }
@@ -1824,7 +1911,9 @@ export function buildWeaponViewmodel(
 
     const lWrist = leftSupport.clone().add(
       isChainsawPose
-        ? new THREE.Vector3(-0.026, -0.02, 0.022)
+        ? new THREE.Vector3(-0.024, -0.018, 0.022)
+        : hasForegrip
+        ? new THREE.Vector3(-0.014, -0.02, 0.026)
         : new THREE.Vector3(-0.012, -0.014, 0.026),
     );
     const lElbow = leftSupport.clone().add(
@@ -1832,7 +1921,7 @@ export function buildWeaponViewmodel(
         ? new THREE.Vector3(-0.115, -0.155, 0.21)
         : isChainsawPose
         ? new THREE.Vector3(-0.24, -0.24, 0.16)
-        : new THREE.Vector3(-0.165, -0.16, 0.215),
+        : new THREE.Vector3(-0.16, -0.165, 0.215),
     );
     buildAnatomicalForearm(lWrist, lElbow, true);
 
@@ -2273,26 +2362,25 @@ export function buildWeaponViewmodel(
       });
     }
   } else if (typeof window !== 'undefined') {
-    // Standard sculpted 3D weapon GLB path calibrated via WEAPON_MODEL_OVERRIDES
-    const override = WEAPON_MODEL_OVERRIDES[weapon.id];
-    const targetLen =
-      override?.targetLength ??
-      (isSniper
-        ? 0.84
-        : isPistol
-        ? 0.25
-        : Math.min(0.74, Math.max(0.56, g.bodyLength + g.barrelLength + 0.14)));
+    // Unified sculpted 3D weapon GLB path calibrated via WEAPON_MODEL_OVERRIDES (or auto-calibrated on first load)
+    const manualOverride = WEAPON_MODEL_OVERRIDES[weapon.id];
+    const preOverride = manualOverride ?? computeAutoWeaponOverride(weapon.weaponClass);
+    const targetLen = preOverride.targetLength;
 
-    if (override) {
-      modelHandle.hipOffset = [...override.hipOffset];
-      modelHandle.hipRotation = [...override.hipRotation];
-      modelHandle.adsRotation = [...override.adsRotation];
-    }
+    modelHandle.hipOffset = [...preOverride.hipOffset];
+    modelHandle.hipRotation = [...preOverride.hipRotation];
+    modelHandle.adsRotation = [...preOverride.adsRotation];
 
     const camoHex = camo && camo.colorHex ? camo.colorHex : undefined;
     void loadWeaponModelTemplate(weapon.id).then((tpl) => {
       if (disposed || !tpl) return;
-      const fitted = createFittedWeaponModelInstance(tpl, targetLen, camoHex, attachments.camo);
+      const fitted = createFittedWeaponModelInstance(
+        tpl,
+        targetLen,
+        camoHex,
+        attachments.camo,
+        preOverride.materialGrade,
+      );
       glbDispose = fitted.dispose;
       // Hide procedural gun parts while keeping muzzle flash visible (arms & sights are rebuilt to exact GLB bounds)
       for (const child of root.children) {
@@ -2303,6 +2391,8 @@ export function buildWeaponViewmodel(
       fitted.group.updateMatrixWorld(true);
       const glbBox = new THREE.Box3().setFromObject(fitted.group);
       const { sockets } = fitted;
+      const override = manualOverride ?? computeAutoWeaponOverride(weapon.weaponClass, glbBox, sockets);
+
       if (Number.isFinite(glbBox.max.y) && Number.isFinite(glbBox.max.z)) {
         const glbW = Math.max(0.04, glbBox.max.x - glbBox.min.x);
         const glbH = Math.max(0.08, glbBox.max.y - glbBox.min.y);
@@ -2327,7 +2417,7 @@ export function buildWeaponViewmodel(
           ejectionPoint.copy(sockets.eject);
         }
 
-        // Rebuild operator arms anchored directly onto GLB RightHandIK & LeftHandIK + per-weapon gripOffset/leftHandOffset
+        // Rebuild operator arms anchored directly onto GLB RightHandIK & LeftHandIK + conditional foregrip/underbarrel offsets
         if (options.showArms) {
           const oldArms = root.getObjectByName('__operator_arms__');
           if (oldArms) root.remove(oldArms);
@@ -2346,32 +2436,44 @@ export function buildWeaponViewmodel(
               glbBox.min.y + glbH * 0.44,
               glbBox.min.z + glbLen * 0.34,
             );
-          if (override) {
-            glbRightGrip.add(new THREE.Vector3(...override.gripOffset));
-            glbLeftSupport.add(new THREE.Vector3(...override.leftHandOffset));
-          }
-          const gripStyle = override?.gripStyle ?? (isPistol ? 'pistol' : 'rifle');
-          root.add(buildOperatorArms(glbRightGrip, glbLeftSupport, Math.max(0.022, glbW * 0.48), gripStyle));
+          const rightDelta = override.rightHandOffset ?? override.gripOffset;
+          glbRightGrip.add(new THREE.Vector3(...rightDelta));
+          glbLeftSupport.add(new THREE.Vector3(...override.leftHandOffset));
+          root.add(
+            buildOperatorArms(
+              glbRightGrip,
+              glbLeftSupport,
+              Math.max(0.022, glbW * 0.48),
+              override.gripStyle,
+              override.hasForegrip,
+              override.handRotation,
+            ),
+          );
         }
 
         // Align camera eye dead-center (0, 0) onto exact built-in optic dot (P90 / AR-15 EOTech)
-        // OR calibrated iron-sight line via WEAPON_MODEL_OVERRIDES with zero near-plane clipping.
-        const [ovAdsX, ovAdsYTrim, ovAdsZ] = override?.adsOffset ?? [0, 0, -Math.max(0.32, glbBox.max.z + 0.075)];
+        // OR calibrated iron-sight line via WEAPON_MODEL_OVERRIDES, using forward cheek-weld framing past stocks.
+        const [ovAdsX, ovAdsYTrim, ovAdsZ] = override.adsOffset;
         if (sockets.opticCenter) {
           modelHandle.adsOffsetX = -sockets.opticCenter.x + ovAdsX;
           modelHandle.adsOffsetY = -sockets.opticCenter.y + ovAdsYTrim;
         } else {
-          const sightFrac = override?.sightYFrac ?? 0.945;
-          const builtInSightY = glbBox.min.y + glbH * sightFrac;
+          const builtInSightY = glbBox.min.y + glbH * override.sightYFrac;
           modelHandle.adsOffsetX = ovAdsX;
           modelHandle.adsOffsetY = -builtInSightY + ovAdsYTrim;
         }
-        // Guarantee rear of weapon clears camera near plane (0.03) cleanly
-        const minSafeAdsZ = -(glbBox.max.z + 0.055);
-        modelHandle.adsOffsetZ = Math.min(ovAdsZ, minSafeAdsZ);
-        if (override) {
-          modelHandle.adsRotation = [...override.adsRotation];
+
+        // Safe near-plane guard: cheek-weld weapons clamp safely behind the rear sight/receiver
+        // so stocks never fill the ADS viewport, while non-stocked pistols clamp behind the rear slide.
+        if (override.allowCheekWeldAds) {
+          const receiverRearZ = sockets.sightRail ? sockets.sightRail.z + 0.085 : glbBox.min.z + glbLen * 0.56;
+          const minSafeReceiverAdsZ = -(Math.max(0.04, receiverRearZ) + 0.065);
+          modelHandle.adsOffsetZ = Math.min(ovAdsZ, minSafeReceiverAdsZ);
+        } else {
+          const minSafeAdsZ = -(glbBox.max.z + 0.055);
+          modelHandle.adsOffsetZ = Math.min(ovAdsZ, minSafeAdsZ);
         }
+        modelHandle.adsRotation = [...override.adsRotation];
       }
 
       root.add(fitted.group);
