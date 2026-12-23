@@ -77,6 +77,19 @@ import {
   setRealAssetsMaxAnisotropy,
 } from './realAssets';
 import { WEAPON_MODEL_OVERRIDES, computeAutoWeaponOverride } from './viewmodel';
+import {
+  SIGHT_ALIGNMENT_STORAGE_KEY,
+  StorageLike,
+  buildTuningFromOverride,
+  computeNudgedValue,
+  formatAllWeaponOverridesJson,
+  formatSingleWeaponOverrideJson,
+  loadAllSavedAlignments,
+  loadSavedAlignment,
+  resetSavedAlignment,
+  saveWeaponAlignment,
+  tuningToWeaponModelOverride,
+} from '../utils/sightAlignmentStorage';
 
 test('Weapon Registry contains all 12 curated unique GLB weapons across classes', () => {
   assert.equal(WEAPON_REGISTRY.length, 12);
@@ -960,4 +973,86 @@ test('Bot forward-axis offset, shortest-arc yaw lerp, and velocity-synced stride
   assert.equal(sprint.state, 'run');
   assert.ok(sprint.timeScale > 1.0 && sprint.timeScale <= 1.75);
 });
+
+test('Sight Alignment storage persists per-weapon Hipfire/ADS/Hands/Zoom tuning, nudges cleanly, and exports valid WEAPON_MODEL_OVERRIDES JSON', () => {
+  const backing = new Map<string, string>();
+  const mockStorage: StorageLike = {
+    getItem: (k) => (backing.has(k) ? backing.get(k)! : null),
+    setItem: (k, v) => {
+      backing.set(k, v);
+    },
+    removeItem: (k) => {
+      backing.delete(k);
+    },
+  };
+
+  const base = WEAPON_MODEL_OVERRIDES.ar_vx4;
+  const initial = buildTuningFromOverride(base, 54);
+  assert.equal(initial.scale, 1.0);
+  assert.equal(initial.adsZoomFov, 54);
+
+  // Tune Hipfire, ADS, scale, ADS zoom FOV, Right & Left hands, and hide hands in editor
+  const tuned = {
+    ...initial,
+    scale: 1.15,
+    hipOffset: [0.18, -0.14, -0.38] as [number, number, number],
+    hipRotationDeg: [1.2, 2.5, -1.5] as [number, number, number],
+    adsOffset: [0.004, -0.003, -0.24] as [number, number, number],
+    adsRotationDeg: [-0.8, 0.4, 1.1] as [number, number, number],
+    adsZoomFov: 44.5,
+    rightHandOffset: [0.005, 0.015, -0.01] as [number, number, number],
+    rightHandRotationDeg: [4.0, -3.0, 2.5] as [number, number, number],
+    leftHandOffset: [-0.006, -0.02, 0.025] as [number, number, number],
+    leftHandRotationDeg: [8.5, 5.0, -12.0] as [number, number, number],
+    hasForegrip: false,
+    showHands: false,
+  };
+
+  saveWeaponAlignment('ar_vx4', tuned, mockStorage);
+  assert.ok(backing.has(SIGHT_ALIGNMENT_STORAGE_KEY));
+
+  // Reloading from storage restores every calibrated value while always restoring showHands = true for live play
+  const reloaded = loadSavedAlignment('ar_vx4', initial, mockStorage);
+  assert.ok(reloaded);
+  assert.equal(reloaded!.scale, 1.15);
+  assert.equal(reloaded!.adsZoomFov, 44.5);
+  assert.deepEqual(reloaded!.adsOffset, [0.004, -0.003, -0.24]);
+  assert.deepEqual(reloaded!.hipOffset, [0.18, -0.14, -0.38]);
+  assert.deepEqual(reloaded!.rightHandRotationDeg, [4.0, -3.0, 2.5]);
+  assert.deepEqual(reloaded!.leftHandRotationDeg, [8.5, 5.0, -12.0]);
+  assert.equal(reloaded!.hasForegrip, false);
+  assert.equal(reloaded!.showHands, true);
+
+  // Single-gun & All-guns JSON exports parse cleanly as valid WEAPON_MODEL_OVERRIDES entries
+  const converted = tuningToWeaponModelOverride(base, reloaded!);
+  assert.equal(converted.adsZoomFov, 44.5);
+  assert.ok(Math.abs(converted.targetLength - base.targetLength * 1.15) < 0.001);
+  assert.deepEqual(converted.gripOffset, converted.rightHandOffset);
+  assert.ok(converted.handRotation?.right && converted.handRotation?.left);
+
+  const singleParsed = JSON.parse(formatSingleWeaponOverrideJson('ar_vx4', base, reloaded!)) as Record<string, unknown>;
+  assert.ok(singleParsed.ar_vx4);
+
+  const allParsed = JSON.parse(
+    formatAllWeaponOverridesJson(
+      WEAPON_REGISTRY.map((w) => w.id),
+      (id) => WEAPON_MODEL_OVERRIDES[id],
+      (id) => WEAPON_REGISTRY.find((w) => w.id === id)?.adsZoomFov ?? 55,
+      loadAllSavedAlignments(mockStorage),
+    ),
+  ) as Record<string, { adsZoomFov?: number }>;
+  assert.equal(Object.keys(allParsed).length, WEAPON_REGISTRY.length);
+  assert.equal(allParsed.ar_vx4.adsZoomFov, 44.5);
+
+  // Keyboard nudge stepping (1x normal, 10x Shift, clamped to bounds)
+  assert.equal(computeNudgedValue(0.0, 1, 0.001, -0.2, 0.2, false, 3), 0.001);
+  assert.equal(computeNudgedValue(0.0, 1, 0.001, -0.2, 0.2, true, 3), 0.01);
+  assert.equal(computeNudgedValue(0.198, 1, 0.001, -0.2, 0.2, true, 3), 0.2);
+
+  // Resetting removes the saved entry and cleans storage when empty
+  resetSavedAlignment('ar_vx4', mockStorage);
+  assert.equal(loadSavedAlignment('ar_vx4', initial, mockStorage), null);
+  assert.equal(backing.has(SIGHT_ALIGNMENT_STORAGE_KEY), false);
+});
+
 

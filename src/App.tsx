@@ -85,6 +85,9 @@ export default function App() {
   const [screen, setScreen] = useState<AppScreen>('title');
   const [previousScreen, setPreviousScreen] = useState<AppScreen>('title');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [sightEditorOpen, setSightEditorOpen] = useState<boolean>(() => isGunDebugMode);
+  const [sightEditorReturnScreen, setSightEditorReturnScreen] = useState<AppScreen | null>(null);
+  const [sightEditorSeed, setSightEditorSeed] = useState<{ weaponId?: string; opticId?: OpticId }>({});
   const [selectedMapId, setSelectedMapId] = useState<string>('canyon_killhouse');
   const [selectedModeId, setSelectedModeId] = useState<GameModeId>('tdm');
   const [customScoreLimit, setCustomScoreLimit] = useState<number | null>(null);
@@ -571,6 +574,103 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [screen, settingsOpen, handleResume]);
+
+  // Open Sight Alignment Editor from Settings, Pause, or Armory (launches live 3D viewport automatically)
+  const handleOpenSightAlignment = useCallback(
+    (requestedWeaponId?: string, requestedOpticId?: OpticId) => {
+      const currentScreen = latestStateRef.current.screen;
+      setSettingsOpen(false);
+      setSightEditorReturnScreen(currentScreen);
+
+      const currentLoadout =
+        latestStateRef.current.loadouts[latestStateRef.current.activeLoadoutIndex] ??
+        latestStateRef.current.loadouts[0];
+      const engineSelection = engineRef.current?.getDebugGunSelection();
+      const targetWeaponId =
+        requestedWeaponId ??
+        (currentScreen === 'playing' || currentScreen === 'paused'
+          ? engineSelection?.weaponId
+          : currentLoadout?.primaryId) ??
+        'ar_vx4';
+      const targetOpticId: OpticId =
+        requestedOpticId ??
+        (currentScreen === 'playing' || currentScreen === 'paused'
+          ? engineSelection?.opticId
+          : currentLoadout?.primaryAttachments?.optic) ??
+        'iron';
+
+      setSightEditorSeed({ weaponId: targetWeaponId, opticId: targetOpticId });
+      setSightEditorOpen(true);
+
+      if (currentScreen === 'playing' || currentScreen === 'paused') {
+        engineRef.current?.setPaused(false);
+        engineRef.current?.exitPointerLock();
+        setScreen('playing');
+        engineRef.current?.setDebugGunWeapon(targetWeaponId, targetOpticId);
+      } else {
+        deployMatch({
+          mapId: latestStateRef.current.selectedMapId || 'ironbox',
+          modeId: 'tdm',
+          friendlyBotCount: 0,
+          enemyBotCount: 0,
+        });
+        engineRef.current?.exitPointerLock();
+        engineRef.current?.setDebugGunWeapon(targetWeaponId, targetOpticId);
+      }
+    },
+    [deployMatch],
+  );
+
+  const handleCloseSightAlignment = useCallback(() => {
+    setSightEditorOpen(false);
+    engineRef.current?.setDebugGunAdsLock(null);
+    engineRef.current?.setDebugFreezeSway(false);
+
+    const returnTo = sightEditorReturnScreen;
+    setSightEditorReturnScreen(null);
+    if (returnTo === 'paused') {
+      engineRef.current?.setPaused(true);
+      setScreen('paused');
+    } else if (returnTo && returnTo !== 'playing') {
+      engineRef.current?.setTourMode();
+      setScreen(returnTo);
+    }
+  }, [sightEditorReturnScreen]);
+
+  const handleDebugDeployTestRange = useCallback(
+    (weaponId: string, opticId: OpticId) => {
+      deployMatch({ mapId: 'ironbox', modeId: 'tdm', friendlyBotCount: 0, enemyBotCount: 0 });
+      engineRef.current?.exitPointerLock();
+      engineRef.current?.setDebugGunWeapon(weaponId, opticId);
+    },
+    [deployMatch],
+  );
+
+  const handleDebugSelectWeapon = useCallback(
+    (
+      weaponId: string,
+      opticId: OpticId,
+      tuning?: Parameters<VanguardFPSEngine['applyDebugGunTuning']>[0],
+    ) => {
+      engineRef.current?.setDebugGunWeapon(weaponId, opticId, tuning);
+    },
+    [],
+  );
+
+  const handleDebugSetAdsLock = useCallback((locked: boolean | null) => {
+    engineRef.current?.setDebugGunAdsLock(locked);
+  }, []);
+
+  const handleDebugSetFreezeSway = useCallback((freeze: boolean) => {
+    engineRef.current?.setDebugFreezeSway(freeze);
+  }, []);
+
+  const handleDebugApplyTuning = useCallback(
+    (tuning: Parameters<VanguardFPSEngine['applyDebugGunTuning']>[0]) => {
+      engineRef.current?.applyDebugGunTuning(tuning);
+    },
+    [],
+  );
 
   // Handlers
   const handleCallsignChange = (next: string) => {
@@ -1068,6 +1168,7 @@ export default function App() {
           onSelectIndex={handleSelectLoadoutIndex}
           onUpdateLoadout={handleUpdateLoadout}
           onAddLoadoutSlot={handleAddLoadoutSlot}
+          onOpenSightAlignment={(weaponId, opticId) => handleOpenSightAlignment(weaponId, opticId)}
           onBack={() => {
             soundEngine.playUiClick();
             setScreen(previousScreen);
@@ -1115,6 +1216,10 @@ export default function App() {
             soundEngine.playUiClick();
             setSettingsOpen(true);
           }}
+          onOpenSightAlignment={() => {
+            soundEngine.playUiClick();
+            handleOpenSightAlignment();
+          }}
           onOpenBarracks={handleOpenBarracksFromMatch}
           onSwitchLoadout={handleSelectLoadoutIndex}
           onExitToMenu={handleExitToMenu}
@@ -1137,28 +1242,23 @@ export default function App() {
           settings={settings}
           onChange={handleSettingsChange}
           onClose={() => setSettingsOpen(false)}
+          onOpenSightAlignment={() => handleOpenSightAlignment()}
         />
       )}
 
-      {/* LIVE WEAPON ALIGNMENT CALIBRATION PANEL (ONLY WHEN ?debug=gun IS PRESENT) */}
-      {isGunDebugMode && (
+      {/* LIVE SIGHT ALIGNMENT EDITOR (LAUNCHABLE FROM SETTINGS, PAUSE, ARMORY, OR ?debug=gun) */}
+      {sightEditorOpen && (
         <GunDebugPanel
+          key={sightEditorSeed.weaponId ?? 'default'}
           inMatch={screen === 'playing' || screen === 'paused'}
-          onDeployTestRange={(weaponId, opticId) => {
-            deployMatch({ mapId: 'ironbox', modeId: 'tdm' });
-            window.setTimeout(() => {
-              engineRef.current?.setDebugGunWeapon(weaponId, opticId);
-            }, 60);
-          }}
-          onSelectWeapon={(weaponId, opticId) => {
-            engineRef.current?.setDebugGunWeapon(weaponId, opticId);
-          }}
-          onSetAdsLock={(locked) => {
-            engineRef.current?.setDebugGunAdsLock(locked);
-          }}
-          onApplyTuning={(tuning) => {
-            engineRef.current?.applyDebugGunTuning(tuning);
-          }}
+          initialWeaponId={sightEditorSeed.weaponId}
+          initialOpticId={sightEditorSeed.opticId}
+          onDeployTestRange={handleDebugDeployTestRange}
+          onSelectWeapon={handleDebugSelectWeapon}
+          onSetAdsLock={handleDebugSetAdsLock}
+          onSetFreezeSway={handleDebugSetFreezeSway}
+          onApplyTuning={handleDebugApplyTuning}
+          onClose={handleCloseSightAlignment}
         />
       )}
     </div>

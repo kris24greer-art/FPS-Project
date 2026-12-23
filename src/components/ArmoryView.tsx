@@ -68,6 +68,7 @@ export interface ArmoryViewProps {
   onSelectIndex: (idx: number) => void;
   onUpdateLoadout: (idx: number, updated: LoadoutSlot) => void;
   onAddLoadoutSlot: () => void;
+  onOpenSightAlignment?: (weaponId: string, opticId: WeaponAttachments['optic']) => void;
   onBack: () => void;
 }
 
@@ -108,6 +109,7 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
   onSelectIndex,
   onUpdateLoadout,
   onAddLoadoutSlot,
+  onOpenSightAlignment,
   onBack,
 }) => {
   const [editingSlot, setEditingSlot] = useState<'primary' | 'secondary' | 'operator' | 'perks'>('primary');
@@ -303,6 +305,17 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
           <div className="hidden lg:block text-xs font-mono-num text-[#8e948f]">
             {WEAPON_REGISTRY.length} Weapons · {totalAttachmentModules} Modules
           </div>
+          {onOpenSightAlignment && (
+            <button
+              type="button"
+              data-testid="armory-edit-sight-btn"
+              onClick={() => onOpenSightAlignment(activeWeapon.id, equippedAttachments.optic)}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold uppercase tracking-wider bg-[#c98a2c]/20 hover:bg-[#c98a2c]/32 border border-[#c98a2c]/65 text-[#f4d79e] rounded-sm transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Crosshair className="w-3.5 h-3.5 text-[#c98a2c]" />
+              Edit Sight Alignment
+            </button>
+          )}
           <div className="flex items-center gap-2 px-2.5 py-1 rounded-sm bg-[#0b0d0e] border border-[rgba(214,205,184,0.14)]">
             <PrestigeBadge prestige={profile.prestige} level={profile.level} size="sm" />
             <span className="font-mono-num text-xs font-semibold text-[#c98a2c]">

@@ -46,6 +46,7 @@ interface SettingsModalProps {
   settings: GameSettings;
   onChange: (next: GameSettings) => void;
   onClose: () => void;
+  onOpenSightAlignment?: () => void;
 }
 
 const TABS: {
@@ -104,7 +105,12 @@ const KEYBIND_LABEL_BY_ACTION: Record<KeybindAction, string> = KEYBIND_ACTION_ME
 
 const IGNORED_REBIND_CODES = new Set(['MetaLeft', 'MetaRight', 'OSLeft', 'OSRight', 'ContextMenu', 'Unidentified']);
 
-export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange, onClose }) => {
+export const SettingsModal: React.FC<SettingsModalProps> = ({
+  settings,
+  onChange,
+  onClose,
+  onOpenSightAlignment,
+}) => {
   const [tab, setTab] = useState<SettingsTabId>('mouse');
   const [testingAudio, setTestingAudio] = useState(false);
   const [listeningAction, setListeningAction] = useState<KeybindAction | null>(null);
@@ -405,14 +411,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={requestClose}
-            aria-label="Close Settings"
-            className="p-2 text-[#8e948f] hover:text-[#e8e4da] hover:bg-[#1a1e1b] rounded-sm transition-colors cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            {onOpenSightAlignment && (
+              <button
+                type="button"
+                data-testid="settings-edit-sight-btn"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  onOpenSightAlignment();
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold uppercase tracking-wider bg-[#c98a2c]/20 hover:bg-[#c98a2c]/32 border border-[#c98a2c]/70 text-[#f4d79e] rounded-sm transition-colors cursor-pointer"
+              >
+                <Crosshair className="w-3.5 h-3.5 text-[#c98a2c]" />
+                Edit Sight Alignment
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={requestClose}
+              aria-label="Close Settings"
+              className="p-2 text-[#8e948f] hover:text-[#e8e4da] hover:bg-[#1a1e1b] rounded-sm transition-colors cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         <div

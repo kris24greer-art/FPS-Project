@@ -65,6 +65,7 @@ interface GameHUDProps {
   onNextCampaignMission?: () => void;
   onOpenCampaignDossier?: () => void;
   onOpenSettings: () => void;
+  onOpenSightAlignment?: () => void;
   onOpenBarracks: () => void;
   onSwitchLoadout: (idx: number) => void;
   onExitToMenu: () => void;
@@ -108,6 +109,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onNextCampaignMission,
   onOpenCampaignDossier,
   onOpenSettings,
+  onOpenSightAlignment,
   onOpenBarracks,
   onSwitchLoadout,
   onExitToMenu,
@@ -1349,6 +1351,17 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 >
                   <Eye className="w-3.5 h-3.5 text-[#c98a2c]" />
                   Inspect Weapon
+                </button>
+              )}
+              {onOpenSightAlignment && (
+                <button
+                  type="button"
+                  data-testid="pause-edit-sight-btn"
+                  onClick={onOpenSightAlignment}
+                  className="w-full py-2.5 bg-[#c98a2c]/18 hover:bg-[#c98a2c]/28 border border-[#c98a2c]/65 text-[#f4d79e] text-xs font-bold uppercase tracking-wider rounded flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <Crosshair className="w-3.5 h-3.5 text-[#c98a2c]" />
+                  Edit Sight Alignment
                 </button>
               )}
               <button

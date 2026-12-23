@@ -17,6 +17,11 @@ import {
   WeaponMaterialGrade,
 } from './realAssets';
 import { getSharedCombatTextures } from './textures';
+import {
+  buildTuningFromOverride,
+  loadSavedAlignment,
+  SightAlignmentTuning,
+} from '../utils/sightAlignmentStorage';
 
 export interface WeaponHandRotation {
   right?: [number, number, number];
@@ -55,6 +60,8 @@ export interface WeaponModelOverride {
   gripStyle: 'rifle' | 'pistol' | 'chainsaw';
   /** Allow cheek-weld ADS forward past the buttstock while clamping safely behind the rear receiver/sight. */
   allowCheekWeldAds?: boolean;
+  /** Optional calibrated ADS zoom FOV override in degrees (25° to 85°). */
+  adsZoomFov?: number;
   /** Realistic UHD PBR tonal & reflection calibration (balanced envMapIntensity 0.85 - 1.15). */
   materialGrade?: WeaponMaterialGrade;
 }
@@ -316,20 +323,7 @@ export function computeAutoWeaponOverride(
   };
 }
 
-export interface GunDebugTuning {
-  /** Uniform scale multiplier relative to calibrated targetLength (1.0 = default). */
-  scale: number;
-  /** ADS rotation [rx, ry, rz] in degrees. */
-  rotationDeg: [number, number, number];
-  /** ADS offset [x, yTrim, z] in camera space. */
-  adsOffset: [number, number, number];
-  /** Right hand grip offset [x, y, z] relative to RightHandIK / grip anchor. */
-  rightHandOffset: [number, number, number];
-  /** Left hand support offset [x, y, z] relative to LeftHandIK / handguard anchor. */
-  leftHandOffset: [number, number, number];
-  /** Left hand grips vertical foregrip when true, cups underbarrel/handguard when false. */
-  hasForegrip: boolean;
-}
+export type GunDebugTuning = SightAlignmentTuning;
 
 export interface BuiltWeaponModel {
   root: THREE.Group;
@@ -348,7 +342,9 @@ export interface BuiltWeaponModel {
   adsOffsetZ?: number;
   /** Subtle ADS rotation [rx, ry, rz] to co-align rear & front sights along -Z. */
   adsRotation?: [number, number, number];
-  /** Live alignment hook used exclusively by the ?debug=gun calibration panel. */
+  /** Optional calibrated ADS zoom FOV override in degrees (25° to 85°). */
+  adsZoomFov?: number;
+  /** Live alignment hook used by the Sight Alignment Editor and saved localStorage overrides. */
   applyDebugTuning?: (tuning: GunDebugTuning) => void;
   dispose: () => void;
 }
@@ -1973,18 +1969,20 @@ export function buildWeaponViewmodel(
     return armsGroup;
   };
 
+  const defaultProcRightAnchor = new THREE.Vector3(0.006, -g.bodyHeight * 0.5 - 0.052, gripZ + 0.004);
+  const procSupportZ = isPistol
+    ? gripZ - 0.01
+    : isLauncher
+    ? -0.05
+    : -g.bodyLength * 0.5 - handguardLen * 0.34;
+  const procSupportY = isPistol
+    ? -g.bodyHeight * 0.5 - 0.058
+    : -g.bodyHeight * 0.5 - 0.012;
+  const defaultProcLeftAnchor = new THREE.Vector3(isPistol ? -0.016 : -0.012, procSupportY, procSupportZ);
+  const defaultProcArmRadius = Math.max(0.024, g.bodyWidth * 0.56);
+
   if (options.showArms) {
-    const procRightGrip = new THREE.Vector3(0.006, -g.bodyHeight * 0.5 - 0.052, gripZ + 0.004);
-    const procSupportZ = isPistol
-      ? gripZ - 0.01
-      : isLauncher
-      ? -0.05
-      : -g.bodyLength * 0.5 - handguardLen * 0.34;
-    const procSupportY = isPistol
-      ? -g.bodyHeight * 0.5 - 0.058
-      : -g.bodyHeight * 0.5 - 0.012;
-    const procLeftSupport = new THREE.Vector3(isPistol ? -0.016 : -0.012, procSupportY, procSupportZ);
-    root.add(buildOperatorArms(procRightGrip, procLeftSupport, Math.max(0.024, g.bodyWidth * 0.56)));
+    root.add(buildOperatorArms(defaultProcRightAnchor, defaultProcLeftAnchor, defaultProcArmRadius));
   }
 
   // =========================================================================
@@ -2402,26 +2400,40 @@ export function buildWeaponViewmodel(
       });
     }
   } else if (typeof window !== 'undefined') {
-    // Unified sculpted 3D weapon GLB path calibrated via WEAPON_MODEL_OVERRIDES (or auto-calibrated on first load)
+    // Unified sculpted 3D weapon GLB path calibrated via WEAPON_MODEL_OVERRIDES + saved localStorage overrides
     const manualOverride = WEAPON_MODEL_OVERRIDES[weapon.id];
     const preOverride = manualOverride ?? computeAutoWeaponOverride(weapon.weaponClass);
     const targetLen = preOverride.targetLength;
+    const defaultTuning = buildTuningFromOverride(preOverride, weapon.adsZoomFov);
+    const savedTuning = loadSavedAlignment(weapon.id, defaultTuning);
 
     modelHandle.hipOffset = [...preOverride.hipOffset];
     modelHandle.hipRotation = [...preOverride.hipRotation];
     modelHandle.adsRotation = [...preOverride.adsRotation];
+    modelHandle.adsOffsetX = preOverride.adsOffset[0];
+    modelHandle.adsOffsetY = -procSights.sightLineY + preOverride.adsOffset[1];
+    modelHandle.adsOffsetZ = preOverride.adsOffset[2];
+    if (typeof preOverride.adsZoomFov === 'number') {
+      modelHandle.adsZoomFov = preOverride.adsZoomFov;
+    }
 
-    // Live ?debug=gun calibration state (also works if GLB is still loading or using procedural fallback)
+    // Live Sight Alignment Editor state (works smoothly for both GLB and procedural fallback meshes)
     let activeFittedGroup: THREE.Group | null = null;
-    let baseRightAnchor: THREE.Vector3 | null = null;
-    let baseLeftAnchor: THREE.Vector3 | null = null;
-    let baseArmGripRadius = 0.024;
+    let baseRightAnchor: THREE.Vector3 = defaultProcRightAnchor.clone();
+    let baseLeftAnchor: THREE.Vector3 = defaultProcLeftAnchor.clone();
+    let baseArmGripRadius = defaultProcArmRadius;
     let baseGripStyle: WeaponModelOverride['gripStyle'] = preOverride.gripStyle;
-    let baseHandRot = preOverride.handRotation;
     let baseSightAnchorX = 0;
     let baseSightAnchorY = procSights.sightLineY;
     let opticGlbDispose: (() => void) | null = null;
-    let pendingDebugTuning: GunDebugTuning | null = null;
+    let pendingDebugTuning: GunDebugTuning | null = savedTuning;
+
+    // Collect procedural fallback children so live scale works even before/without a GLB on disk
+    const procFallbackChildren = root.children.filter(
+      (child) => child !== muzzleFlashGroup && child.name !== '__operator_arms__',
+    );
+    const procInitialScales = procFallbackChildren.map((child) => child.scale.clone());
+    const procInitialPositions = procFallbackChildren.map((child) => child.position.clone());
 
     const prevDispose = modelHandle.dispose;
     modelHandle.dispose = () => {
@@ -2430,40 +2442,89 @@ export function buildWeaponViewmodel(
       prevDispose();
     };
 
+    const removeAllOperatorArms = () => {
+      while (true) {
+        const oldArms = root.getObjectByName('__operator_arms__');
+        if (!oldArms) break;
+        root.remove(oldArms);
+      }
+    };
+
     const applyTuningNow = (tuning: GunDebugTuning) => {
       pendingDebugTuning = tuning;
-      const safeScale = THREE.MathUtils.clamp(tuning.scale, 0.4, 2.2);
+      const safeScale = THREE.MathUtils.clamp(tuning.scale, 0.2, 3.0);
       if (activeFittedGroup) {
         activeFittedGroup.scale.setScalar(safeScale);
+      } else {
+        for (let i = 0; i < procFallbackChildren.length; i++) {
+          const child = procFallbackChildren[i];
+          child.scale.copy(procInitialScales[i]).multiplyScalar(safeScale);
+          child.position.copy(procInitialPositions[i]).multiplyScalar(safeScale);
+        }
       }
+
       const degToRad = Math.PI / 180;
+      modelHandle.hipOffset = [...tuning.hipOffset];
+      modelHandle.hipRotation = [
+        tuning.hipRotationDeg[0] * degToRad,
+        tuning.hipRotationDeg[1] * degToRad,
+        tuning.hipRotationDeg[2] * degToRad,
+      ];
       modelHandle.adsRotation = [
-        tuning.rotationDeg[0] * degToRad,
-        tuning.rotationDeg[1] * degToRad,
-        tuning.rotationDeg[2] * degToRad,
+        tuning.adsRotationDeg[0] * degToRad,
+        tuning.adsRotationDeg[1] * degToRad,
+        tuning.adsRotationDeg[2] * degToRad,
       ];
       modelHandle.adsOffsetX = -baseSightAnchorX * safeScale + tuning.adsOffset[0];
       modelHandle.adsOffsetY = -baseSightAnchorY * safeScale + tuning.adsOffset[1];
       modelHandle.adsOffsetZ = tuning.adsOffset[2];
+      modelHandle.adsZoomFov =
+        typeof tuning.adsZoomFov === 'number' && Number.isFinite(tuning.adsZoomFov)
+          ? THREE.MathUtils.clamp(tuning.adsZoomFov, 25, 85)
+          : undefined;
 
-      if (options.showArms && baseRightAnchor && baseLeftAnchor) {
-        const oldArms = root.getObjectByName('__operator_arms__');
-        if (oldArms) root.remove(oldArms);
-        const rPos = baseRightAnchor.clone().multiplyScalar(safeScale).add(new THREE.Vector3(...tuning.rightHandOffset));
-        const lPos = baseLeftAnchor.clone().multiplyScalar(safeScale).add(new THREE.Vector3(...tuning.leftHandOffset));
-        root.add(
-          buildOperatorArms(
-            rPos,
-            lPos,
-            baseArmGripRadius,
-            baseGripStyle,
-            tuning.hasForegrip,
-            baseHandRot,
-          ),
-        );
+      if (options.showArms) {
+        removeAllOperatorArms();
+        if (tuning.showHands !== false) {
+          const rPos = baseRightAnchor
+            .clone()
+            .multiplyScalar(safeScale)
+            .add(new THREE.Vector3(...tuning.rightHandOffset));
+          const lPos = baseLeftAnchor
+            .clone()
+            .multiplyScalar(safeScale)
+            .add(new THREE.Vector3(...tuning.leftHandOffset));
+          const liveHandRot: WeaponHandRotation = {
+            right: [
+              tuning.rightHandRotationDeg[0] * degToRad,
+              tuning.rightHandRotationDeg[1] * degToRad,
+              tuning.rightHandRotationDeg[2] * degToRad,
+            ],
+            left: [
+              tuning.leftHandRotationDeg[0] * degToRad,
+              tuning.leftHandRotationDeg[1] * degToRad,
+              tuning.leftHandRotationDeg[2] * degToRad,
+            ],
+          };
+          root.add(
+            buildOperatorArms(
+              rPos,
+              lPos,
+              baseArmGripRadius,
+              baseGripStyle,
+              tuning.hasForegrip,
+              liveHandRot,
+            ),
+          );
+        }
       }
     };
     modelHandle.applyDebugTuning = applyTuningNow;
+
+    // Immediately apply saved localStorage alignment to procedural fallback / initial handle state
+    if (savedTuning) {
+      applyTuningNow(savedTuning);
+    }
 
     const camoHex = camo && camo.colorHex ? camo.colorHex : undefined;
     void loadWeaponModelTemplate(weapon.id).then((tpl) => {
@@ -2488,7 +2549,6 @@ export function buildWeaponViewmodel(
       const { sockets } = fitted;
       const override = manualOverride ?? computeAutoWeaponOverride(weapon.weaponClass, glbBox, sockets);
       baseGripStyle = override.gripStyle;
-      baseHandRot = override.handRotation;
 
       if (Number.isFinite(glbBox.max.y) && Number.isFinite(glbBox.max.z)) {
         const glbW = Math.max(0.04, glbBox.max.x - glbBox.min.x);
@@ -2531,9 +2591,8 @@ export function buildWeaponViewmodel(
           );
         baseArmGripRadius = Math.max(0.022, glbW * 0.48);
 
-        if (options.showArms) {
-          const oldArms = root.getObjectByName('__operator_arms__');
-          if (oldArms) root.remove(oldArms);
+        if (options.showArms && !pendingDebugTuning) {
+          removeAllOperatorArms();
 
           const rightDelta = override.rightHandOffset ?? override.gripOffset;
           const glbRightGrip = baseRightAnchor.clone().add(new THREE.Vector3(...rightDelta));

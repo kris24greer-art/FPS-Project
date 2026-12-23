@@ -434,6 +434,7 @@ export class VanguardFPSEngine {
   private reloadStageFlags: [boolean, boolean, boolean] = [false, false, false];
   private adsFactor = 0;
   private debugAdsLock: boolean | null = null;
+  private debugFreezeSway = false;
   private debugTuning: GunDebugTuning | null = null;
   private burstShotIndex = 0;
   private timeSinceLastShot = 1;
@@ -1644,9 +1645,18 @@ export class VanguardFPSEngine {
     }
   }
 
-  /** ?debug=gun calibration hook: swap active primary weapon & optic without altering gameplay rules. */
-  public setDebugGunWeapon(weaponId: string, opticId: OpticId = 'iron'): void {
+  /** Sight Alignment Editor hook: swap active primary weapon & optic without altering gameplay rules. */
+  public setDebugGunWeapon(
+    weaponId: string,
+    opticId: OpticId = 'iron',
+    tuning?: GunDebugTuning | null,
+  ): void {
     if (!WEAPON_BY_ID[weaponId]) return;
+    if (tuning !== undefined) {
+      this.debugTuning = tuning;
+    } else if (this.localLoadout.primaryId !== weaponId) {
+      this.debugTuning = null;
+    }
     this.activeSlot = 0;
     this.localLoadout = {
       ...this.localLoadout,
@@ -1658,8 +1668,64 @@ export class VanguardFPSEngine {
     };
     if (this.enginePhase === 'playing' || this.enginePhase === 'paused') {
       this.equipCurrentWeapon(true);
+      this.syncDebugWeaponPoseImmediate();
       this.onHudUpdate(this.buildHudSnapshot());
     }
+  }
+
+  /** Sight Alignment Editor hook: immediately apply weaponHolder transform and camera FOV without waiting for next physics step. */
+  private syncDebugWeaponPoseImmediate(): void {
+    if (!this.viewModel) return;
+    if (this.enginePhase !== 'playing' && this.enginePhase !== 'paused') return;
+    const { weapon, attachments, stats } = this.getCurrentWeaponAndAttachments();
+    if (this.debugAdsLock !== null) {
+      this.adsFactor = this.debugAdsLock ? 1 : 0;
+      this.adsToggled = this.debugAdsLock;
+      this.weaponHolder.visible = true;
+    }
+    const effectiveAdsZoomFov =
+      typeof this.viewModel.adsZoomFov === 'number' && Number.isFinite(this.viewModel.adsZoomFov)
+        ? this.viewModel.adsZoomFov
+        : stats.adsZoomFov;
+    const targetFov = THREE.MathUtils.lerp(this.settings.fov, effectiveAdsZoomFov, this.adsFactor);
+    if (Math.abs(this.camera.fov - targetFov) > 0.01) {
+      this.camera.fov = targetFov;
+      this.camera.updateProjectionMatrix();
+    }
+
+    const hipX = this.viewModel.hipOffset?.[0] ?? 0.172;
+    const hipY = this.viewModel.hipOffset?.[1] ?? -0.162;
+    const hipZ = this.viewModel.hipOffset?.[2] ?? -0.42;
+    const hipRotX = this.viewModel.hipRotation?.[0] ?? 0.0;
+    const hipRotY = this.viewModel.hipRotation?.[1] ?? 0.0;
+    const hipRotZ = this.viewModel.hipRotation?.[2] ?? 0.0;
+
+    const adsX = this.viewModel.adsOffsetX ?? 0.0;
+    const fallbackAdsY =
+      attachments.optic === 'iron'
+        ? -(weapon.geometry.bodyHeight * 0.5 + 0.028)
+        : -(weapon.geometry.bodyHeight * 0.5 + 0.044);
+    const adsY = this.viewModel.adsOffsetY !== undefined ? this.viewModel.adsOffsetY : fallbackAdsY;
+    const adsZ =
+      this.viewModel.adsOffsetZ !== undefined
+        ? this.viewModel.adsOffsetZ
+        : attachments.optic === 'iron'
+        ? -0.34
+        : -0.32;
+    const adsRotX = this.viewModel.adsRotation?.[0] ?? 0.0;
+    const adsRotY = this.viewModel.adsRotation?.[1] ?? 0.0;
+    const adsRotZ = this.viewModel.adsRotation?.[2] ?? 0.0;
+
+    this.weaponHolder.position.set(
+      THREE.MathUtils.lerp(hipX, adsX, this.adsFactor),
+      THREE.MathUtils.lerp(hipY, adsY, this.adsFactor),
+      THREE.MathUtils.lerp(hipZ, adsZ, this.adsFactor),
+    );
+    this.weaponHolder.rotation.set(
+      THREE.MathUtils.lerp(hipRotX, adsRotX, this.adsFactor),
+      THREE.MathUtils.lerp(hipRotY, adsRotY, this.adsFactor),
+      THREE.MathUtils.lerp(hipRotZ, adsRotZ, this.adsFactor),
+    );
   }
 
   /** ?debug=gun calibration hook: lock camera into Hipfire (false), ADS (true), or normal live input (null). */
@@ -1668,14 +1734,41 @@ export class VanguardFPSEngine {
     if (locked !== null) {
       this.adsFactor = locked ? 1 : 0;
       this.adsToggled = locked;
+      this.syncDebugWeaponPoseImmediate();
     }
   }
 
-  /** ?debug=gun calibration hook: live-update viewmodel scale, rotation, ADS offset, and hand grip anchors. */
+  /** Sight Alignment Editor hook: freeze idle sway, breathing, bob, and camera shake for pixel-accurate alignment. */
+  public setDebugFreezeSway(freeze: boolean): void {
+    this.debugFreezeSway = freeze;
+    if (freeze) {
+      this.weaponSwayX = 0;
+      this.weaponSwayY = 0;
+      this.weaponStrafeRoll = 0;
+      this.recoilKickPos = 0;
+      this.recoilKickPitch = 0;
+      this.cameraTrauma = 0;
+      this.syncDebugWeaponPoseImmediate();
+    }
+  }
+
+  /** Sight Alignment Editor hook: return currently equipped primary weapon ID & optic. */
+  public getDebugGunSelection(): { weaponId: string; opticId: OpticId } {
+    const activeWeaponId =
+      this.activeSlot === 0 ? this.localLoadout.primaryId : this.localLoadout.secondaryId;
+    const activeOptic =
+      this.activeSlot === 0
+        ? this.localLoadout.primaryAttachments.optic
+        : this.localLoadout.secondaryAttachments.optic;
+    return { weaponId: activeWeaponId, opticId: activeOptic };
+  }
+
+  /** Sight Alignment Editor hook: live-update viewmodel scale, position, rotation, zoom FOV, and hand grip anchors. */
   public applyDebugGunTuning(tuning: GunDebugTuning | null): void {
     this.debugTuning = tuning;
     if (tuning && this.viewModel?.applyDebugTuning) {
       this.viewModel.applyDebugTuning(tuning);
+      this.syncDebugWeaponPoseImmediate();
     }
   }
 
@@ -2004,6 +2097,9 @@ export class VanguardFPSEngine {
       onGlbMounted: () => {
         if (this.debugTuning && this.viewModel?.applyDebugTuning) {
           this.viewModel.applyDebugTuning(this.debugTuning);
+        }
+        if (this.debugAdsLock !== null) {
+          this.syncDebugWeaponPoseImmediate();
         }
       },
     });
@@ -3153,6 +3249,7 @@ export class VanguardFPSEngine {
     attackerMeta?: { id: string; health: number; maxHealth: number },
   ): void {
     if (!this.playerAlive) return;
+    if (this.debugAdsLock !== null && this.debugFreezeSway) return;
     this.playerHealth -= damage;
     this.regenDelay = this.localLoadout.perk3 === 'tracker' ? 2.8 : 4.2;
     this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.25);
@@ -4325,15 +4422,25 @@ export class VanguardFPSEngine {
     const quickdrawMult = this.localLoadout.perk2 === 'quickdraw' ? 1.28 : 1.0;
     const adsTarget = this.debugAdsLock !== null ? (this.debugAdsLock ? 1 : 0) : wantsAds ? 1 : 0;
     const adsRate = (1 / Math.max(0.08, stats.adsTime)) * 1.7 * quickdrawMult;
-    this.adsFactor = THREE.MathUtils.damp(this.adsFactor, adsTarget, adsRate, realDt);
+    this.adsFactor =
+      this.debugAdsLock !== null && this.debugFreezeSway
+        ? adsTarget
+        : THREE.MathUtils.damp(this.adsFactor, adsTarget, adsRate, realDt);
 
+    const effectiveAdsZoomFov =
+      typeof this.viewModel?.adsZoomFov === 'number' && Number.isFinite(this.viewModel.adsZoomFov)
+        ? this.viewModel.adsZoomFov
+        : stats.adsZoomFov;
     const targetFov = THREE.MathUtils.lerp(
-      this.settings.fov + (isSprinting ? 5 : this.slideTimer > 0 ? 8 : 0),
-      stats.adsZoomFov,
+      this.settings.fov + (this.debugFreezeSway ? 0 : isSprinting ? 5 : this.slideTimer > 0 ? 8 : 0),
+      effectiveAdsZoomFov,
       this.adsFactor,
     );
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 16, realDt);
+      this.camera.fov =
+        this.debugAdsLock !== null && this.debugFreezeSway
+          ? targetFov
+          : THREE.MathUtils.damp(this.camera.fov, targetFov, 16, realDt);
       this.camera.updateProjectionMatrix();
     }
 
@@ -4346,16 +4453,18 @@ export class VanguardFPSEngine {
     this.smoothCamYaw = THREE.MathUtils.damp(this.smoothCamYaw, this.playerYaw, 38, realDt);
     this.smoothCamPitch = THREE.MathUtils.damp(this.smoothCamPitch, this.playerPitch, 38, realDt);
 
-    // Continuous smooth camera impulse (replaces jittery per-frame Math.random() noise; suppressed while ADS)
+    // Continuous smooth camera impulse (replaces jittery per-frame Math.random() noise; suppressed while ADS or calibrating)
     this.shakePhase += realDt * 32;
-    const shakeScale = Math.max(0, Math.min(1, this.settings.screenShakeScale ?? 1));
+    const motionFreezeMult = this.debugFreezeSway ? 0 : 1;
+    const shakeScale = Math.max(0, Math.min(1, this.settings.screenShakeScale ?? 1)) * motionFreezeMult;
     const adsSteady = 1 - this.adsFactor * 0.8;
     const shake = this.cameraTrauma * this.cameraTrauma * 0.011 * shakeScale * adsSteady;
     const shakeX = Math.sin(this.shakePhase) * shake;
     const shakeY = Math.cos(this.shakePhase * 0.73) * shake * 0.55;
 
     // Gentle fluid stride & strafe horizon roll so running, turning, and sliding flow naturally
-    const moveFlowRoll = THREE.MathUtils.clamp(-inputRight * 0.012 * (1 - this.adsFactor), -0.014, 0.014);
+    const moveFlowRoll =
+      THREE.MathUtils.clamp(-inputRight * 0.012 * (1 - this.adsFactor), -0.014, 0.014) * motionFreezeMult;
     const strideBobY =
       isMoving && this.grounded && this.slideTimer <= 0
         ? Math.sin(this.weaponBobPhase * 2) * (isSprinting ? 0.018 : 0.009) * (1 - this.adsFactor * 0.9) * shakeScale
@@ -4365,7 +4474,7 @@ export class VanguardFPSEngine {
     this.camera.rotation.set(
       this.smoothCamPitch + shakeX,
       this.smoothCamYaw + shakeY,
-      this.leanLerp * 0.055 + moveFlowRoll,
+      this.leanLerp * 0.055 * motionFreezeMult + moveFlowRoll,
     );
 
     // Viewmodel positioning: Hip -> ADS optic center alignment + walk bob + strafe tilt + mouse sway + sprint cant + melee lunge
@@ -4390,9 +4499,11 @@ export class VanguardFPSEngine {
       !upgradedVisual.glbUrl &&
       (activeOptic === 'iron' || (upgradedVisual.hasIntegratedHoloAds && activeOptic === 'holo'));
     // Hide 3D viewmodel when looking fully through magnified scope or hyper-realistic ADS POV sight frame
+    // (always keep 3D weapon visible while calibrating sight alignment)
     this.weaponHolder.visible =
-      !(isMagnifiedScope && this.adsFactor > 0.72) &&
-      !(useUpgradedAdsOverlay && this.adsFactor > 0.62);
+      this.debugAdsLock !== null
+        ? true
+        : !(isMagnifiedScope && this.adsFactor > 0.72) && !(useUpgradedAdsOverlay && this.adsFactor > 0.62);
 
     const hipX = this.viewModel?.hipOffset?.[0] ?? 0.172;
     const hipY = this.viewModel?.hipOffset?.[1] ?? -0.162;
@@ -4487,18 +4598,19 @@ export class VanguardFPSEngine {
     const slideTuckY = -this.slideBlend * 0.045;
     const slideTuckZ = this.slideBlend * 0.028;
 
+    const swayMult = this.debugFreezeSway ? 0 : 1;
     this.weaponHolder.position.set(
-      THREE.MathUtils.lerp(hipX, adsX, this.adsFactor) + bobX + this.weaponSwayX + reloadShiftX - this.sprintBlend * 0.058 + slideTuckX + meleeX + inspX,
-      THREE.MathUtils.lerp(hipY, adsY, this.adsFactor) - bobY + reloadDip + this.weaponSwayY - this.sprintBlend * 0.048 + slideTuckY + meleeY + inspY,
-      THREE.MathUtils.lerp(hipZ, adsZ, this.adsFactor) + this.recoilKickPos + this.sprintBlend * 0.032 + slideTuckZ + meleeZ + inspZ,
+      THREE.MathUtils.lerp(hipX, adsX, this.adsFactor) + (bobX + this.weaponSwayX + reloadShiftX - this.sprintBlend * 0.058 + slideTuckX + meleeX + inspX) * swayMult,
+      THREE.MathUtils.lerp(hipY, adsY, this.adsFactor) + (-bobY + reloadDip + this.weaponSwayY - this.sprintBlend * 0.048 + slideTuckY + meleeY + inspY) * swayMult,
+      THREE.MathUtils.lerp(hipZ, adsZ, this.adsFactor) + (this.recoilKickPos + this.sprintBlend * 0.032 + slideTuckZ + meleeZ + inspZ) * swayMult,
     );
     const baseRotX = THREE.MathUtils.lerp(hipRotX, adsRotX, this.adsFactor);
     const baseRotY = THREE.MathUtils.lerp(hipRotY, adsRotY, this.adsFactor);
     const baseRotZ = THREE.MathUtils.lerp(hipRotZ, adsRotZ, this.adsFactor);
     this.weaponHolder.rotation.set(
-      baseRotX + this.recoilKickPitch + reloadPitch - this.sprintBlend * 0.11 - this.slideBlend * 0.07 + meleeRotX + inspRotX,
-      baseRotY + reloadYaw + this.sprintBlend * 0.42 + this.slideBlend * 0.16 + this.weaponSwayX * 1.4 + meleeRotY + inspRotY,
-      baseRotZ + this.weaponStrafeRoll + reloadRoll + this.sprintBlend * 0.24 + slideCant + meleeRotZ + inspRotZ,
+      baseRotX + (this.recoilKickPitch + reloadPitch - this.sprintBlend * 0.11 - this.slideBlend * 0.07 + meleeRotX + inspRotX) * swayMult,
+      baseRotY + (reloadYaw + this.sprintBlend * 0.42 + this.slideBlend * 0.16 + this.weaponSwayX * 1.4 + meleeRotY + inspRotY) * swayMult,
+      baseRotZ + (this.weaponStrafeRoll + reloadRoll + this.sprintBlend * 0.24 + slideCant + meleeRotZ + inspRotZ) * swayMult,
     );
 
     // Muzzle flash star sprite & dynamic light fade (compact flash damped 60% in ADS, respects suppressor & flash_hider)
