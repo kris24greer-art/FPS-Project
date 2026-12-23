@@ -11,6 +11,7 @@ import {
   Play,
   RotateCcw,
   Sliders,
+  Sparkles,
   Unlock,
   X,
 } from 'lucide-react';
@@ -27,10 +28,23 @@ import {
   computeNudgedValue,
   formatAllWeaponOverridesJson,
   formatSingleWeaponOverrideJson,
+  getDefaultReticleTuning,
   loadAllSavedAlignments,
+  loadAllSavedReticles,
+  loadEffectiveReticleTuning,
   loadSavedAlignment,
+  makeWeaponOpticReticleKey,
+  normalizeHexColor,
+  OPTIC_RETICLE_CATALOG,
+  resetReticleTuning,
   resetSavedAlignment,
+  resolveActiveReticleKey,
+  RETICLE_COLOR_PRESETS,
+  RETICLE_STYLE_OPTIONS,
+  ReticleStyle,
+  ReticleTuning,
   roundAlignmentNumber,
+  saveReticleTuning,
   saveWeaponAlignment,
   SightAlignmentTuning,
   Vec3Tuple,
@@ -41,18 +55,22 @@ export interface GunDebugPanelProps {
   initialWeaponId?: string;
   initialOpticId?: OpticId;
   onDeployTestRange: (weaponId: string, opticId: OpticId) => void;
-  onSelectWeapon: (weaponId: string, opticId: OpticId, tuning?: SightAlignmentTuning) => void;
+  onSelectWeapon: (
+    weaponId: string,
+    opticId: OpticId,
+    tuning?: SightAlignmentTuning,
+    reticleTuning?: ReticleTuning | null,
+  ) => void;
   onSetAdsLock: (locked: boolean | null) => void;
   onSetFreezeSway: (freeze: boolean) => void;
   onApplyTuning: (tuning: SightAlignmentTuning) => void;
+  onApplyReticleTuning?: (tuning: ReticleTuning | null) => void;
   onClose?: () => void;
 }
 
-const DEBUG_OPTICS: { id: OpticId; label: string }[] = [
-  { id: 'iron', label: 'Iron Sights' },
-  { id: 'red_dot_sight', label: 'Red Dot Sight (.glb)' },
-  { id: 'crimson_trace_cts-1550_red_dot_sight', label: 'Crimson Trace CTS-1550 (.glb)' },
-];
+const BUILTIN_OPTIC_ENTRIES = OPTIC_RETICLE_CATALOG.filter((o) => o.group === 'builtin');
+const GLB_OPTIC_ENTRIES = OPTIC_RETICLE_CATALOG.filter((o) => o.group === 'glb');
+const RAIL_OPTIC_ENTRIES = OPTIC_RETICLE_CATALOG.filter((o) => o.group === 'rail');
 
 function getWeaponDefaultFov(weaponId: string): number {
   const def = WEAPON_REGISTRY.find((w) => w.id === weaponId);
@@ -206,15 +224,21 @@ export const GunDebugPanel: React.FC<GunDebugPanelProps> = ({
   onSetAdsLock,
   onSetFreezeSway,
   onApplyTuning,
+  onApplyReticleTuning,
   onClose,
 }) => {
   const startWeaponId =
     initialWeaponId && WEAPON_REGISTRY.some((w) => w.id === initialWeaponId)
       ? initialWeaponId
       : WEAPON_REGISTRY[0]?.id ?? 'ar_vx4';
+  const startOpticId: OpticId = initialOpticId ?? 'iron';
+  const startReticleKey = resolveActiveReticleKey(startWeaponId, startOpticId);
+  const startReticleLoaded = startReticleKey
+    ? loadEffectiveReticleTuning(startReticleKey, startWeaponId)
+    : null;
 
   const [weaponId, setWeaponId] = useState<string>(startWeaponId);
-  const [opticId, setOpticId] = useState<OpticId>(initialOpticId ?? 'iron');
+  const [opticId, setOpticId] = useState<OpticId>(startOpticId);
   const [viewMode, setViewMode] = useState<'ads' | 'hipfire'>('ads');
   const [freezeSway, setFreezeSway] = useState<boolean>(true);
   const [showCenterCrosshair, setShowCenterCrosshair] = useState<boolean>(true);
@@ -225,6 +249,21 @@ export const GunDebugPanel: React.FC<GunDebugPanelProps> = ({
   const [savedIds, setSavedIds] = useState<Record<string, SightAlignmentTuning>>(() =>
     loadAllSavedAlignments(),
   );
+
+  // Per-optic reticle state (placement, size, color, glow intensity, style + optional per-weapon override)
+  const [savedReticles, setSavedReticles] = useState<Record<string, ReticleTuning>>(() =>
+    loadAllSavedReticles(),
+  );
+  const [reticleScope, setReticleScope] = useState<'global' | 'weapon'>(
+    startReticleLoaded?.source === 'weapon_override' ? 'weapon' : 'global',
+  );
+  const [reticleTuning, setReticleTuning] = useState<ReticleTuning>(() =>
+    startReticleLoaded?.tuning ?? getDefaultReticleTuning(startReticleKey ?? 'red_dot_sight'),
+  );
+  const [hexDraft, setHexDraft] = useState<string>(
+    (startReticleLoaded?.tuning.color ?? '#ff2218').toUpperCase(),
+  );
+
   const [copyFeedback, setCopyFeedback] = useState<'none' | 'single' | 'all'>('none');
   const [exportPreview, setExportPreview] = useState<{ mode: 'single' | 'all'; text: string } | null>(
     null,
@@ -234,13 +273,30 @@ export const GunDebugPanel: React.FC<GunDebugPanelProps> = ({
   const onSetAdsLockRef = useRef(onSetAdsLock);
   const onSetFreezeSwayRef = useRef(onSetFreezeSway);
   const onApplyTuningRef = useRef(onApplyTuning);
+  const onApplyReticleTuningRef = useRef(onApplyReticleTuning);
   onSelectWeaponRef.current = onSelectWeapon;
   onSetAdsLockRef.current = onSetAdsLock;
   onSetFreezeSwayRef.current = onSetFreezeSway;
   onApplyTuningRef.current = onApplyTuning;
+  onApplyReticleTuningRef.current = onApplyReticleTuning;
 
   const tuningRef = useRef<SightAlignmentTuning>(tuning);
   tuningRef.current = tuning;
+  const reticleTuningRef = useRef<ReticleTuning>(reticleTuning);
+  reticleTuningRef.current = reticleTuning;
+
+  const activeReticleKey = resolveActiveReticleKey(weaponId, opticId);
+  const isBuiltInOptic = Boolean(activeReticleKey && activeReticleKey.startsWith('builtin_'));
+  const activeReticleStorageKey = activeReticleKey
+    ? reticleScope === 'weapon' && !isBuiltInOptic
+      ? makeWeaponOpticReticleKey(weaponId, activeReticleKey)
+      : activeReticleKey
+    : null;
+
+  // Keep hex text box synced whenever active reticle changes
+  useEffect(() => {
+    setHexDraft(reticleTuning.color.toUpperCase());
+  }, [reticleTuning.color]);
 
   // Lock camera view mode (Hipfire / ADS) & Freeze Sway while editor is active
   useEffect(() => {
@@ -257,13 +313,19 @@ export const GunDebugPanel: React.FC<GunDebugPanelProps> = ({
     };
   }, []);
 
-  // Apply tuning live whenever weapon enters match or tuning updates
+  // Apply weapon alignment tuning live whenever weapon enters match or tuning updates
   useEffect(() => {
     if (!inMatch) return;
     onApplyTuningRef.current(tuning);
   }, [inMatch, tuning]);
 
-  // Update tuning + auto-save immediately to localStorage (except editor-only showHands toggle)
+  // Apply active optic reticle tuning live at 60 FPS
+  useEffect(() => {
+    if (!inMatch || !activeReticleKey) return;
+    onApplyReticleTuningRef.current?.(reticleTuning);
+  }, [inMatch, activeReticleKey, reticleTuning]);
+
+  // Update gun tuning + auto-save immediately to localStorage (except editor-only showHands toggle)
   const commitTuning = useCallback(
     (updater: (prev: SightAlignmentTuning) => SightAlignmentTuning, persist = true) => {
       const next = updater(tuningRef.current);
@@ -280,31 +342,138 @@ export const GunDebugPanel: React.FC<GunDebugPanelProps> = ({
     [inMatch, weaponId],
   );
 
+  // Update active optic reticle + auto-save immediately to localStorage
+  const commitReticleTuning = useCallback(
+    (updater: (prev: ReticleTuning) => ReticleTuning) => {
+      if (!activeReticleKey || !activeReticleStorageKey) return;
+      const next = updater(reticleTuningRef.current);
+      reticleTuningRef.current = next;
+      setReticleTuning(next);
+      const updatedMap = saveReticleTuning(activeReticleStorageKey, next);
+      setSavedReticles(updatedMap);
+      if (inMatch) {
+        onApplyReticleTuningRef.current?.(next);
+      }
+    },
+    [activeReticleKey, activeReticleStorageKey, inMatch],
+  );
+
+  const syncReticleStateForSelection = useCallback(
+    (nextWeaponId: string, nextOpticId: OpticId): ReticleTuning | null => {
+      const nextKey = resolveActiveReticleKey(nextWeaponId, nextOpticId);
+      if (!nextKey) return null;
+      const loaded = loadEffectiveReticleTuning(nextKey, nextWeaponId);
+      const builtIn = nextKey.startsWith('builtin_');
+      setReticleScope(!builtIn && loaded.source === 'weapon_override' ? 'weapon' : 'global');
+      reticleTuningRef.current = loaded.tuning;
+      setReticleTuning(loaded.tuning);
+      return loaded.tuning;
+    },
+    [],
+  );
+
   const handleWeaponChange = useCallback(
     (nextWeaponId: string) => {
       const nextTuning = loadWeaponInitialTuning(nextWeaponId);
+      const nextReticle = syncReticleStateForSelection(nextWeaponId, opticId);
       tuningRef.current = nextTuning;
       setWeaponId(nextWeaponId);
       setTuning(nextTuning);
       setExportPreview(null);
       if (inMatch) {
-        onSelectWeaponRef.current(nextWeaponId, opticId, nextTuning);
+        onSelectWeaponRef.current(nextWeaponId, opticId, nextTuning, nextReticle);
         onApplyTuningRef.current(nextTuning);
+        if (nextReticle) onApplyReticleTuningRef.current?.(nextReticle);
       }
     },
-    [inMatch, opticId],
+    [inMatch, opticId, syncReticleStateForSelection],
   );
 
-  const handleOpticChange = useCallback(
-    (nextOptic: OpticId) => {
+  // Unified Optic / Sight selector handler (supports built-in weapon optics, 3D GLB optics, rail optics, and iron sights)
+  const handleOpticSelectorChange = useCallback(
+    (selectedValue: string) => {
+      setExportPreview(null);
+
+      // 1. Selecting a Built-in Weapon Optic jumps straight to that weapon's built-in sight
+      const builtInEntry = BUILTIN_OPTIC_ENTRIES.find((entry) => entry.id === selectedValue);
+      if (builtInEntry && builtInEntry.weaponId) {
+        const targetWeapon = builtInEntry.weaponId;
+        const targetOptic: OpticId = 'iron';
+        const nextTuning = loadWeaponInitialTuning(targetWeapon);
+        const nextReticle = syncReticleStateForSelection(targetWeapon, targetOptic);
+        tuningRef.current = nextTuning;
+        setWeaponId(targetWeapon);
+        setOpticId(targetOptic);
+        setTuning(nextTuning);
+        if (inMatch) {
+          onSelectWeaponRef.current(targetWeapon, targetOptic, nextTuning, nextReticle);
+          onApplyTuningRef.current(nextTuning);
+          if (nextReticle) onApplyReticleTuningRef.current?.(nextReticle);
+        }
+        return;
+      }
+
+      // 2. Selecting a standalone GLB / Rail optic or Iron Sights
+      const nextOptic = selectedValue as OpticId;
+      // If currently on a permanent built-in optic rifle (AR-15 / P90), switch to a rail-compatible rifle so the chosen optic mounts cleanly
+      const needsRailWeapon =
+        nextOptic !== 'iron' && (weaponId === 'ar_vx4' || weaponId === 'smg_p90_pdw');
+      const targetWeapon = needsRailWeapon ? 'ar_an94' : weaponId;
+      const nextTuning = needsRailWeapon ? loadWeaponInitialTuning(targetWeapon) : tuningRef.current;
+      const nextReticle = syncReticleStateForSelection(targetWeapon, nextOptic);
+
+      if (needsRailWeapon) {
+        tuningRef.current = nextTuning;
+        setWeaponId(targetWeapon);
+        setTuning(nextTuning);
+      }
       setOpticId(nextOptic);
+
       if (inMatch) {
-        onSelectWeaponRef.current(weaponId, nextOptic, tuningRef.current);
-        onApplyTuningRef.current(tuningRef.current);
+        onSelectWeaponRef.current(targetWeapon, nextOptic, nextTuning, nextReticle);
+        onApplyTuningRef.current(nextTuning);
+        onApplyReticleTuningRef.current?.(nextReticle);
       }
     },
-    [inMatch, weaponId],
+    [inMatch, syncReticleStateForSelection, weaponId],
   );
+
+  const handleReticleScopeChange = useCallback(
+    (nextScope: 'global' | 'weapon') => {
+      if (!activeReticleKey || isBuiltInOptic) return;
+      setReticleScope(nextScope);
+      const all = loadAllSavedReticles();
+      const scopedKey = makeWeaponOpticReticleKey(weaponId, activeReticleKey);
+      const fallback = getDefaultReticleTuning(activeReticleKey);
+      const loaded =
+        nextScope === 'weapon'
+          ? all[scopedKey] ?? all[activeReticleKey] ?? fallback
+          : all[activeReticleKey] ?? fallback;
+      reticleTuningRef.current = loaded;
+      setReticleTuning(loaded);
+      if (inMatch) {
+        onApplyReticleTuningRef.current?.(loaded);
+      }
+    },
+    [activeReticleKey, inMatch, isBuiltInOptic, weaponId],
+  );
+
+  const handleResetThisOptic = useCallback(() => {
+    if (!activeReticleKey || !activeReticleStorageKey) return;
+    const updatedMap = resetReticleTuning(activeReticleStorageKey);
+    setSavedReticles(updatedMap);
+    // If resetting a per-weapon override, fall back cleanly to global optic setting or default
+    const freshLoaded = loadEffectiveReticleTuning(activeReticleKey, weaponId);
+    if (reticleScope === 'weapon' && freshLoaded.source !== 'weapon_override') {
+      setReticleScope('global');
+    }
+    reticleTuningRef.current = freshLoaded.tuning;
+    setReticleTuning(freshLoaded.tuning);
+    setExportPreview(null);
+    if (inMatch) {
+      onApplyReticleTuningRef.current?.(freshLoaded.tuning);
+    }
+  }, [activeReticleKey, activeReticleStorageKey, inMatch, reticleScope, weaponId]);
 
   const handleResetThisGun = useCallback(() => {
     const updatedMap = resetSavedAlignment(weaponId);
@@ -320,21 +489,37 @@ export const GunDebugPanel: React.FC<GunDebugPanelProps> = ({
   }, [inMatch, weaponId]);
 
   const singleWeaponJson = useMemo(() => {
-    return formatSingleWeaponOverrideJson(weaponId, getBaseOverride(weaponId), tuning);
-  }, [weaponId, tuning]);
+    const activeReticleExport =
+      activeReticleStorageKey && savedReticles[activeReticleStorageKey]
+        ? { key: activeReticleStorageKey, tuning: reticleTuning }
+        : activeReticleKey
+        ? { key: activeReticleStorageKey ?? activeReticleKey, tuning: reticleTuning }
+        : null;
+    return formatSingleWeaponOverrideJson(
+      weaponId,
+      getBaseOverride(weaponId),
+      tuning,
+      activeReticleExport,
+    );
+  }, [weaponId, tuning, activeReticleKey, activeReticleStorageKey, savedReticles, reticleTuning]);
 
   const allWeaponsJson = useMemo(() => {
     const mergedMap: Record<string, SightAlignmentTuning> = {
       ...savedIds,
       [weaponId]: { ...tuning, showHands: true },
     };
+    const mergedReticles: Record<string, ReticleTuning> = { ...savedReticles };
+    if (activeReticleStorageKey && savedReticles[activeReticleStorageKey]) {
+      mergedReticles[activeReticleStorageKey] = reticleTuning;
+    }
     return formatAllWeaponOverridesJson(
       WEAPON_REGISTRY.map((w) => w.id),
       getBaseOverride,
       getWeaponDefaultFov,
       mergedMap,
+      mergedReticles,
     );
-  }, [savedIds, weaponId, tuning]);
+  }, [savedIds, weaponId, tuning, savedReticles, activeReticleStorageKey, reticleTuning]);
 
   const copyToClipboard = useCallback(async (text: string, kind: 'single' | 'all') => {
     try {
@@ -360,13 +545,13 @@ export const GunDebugPanel: React.FC<GunDebugPanelProps> = ({
 
   const handleClose = useCallback(() => {
     // Ensure hands are restored before closing if user hid them during alignment
-    if (tuning.showHands === false && inMatch) {
-      onApplyTuning({ ...tuning, showHands: true });
+    if (tuningRef.current.showHands === false && inMatch) {
+      onApplyTuningRef.current({ ...tuningRef.current, showHands: true });
     }
-    onSetAdsLock(null);
-    onSetFreezeSway(false);
+    onSetAdsLockRef.current(null);
+    onSetFreezeSwayRef.current(false);
     onClose?.();
-  }, [inMatch, onApplyTuning, onClose, onSetAdsLock, onSetFreezeSway, tuning]);
+  }, [inMatch, onClose]);
 
   const activePosField: 'adsOffset' | 'hipOffset' = viewMode === 'ads' ? 'adsOffset' : 'hipOffset';
   const activeRotField: 'adsRotationDeg' | 'hipRotationDeg' =
@@ -401,9 +586,25 @@ export const GunDebugPanel: React.FC<GunDebugPanelProps> = ({
     });
   };
 
+  const updateReticleOffsetAxis = (index: 0 | 1 | 2, val: number) => {
+    commitReticleTuning((prev) => {
+      const nextOffset: Vec3Tuple = [...prev.offset] as Vec3Tuple;
+      nextOffset[index] = val;
+      return { ...prev, offset: nextOffset };
+    });
+  };
+
   const isCurrentGunSaved = Boolean(savedIds[weaponId]);
+  const isCurrentOpticSaved = Boolean(activeReticleStorageKey && savedReticles[activeReticleStorageKey]);
   const savedCount = Object.keys(savedIds).length;
+  const savedReticleCount = Object.keys(savedReticles).length;
   const activeFovValue = tuning.adsZoomFov ?? getWeaponDefaultFov(weaponId);
+  const opticSelectValue = activeReticleKey && activeReticleKey.startsWith('builtin_')
+    ? activeReticleKey
+    : opticId;
+  const activeOpticCatalogEntry = activeReticleKey
+    ? OPTIC_RETICLE_CATALOG.find((e) => e.id === activeReticleKey)
+    : null;
 
   return (
     <>
@@ -444,11 +645,11 @@ export const GunDebugPanel: React.FC<GunDebugPanelProps> = ({
                 Sight Alignment Editor
               </div>
               <div className="flex items-center gap-1.5 text-[9px] font-mono text-[#8e948f]">
-                <span>{isCurrentGunSaved ? 'Auto-Saved' : 'Default'}</span>
+                <span>{isCurrentGunSaved || isCurrentOpticSaved ? 'Auto-Saved' : 'Default'}</span>
                 <span>·</span>
-                <span>{savedCount} tuned</span>
+                <span>{savedCount} guns</span>
                 <span>·</span>
-                <span>Arrows / Shift+Arrow</span>
+                <span>{savedReticleCount} optics</span>
               </div>
             </div>
           </div>
@@ -495,7 +696,7 @@ export const GunDebugPanel: React.FC<GunDebugPanelProps> = ({
             </button>
           )}
 
-          {/* Weapon & Optic Selectors */}
+          {/* Weapon & Optic / Sight Selectors */}
           <div className="grid grid-cols-1 gap-1.5">
             <div>
               <label className="mb-0.5 block text-[10px] font-semibold uppercase tracking-[0.14em] text-[#c8b58a]">
@@ -503,6 +704,7 @@ export const GunDebugPanel: React.FC<GunDebugPanelProps> = ({
               </label>
               <select
                 data-testid="gun-debug-weapon-select"
+                aria-label="Select Weapon Model"
                 value={weaponId}
                 onChange={(e) => handleWeaponChange(e.target.value)}
                 className="w-full border border-[#d6cdb8]/20 bg-[#121614] px-2 py-1 text-xs font-medium text-[#e8e4da] focus:border-[#c98a2c] focus:outline-none cursor-pointer"
@@ -518,19 +720,46 @@ export const GunDebugPanel: React.FC<GunDebugPanelProps> = ({
 
             <div>
               <label className="mb-0.5 block text-[10px] font-semibold uppercase tracking-[0.14em] text-[#c8b58a]">
-                Optic Preview
+                Optic / Sight ({OPTIC_RETICLE_CATALOG.length} Reticles)
               </label>
               <select
                 data-testid="gun-debug-optic-select"
-                value={opticId}
-                onChange={(e) => handleOpticChange(e.target.value as OpticId)}
+                aria-label="Select Optic or Built-in Sight"
+                value={opticSelectValue}
+                onChange={(e) => handleOpticSelectorChange(e.target.value)}
                 className="w-full border border-[#d6cdb8]/20 bg-[#121614] px-2 py-1 text-xs font-medium text-[#e8e4da] focus:border-[#c98a2c] focus:outline-none cursor-pointer"
               >
-                {DEBUG_OPTICS.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.label}
-                  </option>
-                ))}
+                <optgroup label="Built-in Weapon Optics">
+                  {BUILTIN_OPTIC_ENTRIES.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {savedReticles[o.id] ? '★ ' : ''}
+                      {o.label}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="3D GLB Optics">
+                  {GLB_OPTIC_ENTRIES.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {savedReticles[o.id] || savedReticles[makeWeaponOpticReticleKey(weaponId, o.id)]
+                        ? '★ '
+                        : ''}
+                      {o.label}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Reflex & Holographic Sights">
+                  {RAIL_OPTIC_ENTRIES.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {savedReticles[o.id] || savedReticles[makeWeaponOpticReticleKey(weaponId, o.id)]
+                        ? '★ '
+                        : ''}
+                      {o.label}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Factory Sights">
+                  <option value="iron">Iron Sights (No Optic)</option>
+                </optgroup>
               </select>
             </div>
           </div>
@@ -689,6 +918,248 @@ export const GunDebugPanel: React.FC<GunDebugPanelProps> = ({
               decimals={1}
               onChange={(v) => commitTuning((prev) => ({ ...prev, adsZoomFov: v }))}
             />
+          </div>
+
+          {/* Per-Optic Reticle Tuning (Placement, Size, Color, Glow Intensity, Style) */}
+          <div
+            data-testid="reticle-tuning-section"
+            className="space-y-1.5 border-t border-[#d6cdb8]/16 pt-2"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#c98a2c]" />
+                <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#c98a2c] truncate">
+                  Optic Reticle
+                </span>
+              </div>
+              {activeReticleKey && (
+                <button
+                  type="button"
+                  data-testid="reticle-reset-btn"
+                  onClick={handleResetThisOptic}
+                  className="flex items-center gap-1 border border-[#b83a2d]/45 bg-[#b83a2d]/12 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[#e2857a] transition hover:bg-[#b83a2d]/24 cursor-pointer shrink-0"
+                >
+                  <RotateCcw className="h-2.5 w-2.5" />
+                  Reset This Optic
+                </button>
+              )}
+            </div>
+
+            {!activeReticleKey ? (
+              <p className="border border-[#d6cdb8]/12 bg-[#121614]/80 px-2 py-1.5 text-[10px] text-[#9b9689]">
+                Iron sights active — choose an optic or built-in sight above to tune reticle placement, size, color, and glow.
+              </p>
+            ) : (
+              <>
+                <div className="flex items-center justify-between gap-1 text-[9px] font-mono text-[#a7a194]">
+                  <span className="truncate" title={activeOpticCatalogEntry?.label ?? activeReticleKey}>
+                    {activeOpticCatalogEntry?.label ?? activeReticleKey}
+                  </span>
+                  <span className={isCurrentOpticSaved ? 'text-[#c98a2c] shrink-0' : 'shrink-0'}>
+                    {isCurrentOpticSaved ? 'Saved' : 'Default'}
+                  </span>
+                </div>
+
+                {/* Global vs Per-Weapon Override scope toggle for mountable optics */}
+                {!isBuiltInOptic && (
+                  <div className="grid grid-cols-2 gap-1">
+                    <button
+                      type="button"
+                      data-testid="reticle-scope-global"
+                      onClick={() => handleReticleScopeChange('global')}
+                      className={`border py-0.5 text-[9px] font-bold uppercase tracking-wider transition cursor-pointer ${
+                        reticleScope === 'global'
+                          ? 'border-[#c98a2c] bg-[#c98a2c]/22 text-[#f4d79e]'
+                          : 'border-[#d6cdb8]/16 bg-[#141816] text-[#9b9689] hover:text-[#e8e4da]'
+                      }`}
+                    >
+                      Global Optic
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="reticle-scope-weapon"
+                      onClick={() => handleReticleScopeChange('weapon')}
+                      className={`border py-0.5 text-[9px] font-bold uppercase tracking-wider transition cursor-pointer truncate px-1 ${
+                        reticleScope === 'weapon'
+                          ? 'border-[#c98a2c] bg-[#c98a2c]/22 text-[#f4d79e]'
+                          : 'border-[#d6cdb8]/16 bg-[#141816] text-[#9b9689] hover:text-[#e8e4da]'
+                      }`}
+                    >
+                      Only {weaponId}
+                    </button>
+                  </div>
+                )}
+
+                {/* Reticle Placement (Offset X/Y/Z) */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[9px] font-mono text-[#8e948f]">
+                    <span className="uppercase text-[#c8b58a]">Reticle Placement</span>
+                    <span>step 0.0005</span>
+                  </div>
+                  <PrecisionControlRow
+                    id="reticle-pos-x"
+                    label="X (L/R)"
+                    value={reticleTuning.offset[0]}
+                    min={-0.03}
+                    max={0.03}
+                    step={0.0005}
+                    decimals={4}
+                    onChange={(v) => updateReticleOffsetAxis(0, v)}
+                  />
+                  <PrecisionControlRow
+                    id="reticle-pos-y"
+                    label="Y (U/D)"
+                    value={reticleTuning.offset[1]}
+                    min={-0.03}
+                    max={0.03}
+                    step={0.0005}
+                    decimals={4}
+                    onChange={(v) => updateReticleOffsetAxis(1, v)}
+                  />
+                  <PrecisionControlRow
+                    id="reticle-pos-z"
+                    label="Z (Dep)"
+                    value={reticleTuning.offset[2]}
+                    min={-0.05}
+                    max={0.05}
+                    step={0.0005}
+                    decimals={4}
+                    onChange={(v) => updateReticleOffsetAxis(2, v)}
+                  />
+                </div>
+
+                {/* Reticle Size / Scale & Brightness / Glow Intensity */}
+                <div className="space-y-1 pt-0.5">
+                  <PrecisionControlRow
+                    id="reticle-scale"
+                    label="Size"
+                    value={reticleTuning.scale}
+                    min={0.2}
+                    max={3.0}
+                    step={0.05}
+                    unit="x"
+                    decimals={2}
+                    onChange={(v) => commitReticleTuning((prev) => ({ ...prev, scale: v }))}
+                  />
+                  <PrecisionControlRow
+                    id="reticle-glow"
+                    label="Glow"
+                    value={reticleTuning.glowIntensity}
+                    min={0.5}
+                    max={3.0}
+                    step={0.05}
+                    decimals={2}
+                    onChange={(v) => commitReticleTuning((prev) => ({ ...prev, glowIntensity: v }))}
+                  />
+                </div>
+
+                {/* Reticle Style Dropdown */}
+                <div className="flex items-center gap-1.5 text-[11px]">
+                  <label
+                    htmlFor="reticle-style-sel"
+                    className="w-12 shrink-0 font-mono text-[10px] uppercase text-[#a7a194]"
+                  >
+                    Style
+                  </label>
+                  <select
+                    id="reticle-style-sel"
+                    data-testid="reticle-style-select"
+                    aria-label="Reticle Style"
+                    value={reticleTuning.style}
+                    onChange={(e) =>
+                      commitReticleTuning((prev) => ({
+                        ...prev,
+                        style: e.target.value as ReticleStyle,
+                      }))
+                    }
+                    className="flex-1 border border-[#d6cdb8]/20 bg-[#121614] px-2 py-0.5 text-[11px] font-medium text-[#e8e4da] focus:border-[#c98a2c] focus:outline-none cursor-pointer"
+                  >
+                    {RETICLE_STYLE_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Reticle Color Swatches + Custom Hex Picker */}
+                <div className="space-y-1 pt-0.5">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="font-mono text-[10px] uppercase text-[#a7a194]">Color</span>
+                    <div className="flex items-center gap-1">
+                      {RETICLE_COLOR_PRESETS.map((preset) => {
+                        const active = reticleTuning.color.toLowerCase() === preset.hex.toLowerCase();
+                        return (
+                          <button
+                            key={preset.name}
+                            type="button"
+                            data-testid={`reticle-swatch-${preset.name.toLowerCase()}`}
+                            aria-label={`Reticle color ${preset.name}`}
+                            title={`${preset.name} (${preset.hex})`}
+                            onClick={() =>
+                              commitReticleTuning((prev) => ({ ...prev, color: preset.hex }))
+                            }
+                            className={`h-4 w-4 border transition cursor-pointer ${
+                              active
+                                ? 'border-white ring-1 ring-[#c98a2c] scale-110'
+                                : 'border-[#d6cdb8]/30 hover:scale-105'
+                            }`}
+                            style={{ backgroundColor: preset.hex }}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="color"
+                      data-testid="reticle-color-picker"
+                      aria-label="Custom Reticle Hex Color Picker"
+                      value={normalizeHexColor(reticleTuning.color, '#ff2218')}
+                      onChange={(e) =>
+                        commitReticleTuning((prev) => ({
+                          ...prev,
+                          color: normalizeHexColor(e.target.value, prev.color),
+                        }))
+                      }
+                      className="h-6 w-8 shrink-0 cursor-pointer border border-[#d6cdb8]/25 bg-[#111513] p-0.5"
+                    />
+                    <input
+                      type="text"
+                      data-testid="reticle-color-hex"
+                      aria-label="Custom Reticle Hex Code"
+                      value={hexDraft}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setHexDraft(raw);
+                        if (/^#?[0-9a-fA-F]{6}$/.test(raw.trim())) {
+                          commitReticleTuning((prev) => ({
+                            ...prev,
+                            color: normalizeHexColor(raw, prev.color),
+                          }));
+                        }
+                      }}
+                      onBlur={() => {
+                        const norm = normalizeHexColor(hexDraft, reticleTuning.color);
+                        setHexDraft(norm.toUpperCase());
+                        if (norm !== reticleTuning.color) {
+                          commitReticleTuning((prev) => ({ ...prev, color: norm }));
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.key === 'Enter') {
+                          const norm = normalizeHexColor(hexDraft, reticleTuning.color);
+                          setHexDraft(norm.toUpperCase());
+                          commitReticleTuning((prev) => ({ ...prev, color: norm }));
+                        }
+                      }}
+                      className="flex-1 border border-[#d6cdb8]/20 bg-[#111513] px-2 py-0.5 font-mono text-[10px] uppercase text-[#e8e4da] focus:border-[#c98a2c] focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </>
+            )}
           </div>
 
           {/* Operator Hand Placement (Right Hand & Left Hand Separately) */}

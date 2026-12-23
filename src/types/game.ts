@@ -746,6 +746,8 @@ export interface HudSnapshot {
   matchXpSummary: MatchXpBreakdown | null;
   // Story Campaign state (null in multiplayer / private matches)
   campaign: CampaignHudState | null;
+  // Silent Sight Alignment Sandbox flag (zero bots, zero timer, zero damage)
+  isSandbox?: boolean;
 }
 
 export type AppScreen =

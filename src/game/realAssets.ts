@@ -13,9 +13,14 @@ import {
   hasMapEnvAsset,
   hasModelAsset,
   hasOpticModelAsset,
-  hasWeaponModelAsset,
   loadAssetManifest,
 } from '../utils/assetManifest';
+import {
+  DEFAULT_RETICLE_TUNING,
+  normalizeHexColor,
+  type ReticleStyle,
+  type ReticleTuning,
+} from '../utils/sightAlignmentStorage';
 
 export interface WeaponMaterialGrade {
   /** Subtle multiplicative tonal grade applied on factory finish to prevent daylight blowout. */
@@ -883,6 +888,259 @@ export function isBuiltInOpticReticleMesh(meshName: string): boolean {
   return n.includes('red_dot') || n.includes('reddot') || n.includes('reticle');
 }
 
+export interface ReticleController {
+  group: THREE.Group;
+  basePosition: THREE.Vector3;
+  applyTuning: (tuning: ReticleTuning) => void;
+  dispose: () => void;
+}
+
+/**
+ * Creates a crisp, unlit 3D holographic reticle group (Dot, Circle + Dot, Crosshair Dot, or Chevron)
+ * that supports 60 FPS live updates to placement (offset X/Y/Z), size/scale, hex color, glow intensity,
+ * and reticle pattern without ever tinting or modifying surrounding clear optic glass.
+ */
+export function createAdjustableReticle(
+  basePosition: THREE.Vector3,
+  initialTuning: ReticleTuning = DEFAULT_RETICLE_TUNING,
+  baseScale = 1.0,
+  groupName = '__adjustable_optic_reticle__',
+): ReticleController {
+  const group = new THREE.Group();
+  group.name = groupName;
+  const anchor = basePosition.clone();
+
+  const coreMat = new THREE.MeshBasicMaterial({
+    color: 0xff2218,
+    transparent: true,
+    opacity: 1.0,
+    depthTest: true,
+    depthWrite: false,
+    toneMapped: false,
+    side: THREE.DoubleSide,
+  });
+
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0xff2218,
+    transparent: true,
+    opacity: 0.78,
+    depthTest: true,
+    depthWrite: false,
+    toneMapped: false,
+    side: THREE.DoubleSide,
+  });
+
+  const haloMat = new THREE.MeshBasicMaterial({
+    color: 0xff3528,
+    transparent: true,
+    opacity: 0.36,
+    blending: THREE.AdditiveBlending,
+    depthTest: true,
+    depthWrite: false,
+    toneMapped: false,
+    side: THREE.DoubleSide,
+  });
+
+  let activeGeometries: THREE.BufferGeometry[] = [];
+  let haloMeshes: THREE.Mesh[] = [];
+  let currentStyle: ReticleStyle | null = null;
+
+  const clearPattern = () => {
+    while (group.children.length > 0) {
+      group.remove(group.children[0]);
+    }
+    for (const g of activeGeometries) g.dispose();
+    activeGeometries = [];
+    haloMeshes = [];
+  };
+
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    activeGeometries.push(g);
+    return g;
+  };
+
+  const buildPattern = (style: ReticleStyle) => {
+    clearPattern();
+    currentStyle = style;
+
+    if (style === 'dot') {
+      const dot = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.00115, 18)), coreMat);
+      dot.renderOrder = 7;
+      group.add(dot);
+
+      const halo = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.00235, 18)), haloMat);
+      halo.position.z = -0.00018;
+      halo.renderOrder = 6;
+      group.add(halo);
+      haloMeshes.push(halo);
+      return;
+    }
+
+    if (style === 'circle_dot') {
+      const dot = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.00105, 16)), coreMat);
+      dot.renderOrder = 7;
+      group.add(dot);
+
+      const dotHalo = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.002, 16)), haloMat);
+      dotHalo.position.z = -0.00018;
+      dotHalo.renderOrder = 6;
+      group.add(dotHalo);
+      haloMeshes.push(dotHalo);
+
+      const ring = new THREE.Mesh(trackGeo(new THREE.RingGeometry(0.0046, 0.00525, 32)), ringMat);
+      ring.renderOrder = 7;
+      group.add(ring);
+
+      const ringHalo = new THREE.Mesh(trackGeo(new THREE.RingGeometry(0.00425, 0.00565, 32)), haloMat);
+      ringHalo.position.z = -0.00018;
+      ringHalo.renderOrder = 6;
+      group.add(ringHalo);
+      haloMeshes.push(ringHalo);
+
+      const tickGeo = trackGeo(new THREE.PlaneGeometry(0.00055, 0.0017));
+      const tickOffsets: [number, number, number][] = [
+        [0, 0.0056, 0],
+        [0, -0.0056, 0],
+        [0.0056, 0, Math.PI / 2],
+        [-0.0056, 0, Math.PI / 2],
+      ];
+      for (const [tx, ty, rotZ] of tickOffsets) {
+        const tick = new THREE.Mesh(tickGeo, ringMat);
+        tick.position.set(tx, ty, 0);
+        tick.rotation.z = rotZ;
+        tick.renderOrder = 7;
+        group.add(tick);
+      }
+      return;
+    }
+
+    if (style === 'crosshair_dot') {
+      const dot = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.00095, 16)), coreMat);
+      dot.renderOrder = 7;
+      group.add(dot);
+
+      const dotHalo = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.0019, 16)), haloMat);
+      dotHalo.position.z = -0.00018;
+      dotHalo.renderOrder = 6;
+      group.add(dotHalo);
+      haloMeshes.push(dotHalo);
+
+      const barGeo = trackGeo(new THREE.PlaneGeometry(0.00046, 0.0036));
+      const barHaloGeo = trackGeo(new THREE.PlaneGeometry(0.00095, 0.004));
+      const barPositions: [number, number, number][] = [
+        [0, 0.0038, 0],
+        [0, -0.0038, 0],
+        [0.0038, 0, Math.PI / 2],
+        [-0.0038, 0, Math.PI / 2],
+      ];
+      for (const [bx, by, rotZ] of barPositions) {
+        const bar = new THREE.Mesh(barGeo, ringMat);
+        bar.position.set(bx, by, 0);
+        bar.rotation.z = rotZ;
+        bar.renderOrder = 7;
+        group.add(bar);
+
+        const barHalo = new THREE.Mesh(barHaloGeo, haloMat);
+        barHalo.position.set(bx, by, -0.00018);
+        barHalo.rotation.z = rotZ;
+        barHalo.renderOrder = 6;
+        group.add(barHalo);
+        haloMeshes.push(barHalo);
+      }
+      return;
+    }
+
+    // Chevron (^ apex centered precisely at (0, 0) for dead-center zeroing)
+    const armLen = 0.0052;
+    const armThick = 0.00068;
+    const angle = Math.PI * 0.25; // 45° tactical chevron legs
+    const armGeo = trackGeo(new THREE.PlaneGeometry(armThick, armLen));
+    const armHaloGeo = trackGeo(new THREE.PlaneGeometry(armThick * 2.1, armLen * 1.08));
+    for (const side of [-1, 1] as const) {
+      const dx = side * Math.sin(angle) * (armLen * 0.5);
+      const dy = -Math.cos(angle) * (armLen * 0.5);
+      const arm = new THREE.Mesh(armGeo, coreMat);
+      arm.position.set(dx, dy, 0);
+      arm.rotation.z = side * angle;
+      arm.renderOrder = 7;
+      group.add(arm);
+
+      const armHalo = new THREE.Mesh(armHaloGeo, haloMat);
+      armHalo.position.set(dx, dy, -0.00018);
+      armHalo.rotation.z = side * angle;
+      armHalo.renderOrder = 6;
+      group.add(armHalo);
+      haloMeshes.push(armHalo);
+    }
+
+    const apexDot = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.00062, 12)), coreMat);
+    apexDot.renderOrder = 8;
+    group.add(apexDot);
+  };
+
+  const applyTuning = (tuning: ReticleTuning) => {
+    const safeStyle: ReticleStyle =
+      tuning.style === 'dot' ||
+      tuning.style === 'circle_dot' ||
+      tuning.style === 'crosshair_dot' ||
+      tuning.style === 'chevron'
+        ? tuning.style
+        : 'dot';
+    if (safeStyle !== currentStyle) {
+      buildPattern(safeStyle);
+    }
+
+    const ox = Number.isFinite(tuning.offset[0]) ? THREE.MathUtils.clamp(tuning.offset[0], -0.08, 0.08) : 0;
+    const oy = Number.isFinite(tuning.offset[1]) ? THREE.MathUtils.clamp(tuning.offset[1], -0.08, 0.08) : 0;
+    const oz = Number.isFinite(tuning.offset[2]) ? THREE.MathUtils.clamp(tuning.offset[2], -0.08, 0.08) : 0;
+    group.position.set(anchor.x + ox, anchor.y + oy, anchor.z + oz);
+
+    const safeScale = THREE.MathUtils.clamp(
+      Number.isFinite(tuning.scale) ? tuning.scale : 1.0,
+      0.2,
+      3.0,
+    );
+    group.scale.setScalar(safeScale * baseScale);
+
+    const hex = normalizeHexColor(tuning.color, '#ff2218');
+    const glow = THREE.MathUtils.clamp(
+      Number.isFinite(tuning.glowIntensity) ? tuning.glowIntensity : 1.4,
+      0.5,
+      3.0,
+    );
+    const glowNorm = (glow - 0.5) / 2.5; // 0..1
+    const coreColor = new THREE.Color(hex).multiplyScalar(THREE.MathUtils.lerp(0.65, 1.85, glowNorm));
+    const ringColor = new THREE.Color(hex).multiplyScalar(THREE.MathUtils.lerp(0.58, 1.55, glowNorm));
+    const haloColor = new THREE.Color(hex).multiplyScalar(THREE.MathUtils.lerp(0.55, 1.45, glowNorm));
+
+    coreMat.color.copy(coreColor);
+    coreMat.opacity = THREE.MathUtils.clamp(0.58 + glowNorm * 0.42, 0.55, 1.0);
+    ringMat.color.copy(ringColor);
+    ringMat.opacity = THREE.MathUtils.clamp(0.42 + glowNorm * 0.52, 0.4, 0.96);
+    haloMat.color.copy(haloColor);
+    haloMat.opacity = THREE.MathUtils.clamp(0.1 + glowNorm * 0.58, 0.08, 0.7);
+
+    const haloScale = THREE.MathUtils.lerp(0.86, 1.32, glowNorm);
+    for (const hm of haloMeshes) {
+      hm.scale.setScalar(haloScale);
+    }
+  };
+
+  applyTuning(initialTuning);
+
+  return {
+    group,
+    basePosition: anchor,
+    applyTuning,
+    dispose: () => {
+      clearPattern();
+      coreMat.dispose();
+      ringMat.dispose();
+      haloMat.dispose();
+    },
+  };
+}
+
 /**
  * Instantiates a sculpted 3D weapon GLB normalized to targetLength along -Z (camera forward),
  * upright (top rail +Y, magazine/grip -Y), with welded smooth normals, Mastery camo support,
@@ -894,7 +1152,13 @@ export function createFittedWeaponModelInstance(
   camoHex?: string,
   camoId?: CamoId,
   materialGrade?: WeaponMaterialGrade,
-): { group: THREE.Group; sockets: WeaponGlbSockets; dispose: () => void } {
+  initialReticleTuning?: ReticleTuning,
+): {
+  group: THREE.Group;
+  sockets: WeaponGlbSockets;
+  reticleController?: ReticleController;
+  dispose: () => void;
+} {
   const wrapper = new THREE.Group();
   const uprightPivot = new THREE.Group();
   const orientPivot = new THREE.Group();
@@ -1021,10 +1285,12 @@ export function createFittedWeaponModelInstance(
     return wrapper.worldToLocal(center);
   };
 
+  let reticleController: ReticleController | undefined;
+
   if (opticLensMeshes.length > 0) {
     // Built-in optic lenses cleared to crystal-clear glass:
-    // - Multi-pane EOTech + magnifier (ar_vx4): mount glowing EOTech holographic ring + 1-MOA center dot
-    // - Single-pane reflex sight (smg_p90_pdw Glass3_glass_0): preserve housing + project crisp glowing red dot dead-center
+    // - Multi-pane EOTech + magnifier (ar_vx4): mount adjustable EOTech holographic ring + 1-MOA center dot
+    // - Single-pane reflex sight (smg_p90_pdw Glass3_glass_0): preserve housing + project crisp adjustable dot dead-center
     const eotechLenses = opticLensMeshes.filter((m) => m.name.toLowerCase().includes('eotech'));
     const isHoloEotech = eotechLenses.length > 0;
     const reticleAnchorMeshes = isHoloEotech ? eotechLenses : opticLensMeshes;
@@ -1036,71 +1302,20 @@ export function createFittedWeaponModelInstance(
       const sightPoint = new THREE.Vector3(lensCenter.x, lensCenter.y, reticleCenter.z);
       sockets.opticCenter = sightPoint.clone();
 
-      const reticleGroup = new THREE.Group();
-      reticleGroup.name = '__builtin_optic_reticle__';
-      reticleGroup.position.copy(sightPoint);
-
-      const dotMat = new THREE.MeshBasicMaterial({
-        color: 0xff2218,
-        transparent: true,
-        opacity: 1.0,
-        depthTest: true,
-        depthWrite: false,
-        toneMapped: false,
-        side: THREE.DoubleSide,
-      });
-      const haloMat = new THREE.MeshBasicMaterial({
-        color: 0xff3528,
-        transparent: true,
-        opacity: isHoloEotech ? 0.68 : 0.35,
-        depthTest: true,
-        depthWrite: false,
-        toneMapped: false,
-        side: THREE.DoubleSide,
-      });
-      ownedMaterials.push(dotMat, haloMat);
-
-      // Crisp glowing center red dot (unlit, toneMapped: false so it stays bright against sky & dark rooms)
-      const dotGeo = new THREE.CircleGeometry(isHoloEotech ? 0.00105 : 0.00125, 16);
-      const dotMesh = new THREE.Mesh(dotGeo, dotMat);
-      dotMesh.renderOrder = 7;
-      reticleGroup.add(dotMesh);
-      ownedGeometries.push(dotGeo);
-
-      if (isHoloEotech) {
-        // Holographic EOTech outer ring + 4 micro stadia ticks
-        const ringGeo = new THREE.RingGeometry(0.0046, 0.00525, 28);
-        const ringMesh = new THREE.Mesh(ringGeo, haloMat);
-        ringMesh.renderOrder = 6;
-        reticleGroup.add(ringMesh);
-        ownedGeometries.push(ringGeo);
-
-        const tickGeo = new THREE.PlaneGeometry(0.00055, 0.0017);
-        ownedGeometries.push(tickGeo);
-        const tickOffsets: [number, number, number][] = [
-          [0, 0.0056, 0],
-          [0, -0.0056, 0],
-          [0.0056, 0, Math.PI / 2],
-          [-0.0056, 0, Math.PI / 2],
-        ];
-        for (const [tx, ty, rotZ] of tickOffsets) {
-          const tick = new THREE.Mesh(tickGeo, haloMat);
-          tick.position.set(tx, ty, 0);
-          tick.rotation.z = rotZ;
-          tick.renderOrder = 6;
-          reticleGroup.add(tick);
-        }
-      } else {
-        // Subtle crisp optical glow halo around the single-pane reflex red dot
-        const glowGeo = new THREE.CircleGeometry(0.0022, 16);
-        const glowMesh = new THREE.Mesh(glowGeo, haloMat);
-        glowMesh.position.z = -0.0002;
-        glowMesh.renderOrder = 6;
-        reticleGroup.add(glowMesh);
-        ownedGeometries.push(glowGeo);
-      }
-
-      wrapper.add(reticleGroup);
+      const defaultBuiltIn: ReticleTuning = initialReticleTuning ?? {
+        offset: [0, 0, 0],
+        scale: 1.0,
+        color: '#ff2218',
+        glowIntensity: isHoloEotech ? 1.45 : 1.4,
+        style: isHoloEotech ? 'circle_dot' : 'dot',
+      };
+      reticleController = createAdjustableReticle(
+        sightPoint,
+        defaultBuiltIn,
+        1.0,
+        '__builtin_optic_reticle__',
+      );
+      wrapper.add(reticleController.group);
     }
   } else if (preservedReticleMeshes.length > 0) {
     sockets.opticCenter = computeMeshesLocalCenter(preservedReticleMeshes);
@@ -1109,7 +1324,9 @@ export function createFittedWeaponModelInstance(
   return {
     group: wrapper,
     sockets,
+    reticleController,
     dispose: () => {
+      reticleController?.dispose();
       ownedMaterials.forEach((m) => m.dispose());
       ownedGeometries.forEach((g) => g.dispose());
     },
@@ -1189,8 +1406,10 @@ export function loadOpticModelTemplate(opticId: string): Promise<LoadedPropTempl
 
 export interface FittedOpticInstance {
   group: THREE.Group;
-  /** Local-space center of the illuminated red dot inside the optic window. */
+  /** Local-space center of the illuminated reticle inside the optic window. */
   reticleCenter: THREE.Vector3;
+  /** Live 60 FPS controller for reticle placement, scale, color, glow intensity, and style. */
+  reticleController: ReticleController;
   dispose: () => void;
 }
 
@@ -1198,11 +1417,12 @@ export interface FittedOpticInstance {
  * Normalizes a loaded standalone optic .glb to rest flush on a rail at y = 0, facing -Z forward.
  * Preserves native normals & embedded PBR textures (zero mergeVertices, zero brushedNormal),
  * replaces lens meshes with crystal-clear glass (opacity 0.08, depthWrite: false, castShadow: false),
- * and centers a glowing unlit red dot reticle dead-on the sight axis.
+ * and centers a glowing unlit adjustable reticle dead-on the sight axis.
  */
 export function createFittedOpticModelInstance(
   tpl: LoadedPropTemplate,
   targetLength: number,
+  initialReticleTuning?: ReticleTuning,
 ): FittedOpticInstance {
   const wrapper = new THREE.Group();
   wrapper.name = `OpticGLB_${tpl.slug}`;
@@ -1301,49 +1521,21 @@ export function createFittedOpticModelInstance(
     }
   }
 
-  // Mount glowing unlit red dot dead-center on the optic sight axis
-  const dotGroup = new THREE.Group();
-  dotGroup.name = '__optic_glb_reticle__';
-  dotGroup.position.copy(reticleCenter);
-
-  const dotMat = new THREE.MeshBasicMaterial({
-    color: 0xff2218,
-    transparent: true,
-    opacity: 1.0,
-    depthTest: true,
-    depthWrite: false,
-    toneMapped: false,
-    side: THREE.DoubleSide,
-  });
-  const haloMat = new THREE.MeshBasicMaterial({
-    color: 0xff3528,
-    transparent: true,
-    opacity: 0.38,
-    depthTest: true,
-    depthWrite: false,
-    toneMapped: false,
-    side: THREE.DoubleSide,
-  });
-  ownedMaterials.push(dotMat, haloMat);
-
-  const dotGeo = new THREE.CircleGeometry(0.0011, 16);
-  const dotMesh = new THREE.Mesh(dotGeo, dotMat);
-  dotMesh.renderOrder = 7;
-  dotGroup.add(dotMesh);
-
-  const haloGeo = new THREE.CircleGeometry(0.0021, 16);
-  const haloMesh = new THREE.Mesh(haloGeo, haloMat);
-  haloMesh.position.z = -0.0002;
-  haloMesh.renderOrder = 6;
-  dotGroup.add(haloMesh);
-  ownedGeometries.push(dotGeo, haloGeo);
-
-  wrapper.add(dotGroup);
+  // Mount live-adjustable glowing unlit reticle dead-center on the optic sight axis
+  const reticleController = createAdjustableReticle(
+    reticleCenter,
+    initialReticleTuning ?? DEFAULT_RETICLE_TUNING,
+    1.0,
+    '__optic_glb_reticle__',
+  );
+  wrapper.add(reticleController.group);
 
   return {
     group: wrapper,
     reticleCenter,
+    reticleController,
     dispose: () => {
+      reticleController.dispose();
       ownedMaterials.forEach((m) => m.dispose());
       ownedGeometries.forEach((g) => g.dispose());
     },

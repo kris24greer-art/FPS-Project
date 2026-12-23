@@ -302,40 +302,59 @@ export function tuningToWeaponModelOverride(
   return out;
 }
 
-/** Export a single calibrated weapon entry formatted as valid JSON matching WEAPON_MODEL_OVERRIDES. */
+/** Export a single calibrated weapon entry formatted as valid JSON matching WEAPON_MODEL_OVERRIDES (plus optional active reticle override). */
 export function formatSingleWeaponOverrideJson(
   weaponId: string,
   base: WeaponModelOverride,
   tuning: SightAlignmentTuning,
+  activeReticle?: { key: string; tuning: ReticleTuning } | null,
 ): string {
-  return JSON.stringify(
-    {
-      [weaponId]: tuningToWeaponModelOverride(base, tuning),
-    },
-    null,
-    2,
-  );
+  const payload: Record<string, unknown> = {
+    [weaponId]: tuningToWeaponModelOverride(base, tuning),
+  };
+  if (activeReticle) {
+    payload.OPTIC_RETICLE_OVERRIDES = {
+      [activeReticle.key]: sanitizeReticleTuning(activeReticle.tuning, activeReticle.tuning),
+    };
+  }
+  return JSON.stringify(payload, null, 2);
 }
 
-/** Export ALL weapons (merging saved localStorage calibrations over code defaults) formatted for WEAPON_MODEL_OVERRIDES. */
+/** Export ALL weapons (merging saved localStorage calibrations over code defaults) formatted for WEAPON_MODEL_OVERRIDES (and optional OPTIC_RETICLE_OVERRIDES). */
 export function formatAllWeaponOverridesJson(
   weaponIds: string[],
   getBaseOverride: (weaponId: string) => WeaponModelOverride,
   getDefaultAdsFov: (weaponId: string) => number,
   savedMap: Record<string, SightAlignmentTuning>,
+  savedReticles?: Record<string, ReticleTuning>,
 ): string {
-  const result: Record<string, WeaponModelOverride> = {};
+  const weaponsResult: Record<string, WeaponModelOverride> = {};
   for (const id of weaponIds) {
     const base = getBaseOverride(id);
     const saved = savedMap[id];
     if (saved) {
       const fallback = buildTuningFromOverride(base, getDefaultAdsFov(id));
-      result[id] = tuningToWeaponModelOverride(base, sanitizeSightAlignmentTuning(saved, fallback));
+      weaponsResult[id] = tuningToWeaponModelOverride(base, sanitizeSightAlignmentTuning(saved, fallback));
     } else {
-      result[id] = base;
+      weaponsResult[id] = base;
     }
   }
-  return JSON.stringify(result, null, 2);
+  if (savedReticles && Object.keys(savedReticles).length > 0) {
+    const sanitizedReticles: Record<string, ReticleTuning> = {};
+    for (const [key, val] of Object.entries(savedReticles)) {
+      const baseOpticKey = extractBaseOpticKey(key);
+      sanitizedReticles[key] = sanitizeReticleTuning(val, getDefaultReticleTuning(baseOpticKey));
+    }
+    return JSON.stringify(
+      {
+        WEAPON_MODEL_OVERRIDES: weaponsResult,
+        OPTIC_RETICLE_OVERRIDES: sanitizedReticles,
+      },
+      null,
+      2,
+    );
+  }
+  return JSON.stringify(weaponsResult, null, 2);
 }
 
 /** Pure keyboard nudge calculator for sliders & numeric inputs (Shift = 10x larger step). */
@@ -350,4 +369,359 @@ export function computeNudgedValue(
 ): number {
   const delta = direction * step * (shiftKey ? 10 : 1);
   return roundAlignmentNumber(clampAlignmentNumber(current + delta, min, max), decimals);
+}
+
+// ============================================================================
+// PER-OPTIC RETICLE TUNING (Placement, Size, Color, Glow Intensity, Style)
+// ============================================================================
+
+export const RETICLE_TUNING_STORAGE_KEY = 'vanguard_zero_optic_reticles_v1';
+
+export type ReticleStyle = 'dot' | 'circle_dot' | 'crosshair_dot' | 'chevron';
+
+export interface ReticleTuning {
+  /** Fine [x, y, z] offset inside the optic window in meters (step 0.0005 / 0.001). */
+  offset: Vec3Tuple;
+  /** Uniform reticle diameter/scale multiplier (0.2 to 3.0, 1.0 = default). */
+  scale: number;
+  /** Hex color string (#rrggbb). */
+  color: string;
+  /** Emissive brightness / glow intensity multiplier (0.5 to 3.0). */
+  glowIntensity: number;
+  /** Reticle geometry pattern. */
+  style: ReticleStyle;
+}
+
+export interface ReticleColorPreset {
+  name: string;
+  hex: string;
+}
+
+export const RETICLE_COLOR_PRESETS: ReticleColorPreset[] = [
+  { name: 'Red', hex: '#ff2218' },
+  { name: 'Green', hex: '#22ff66' },
+  { name: 'Amber', hex: '#ffaa1a' },
+  { name: 'Cyan', hex: '#00e5ff' },
+  { name: 'White', hex: '#ffffff' },
+  { name: 'Magenta', hex: '#ff2ee6' },
+];
+
+export const RETICLE_STYLE_OPTIONS: { id: ReticleStyle; label: string }[] = [
+  { id: 'dot', label: 'Dot' },
+  { id: 'circle_dot', label: 'Circle + Dot' },
+  { id: 'crosshair_dot', label: 'Crosshair Dot' },
+  { id: 'chevron', label: 'Chevron' },
+];
+
+export interface OpticReticleCatalogEntry {
+  id: string;
+  label: string;
+  group: 'builtin' | 'glb' | 'rail';
+  weaponId?: string;
+  opticAttachmentId?: string;
+  defaultTuning: ReticleTuning;
+}
+
+export const DEFAULT_RETICLE_TUNING: ReticleTuning = {
+  offset: [0, 0, 0],
+  scale: 1.0,
+  color: '#ff2218',
+  glowIntensity: 1.4,
+  style: 'dot',
+};
+
+export const OPTIC_RETICLE_CATALOG: OpticReticleCatalogEntry[] = [
+  {
+    id: 'builtin_ar_vx4',
+    label: 'AR-15 Tactical — Built-in EOTech Sight',
+    group: 'builtin',
+    weaponId: 'ar_vx4',
+    opticAttachmentId: 'iron',
+    defaultTuning: { offset: [0, 0, 0], scale: 1.0, color: '#ff2218', glowIntensity: 1.45, style: 'circle_dot' },
+  },
+  {
+    id: 'builtin_smg_p90_pdw',
+    label: 'FN P90 Tactical — Built-in Reflex Sight',
+    group: 'builtin',
+    weaponId: 'smg_p90_pdw',
+    opticAttachmentId: 'iron',
+    defaultTuning: { offset: [0, 0, 0], scale: 1.0, color: '#ff2218', glowIntensity: 1.4, style: 'dot' },
+  },
+  {
+    id: 'builtin_sp_plasma_rifle',
+    label: 'Plasma Gun — Built-in Holographic Sight',
+    group: 'builtin',
+    weaponId: 'sp_plasma_rifle',
+    opticAttachmentId: 'iron',
+    defaultTuning: { offset: [0, 0, 0], scale: 1.0, color: '#00e5ff', glowIntensity: 1.7, style: 'crosshair_dot' },
+  },
+  {
+    id: 'red_dot_sight',
+    label: 'Red Dot Sight (red_dot_sight.glb)',
+    group: 'glb',
+    opticAttachmentId: 'red_dot_sight',
+    defaultTuning: { offset: [0, 0, 0], scale: 1.0, color: '#ff2218', glowIntensity: 1.4, style: 'dot' },
+  },
+  {
+    id: 'crimson_trace_cts-1550_red_dot_sight',
+    label: 'Crimson Trace CTS-1550 (crimson_trace_cts-1550.glb)',
+    group: 'glb',
+    opticAttachmentId: 'crimson_trace_cts-1550_red_dot_sight',
+    defaultTuning: { offset: [0, 0, 0], scale: 1.0, color: '#ff2218', glowIntensity: 1.4, style: 'dot' },
+  },
+  {
+    id: 'red_dot',
+    label: 'Red Dot 1 (Micro Reflex)',
+    group: 'rail',
+    opticAttachmentId: 'red_dot',
+    defaultTuning: { offset: [0, 0, 0], scale: 1.0, color: '#ff2218', glowIntensity: 1.4, style: 'dot' },
+  },
+  {
+    id: 'red_dot_2',
+    label: 'Red Dot 2 (Arched Reflex)',
+    group: 'rail',
+    opticAttachmentId: 'red_dot_2',
+    defaultTuning: { offset: [0, 0, 0], scale: 1.0, color: '#ff2218', glowIntensity: 1.4, style: 'dot' },
+  },
+  {
+    id: 'red_dot_3',
+    label: 'Red Dot 3 (Dome Reflex)',
+    group: 'rail',
+    opticAttachmentId: 'red_dot_3',
+    defaultTuning: { offset: [0, 0, 0], scale: 1.0, color: '#ff2218', glowIntensity: 1.4, style: 'dot' },
+  },
+  {
+    id: 'red_dot_4',
+    label: 'Red Dot 4 (Tubular Aimpoint)',
+    group: 'rail',
+    opticAttachmentId: 'red_dot_4',
+    defaultTuning: { offset: [0, 0, 0], scale: 1.0, color: '#ff2218', glowIntensity: 1.4, style: 'dot' },
+  },
+  {
+    id: 'red_dot_5',
+    label: 'Red Dot 5 (OKP-7 Open Hood)',
+    group: 'rail',
+    opticAttachmentId: 'red_dot_5',
+    defaultTuning: { offset: [0, 0, 0], scale: 1.0, color: '#22ff66', glowIntensity: 1.45, style: 'chevron' },
+  },
+  {
+    id: 'red_dot_6',
+    label: 'Red Dot 6 (Double-Hood Reflex)',
+    group: 'rail',
+    opticAttachmentId: 'red_dot_6',
+    defaultTuning: { offset: [0, 0, 0], scale: 1.0, color: '#ff2218', glowIntensity: 1.4, style: 'dot' },
+  },
+  {
+    id: 'holo_1',
+    label: 'Holo 1 (Tubular Green Ring)',
+    group: 'rail',
+    opticAttachmentId: 'holo_1',
+    defaultTuning: { offset: [0, 0, 0], scale: 1.0, color: '#22ff66', glowIntensity: 1.45, style: 'circle_dot' },
+  },
+  {
+    id: 'holo',
+    label: 'Holo 2 (EOTech Classic)',
+    group: 'rail',
+    opticAttachmentId: 'holo',
+    defaultTuning: { offset: [0, 0, 0], scale: 1.0, color: '#ff2218', glowIntensity: 1.45, style: 'circle_dot' },
+  },
+  {
+    id: 'holo_3',
+    label: 'Holo 3 (Wide Tactical Holo)',
+    group: 'rail',
+    opticAttachmentId: 'holo_3',
+    defaultTuning: { offset: [0, 0, 0], scale: 1.0, color: '#ff2218', glowIntensity: 1.45, style: 'circle_dot' },
+  },
+];
+
+const BUILTIN_OPTIC_BY_WEAPON: Record<string, string> = {
+  ar_vx4: 'builtin_ar_vx4',
+  smg_p90_pdw: 'builtin_smg_p90_pdw',
+  sp_plasma_rifle: 'builtin_sp_plasma_rifle',
+};
+
+/** Resolve the active optic reticle key for a given weapon + equipped optic attachment. */
+export function resolveActiveReticleKey(weaponId: string, opticId: string): string | null {
+  // Weapons with permanent molded optics always use their built-in sight on iron or default
+  if (weaponId === 'ar_vx4' || weaponId === 'smg_p90_pdw') {
+    return BUILTIN_OPTIC_BY_WEAPON[weaponId];
+  }
+  if (opticId === 'iron') {
+    return BUILTIN_OPTIC_BY_WEAPON[weaponId] ?? null;
+  }
+  if (opticId === 'acog' || opticId === 'sniper_8x' || opticId === 'thermal') {
+    return null;
+  }
+  return opticId;
+}
+
+/** Build a per-weapon override storage key (`weaponId::opticKey`). */
+export function makeWeaponOpticReticleKey(weaponId: string, opticKey: string): string {
+  return `${weaponId}::${opticKey}`;
+}
+
+/** Extract the base optic key from either a global key (`red_dot_sight`) or a weapon-scoped key (`ar_an94::red_dot_sight`). */
+export function extractBaseOpticKey(storageKey: string): string {
+  const sep = storageKey.indexOf('::');
+  return sep >= 0 ? storageKey.slice(sep + 2) : storageKey;
+}
+
+export function getDefaultReticleTuning(opticKey: string): ReticleTuning {
+  const entry = OPTIC_RETICLE_CATALOG.find((o) => o.id === opticKey);
+  if (entry) {
+    return {
+      offset: [...entry.defaultTuning.offset],
+      scale: entry.defaultTuning.scale,
+      color: entry.defaultTuning.color,
+      glowIntensity: entry.defaultTuning.glowIntensity,
+      style: entry.defaultTuning.style,
+    };
+  }
+  return {
+    offset: [...DEFAULT_RETICLE_TUNING.offset],
+    scale: DEFAULT_RETICLE_TUNING.scale,
+    color: DEFAULT_RETICLE_TUNING.color,
+    glowIntensity: DEFAULT_RETICLE_TUNING.glowIntensity,
+    style: DEFAULT_RETICLE_TUNING.style,
+  };
+}
+
+export function normalizeHexColor(raw: unknown, fallback = '#ff2218'): string {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim().toLowerCase();
+  if (/^#[0-9a-f]{6}$/.test(trimmed)) return trimmed;
+  if (/^[0-9a-f]{6}$/.test(trimmed)) return `#${trimmed}`;
+  if (/^#[0-9a-f]{3}$/.test(trimmed)) {
+    return `#${trimmed[1]}${trimmed[1]}${trimmed[2]}${trimmed[2]}${trimmed[3]}${trimmed[3]}`;
+  }
+  return fallback;
+}
+
+export function sanitizeReticleTuning(raw: unknown, fallback: ReticleTuning): ReticleTuning {
+  if (!raw || typeof raw !== 'object') {
+    return {
+      offset: [...fallback.offset],
+      scale: fallback.scale,
+      color: fallback.color,
+      glowIntensity: fallback.glowIntensity,
+      style: fallback.style,
+    };
+  }
+  const obj = raw as Record<string, unknown>;
+  const scaleRaw = Number(obj.scale);
+  const scale = Number.isFinite(scaleRaw)
+    ? roundAlignmentNumber(clampAlignmentNumber(scaleRaw, 0.2, 3.0), 2)
+    : fallback.scale;
+  const glowRaw = Number(obj.glowIntensity);
+  const glowIntensity = Number.isFinite(glowRaw)
+    ? roundAlignmentNumber(clampAlignmentNumber(glowRaw, 0.5, 3.0), 2)
+    : fallback.glowIntensity;
+  const styleCandidate = obj.style;
+  const style: ReticleStyle =
+    styleCandidate === 'dot' ||
+    styleCandidate === 'circle_dot' ||
+    styleCandidate === 'crosshair_dot' ||
+    styleCandidate === 'chevron'
+      ? styleCandidate
+      : fallback.style;
+
+  return {
+    offset: sanitizeTuple(obj.offset, fallback.offset, -0.08, 0.08, 4),
+    scale,
+    color: normalizeHexColor(obj.color, fallback.color),
+    glowIntensity,
+    style,
+  };
+}
+
+/** Load all saved per-optic & per-weapon reticle overrides from localStorage. */
+export function loadAllSavedReticles(
+  storage: StorageLike | null = getDefaultStorage(),
+): Record<string, ReticleTuning> {
+  if (!storage) return {};
+  try {
+    const raw = storage.getItem(RETICLE_TUNING_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as Record<string, ReticleTuning>;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Resolve the effective reticle tuning for an optic (optionally mounted on a specific weapon):
+ * 1) Per-weapon override (`weaponId::opticKey`) if saved
+ * 2) Global optic setting (`opticKey`) if saved
+ * 3) Built-in catalog default
+ */
+export function loadEffectiveReticleTuning(
+  opticKey: string,
+  weaponId?: string,
+  storage: StorageLike | null = getDefaultStorage(),
+): { tuning: ReticleTuning; source: 'weapon_override' | 'optic_global' | 'default' } {
+  const fallback = getDefaultReticleTuning(opticKey);
+  const all = loadAllSavedReticles(storage);
+  if (weaponId) {
+    const scopedKey = makeWeaponOpticReticleKey(weaponId, opticKey);
+    if (all[scopedKey]) {
+      return {
+        tuning: sanitizeReticleTuning(all[scopedKey], fallback),
+        source: 'weapon_override',
+      };
+    }
+  }
+  if (all[opticKey]) {
+    return {
+      tuning: sanitizeReticleTuning(all[opticKey], fallback),
+      source: 'optic_global',
+    };
+  }
+  return { tuning: fallback, source: 'default' };
+}
+
+/** Save a reticle tuning entry under either a global optic key or a weapon-scoped override key. */
+export function saveReticleTuning(
+  storageKey: string,
+  tuning: ReticleTuning,
+  storage: StorageLike | null = getDefaultStorage(),
+): Record<string, ReticleTuning> {
+  const all = loadAllSavedReticles(storage);
+  const fallback = getDefaultReticleTuning(extractBaseOpticKey(storageKey));
+  const next: Record<string, ReticleTuning> = {
+    ...all,
+    [storageKey]: sanitizeReticleTuning(tuning, fallback),
+  };
+  if (storage) {
+    try {
+      storage.setItem(RETICLE_TUNING_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore quota / private-mode storage errors
+    }
+  }
+  return next;
+}
+
+/** Delete one optic (or per-weapon optic override) entry from localStorage. */
+export function resetReticleTuning(
+  storageKey: string,
+  storage: StorageLike | null = getDefaultStorage(),
+): Record<string, ReticleTuning> {
+  const all = loadAllSavedReticles(storage);
+  if (!(storageKey in all)) return all;
+  const next = { ...all };
+  delete next[storageKey];
+  if (storage) {
+    try {
+      if (Object.keys(next).length === 0) {
+        storage.removeItem(RETICLE_TUNING_STORAGE_KEY);
+      } else {
+        storage.setItem(RETICLE_TUNING_STORAGE_KEY, JSON.stringify(next));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  return next;
 }

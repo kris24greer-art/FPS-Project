@@ -640,7 +640,6 @@ export function computeEffectiveWeaponStats(
   const ttkMs = computeOptimalTtkMs(damageClose, weapon.rpm, weapon.fireMode, weapon.weaponClass);
   const ttkHeadMs = computeOptimalTtkMs(closeHeadTotal, weapon.rpm, weapon.fireMode, weapon.weaponClass);
 
-  const damageBar = Math.min(100, Math.round(weapon.pellets > 1 ? damageClose * 0.68 : weapon.damage * 0.92));
   const rangeBar = Math.min(100, Math.round((rangeFalloffEnd / 145) * 100));
   const accuracyBar = Math.min(100, Math.max(18, Math.round(100 - adsSpread * 18 - recoilHorizontal * 14)));
   const controlBar = Math.min(100, Math.max(18, Math.round(100 - recoilVertical * 15)));

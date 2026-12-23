@@ -52,6 +52,8 @@ import {
 import { buildMap3D, buildOperatorAvatar, BuiltMapScene } from './mapBuilder';
 import { multiplayerNet, RemotePlayerSnapshot } from './network';
 import { TacticalPostProcessor } from './postfx';
+import { ReticleTuning } from '../utils/sightAlignmentStorage';
+import { detectSoftwareWebGL } from '../utils/webgl';
 import { XP_REWARDS } from './progression';
 import {
   loadBiomeHdri,
@@ -164,21 +166,6 @@ interface RemotePeerActor {
   deaths: number;
   score: number;
   lastUpdate: number;
-}
-
-function detectSoftwareWebGL(): boolean {
-  try {
-    const canvas = document.createElement('canvas');
-    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
-    if (!gl) return true;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param) || '');
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-  } catch {
-    return true;
-  }
 }
 
 export type CareerMatchEventKind =
@@ -436,6 +423,8 @@ export class VanguardFPSEngine {
   private debugAdsLock: boolean | null = null;
   private debugFreezeSway = false;
   private debugTuning: GunDebugTuning | null = null;
+  private debugReticleTuning: ReticleTuning | null = null;
+  private sightSandboxMode = false;
   private burstShotIndex = 0;
   private timeSinceLastShot = 1;
   private pendingRecoilPitch = 0;
@@ -1022,6 +1011,7 @@ export class VanguardFPSEngine {
   }
 
   public startMatch(opts: MatchStartOptions): void {
+    this.sightSandboxMode = false;
     this.campaignMission = null;
     this.campaignRuntime = null;
     soundEngine.unlock();
@@ -1217,6 +1207,7 @@ export class VanguardFPSEngine {
   }
 
   public startCampaignMission(opts: CampaignStartOptions): void {
+    this.sightSandboxMode = false;
     const mission = opts.mission;
     soundEngine.unlock();
     this.clearDynamicEntities();
@@ -1574,11 +1565,120 @@ export class VanguardFPSEngine {
     this.onMatchOver(finalSnap);
   }
 
+  /**
+   * Launches a completely silent, lightweight Sight Alignment Sandbox:
+   * - Zero bots (bypasses MIN_ENEMY_BOTS match clamp)
+   * - Zero match timer countdown / objective simulation
+   * - Zero damage / death / announcer audio or HUD banners
+   */
+  public startSightSandbox(opts: {
+    mapId: string;
+    loadout: LoadoutSlot;
+    localName: string;
+    weaponId: string;
+    opticId: OpticId;
+  }): void {
+    this.sightSandboxMode = true;
+    this.campaignMission = null;
+    this.campaignRuntime = null;
+    this.clearDynamicEntities();
+
+    if (this.layout.preset.id !== opts.mapId) {
+      this.loadMap(opts.mapId);
+    }
+
+    this.modeId = 'tdm';
+    this.maxHealthSetting = 100;
+    this.headshotsOnly = false;
+    this.localTeam = 'alpha';
+    this.localName = opts.localName;
+    this.activeSlot = 0;
+    this.localLoadout = {
+      ...opts.loadout,
+      primaryId: WEAPON_BY_ID[opts.weaponId] ? opts.weaponId : opts.loadout.primaryId,
+      primaryAttachments: {
+        ...opts.loadout.primaryAttachments,
+        optic: opts.opticId,
+      },
+    };
+    this.modeState = createInitialModeState('tdm', this.layout.zones);
+    this.matchElapsed = 0;
+    this.announcement = null;
+    this.announcementTimer = 0;
+    this.killFeed = [];
+    this.xpFeed = [];
+    this.medals = [];
+    this.floatingDamage = [];
+    this.deathCam = null;
+    this.flashAlpha = 0;
+    this.hitMarker = 'none';
+    this.damageIndicatorAlpha = 0;
+    this.bombMesh.visible = false;
+    this.bombLight.visible = false;
+    this.bombLight.intensity = 0;
+    this.explosionLight.visible = false;
+    this.explosionLight.intensity = 0;
+    this.explosionLightIntensity = 0;
+    this.bots = [];
+
+    this.respawnLocalPlayer(true);
+    this.equipCurrentWeapon(true);
+
+    this.enginePhase = 'playing';
+    this.matchStartTimestamp = performance.now();
+    this.weaponHolder.visible = true;
+    this.exitPointerLock();
+    this.keys.clear();
+    this.mouseDownLeft = false;
+    this.mouseDownRight = false;
+    this.adsToggled = false;
+    this.sprintToggled = false;
+    this.dragAimActive = false;
+    this.lastMouseX = null;
+    this.lastMouseY = null;
+    this.playerPitch = 0;
+    this.smoothCamYaw = this.playerYaw;
+    this.smoothCamPitch = 0;
+    this.smoothEyeHeight = 1.58;
+    this.debugAdsLock = true;
+    this.debugFreezeSway = true;
+    this.syncDebugWeaponPoseImmediate();
+    this.publishHudSnapshot();
+  }
+
+  /** Cleanly exits Sight Alignment Sandbox and disposes all viewmodel geometries, materials, and transient FX. */
+  public exitSightSandbox(): void {
+    this.sightSandboxMode = false;
+    this.debugAdsLock = null;
+    this.debugFreezeSway = false;
+    this.debugTuning = null;
+    this.debugReticleTuning = null;
+    if (this.camera.fov !== this.settings.fov) {
+      this.camera.fov = this.settings.fov;
+      this.camera.updateProjectionMatrix();
+    }
+    this.setTourMode();
+  }
+
+  public isSightSandbox(): boolean {
+    return this.sightSandboxMode;
+  }
+
+  private disposeCurrentViewModel(): void {
+    if (this.viewModel) {
+      this.weaponHolder.remove(this.viewModel.root);
+      this.viewModel.dispose();
+      this.viewModel = null;
+    }
+  }
+
   public setTourMode(): void {
+    this.sightSandboxMode = false;
     this.campaignMission = null;
     this.campaignRuntime = null;
     this.exitPointerLock();
     this.clearDynamicEntities();
+    this.disposeCurrentViewModel();
     this.enginePhase = 'tour';
     this.weaponHolder.visible = false;
     this.bombMesh.visible = false;
@@ -1650,12 +1750,21 @@ export class VanguardFPSEngine {
     weaponId: string,
     opticId: OpticId = 'iron',
     tuning?: GunDebugTuning | null,
+    reticleTuning?: ReticleTuning | null,
   ): void {
     if (!WEAPON_BY_ID[weaponId]) return;
     if (tuning !== undefined) {
       this.debugTuning = tuning;
     } else if (this.localLoadout.primaryId !== weaponId) {
       this.debugTuning = null;
+    }
+    if (reticleTuning !== undefined) {
+      this.debugReticleTuning = reticleTuning;
+    } else if (
+      this.localLoadout.primaryId !== weaponId ||
+      this.localLoadout.primaryAttachments.optic !== opticId
+    ) {
+      this.debugReticleTuning = null;
     }
     this.activeSlot = 0;
     this.localLoadout = {
@@ -1769,6 +1878,14 @@ export class VanguardFPSEngine {
     if (tuning && this.viewModel?.applyDebugTuning) {
       this.viewModel.applyDebugTuning(tuning);
       this.syncDebugWeaponPoseImmediate();
+    }
+  }
+
+  /** Sight Alignment Editor hook: live-update active optic reticle placement, scale, hex color, glow, and style at 60 FPS. */
+  public applyDebugReticleTuning(tuning: ReticleTuning | null): void {
+    this.debugReticleTuning = tuning;
+    if (tuning && this.viewModel?.applyReticleTuning) {
+      this.viewModel.applyReticleTuning(tuning);
     }
   }
 
@@ -2091,12 +2208,16 @@ export class VanguardFPSEngine {
 
     const { weapon, attachments } = this.getCurrentWeaponAndAttachments();
     const pendingTuning = this.debugTuning;
+    const pendingReticle = this.debugReticleTuning;
     this.viewModel = buildWeaponViewmodel(weapon, attachments, {
       showArms: true,
       operatorId: this.localLoadout.operatorId,
       onGlbMounted: () => {
         if (this.debugTuning && this.viewModel?.applyDebugTuning) {
           this.viewModel.applyDebugTuning(this.debugTuning);
+        }
+        if (this.debugReticleTuning && this.viewModel?.applyReticleTuning) {
+          this.viewModel.applyReticleTuning(this.debugReticleTuning);
         }
         if (this.debugAdsLock !== null) {
           this.syncDebugWeaponPoseImmediate();
@@ -2105,6 +2226,9 @@ export class VanguardFPSEngine {
     });
     if (pendingTuning && this.viewModel.applyDebugTuning) {
       this.viewModel.applyDebugTuning(pendingTuning);
+    }
+    if (pendingReticle && this.viewModel.applyReticleTuning) {
+      this.viewModel.applyReticleTuning(pendingReticle);
     }
     this.weaponHolder.add(this.viewModel.root);
 
@@ -2370,7 +2494,7 @@ export class VanguardFPSEngine {
   }
 
   private onKeyDown(e: KeyboardEvent): void {
-    if (this.enginePhase !== 'playing') return;
+    if (this.enginePhase !== 'playing' || this.sightSandboxMode) return;
     this.activeInputDevice = 'kbm';
     const kb = this.getKeybinds();
 
@@ -2475,7 +2599,7 @@ export class VanguardFPSEngine {
     if (this.pointerLocked) {
       dx = Math.max(-80, Math.min(80, e.movementX));
       dy = Math.max(-80, Math.min(80, e.movementY));
-    } else if (this.dragAimActive && (this.mouseDownLeft || this.mouseDownRight)) {
+    } else if (this.dragAimActive && (this.sightSandboxMode || this.mouseDownLeft || this.mouseDownRight)) {
       if (this.lastMouseX !== null && this.lastMouseY !== null) {
         dx = Math.max(-55, Math.min(55, e.clientX - this.lastMouseX));
         dy = Math.max(-55, Math.min(55, e.clientY - this.lastMouseY));
@@ -2522,8 +2646,20 @@ export class VanguardFPSEngine {
   private onMouseDown(e: MouseEvent): void {
     if (this.enginePhase !== 'playing') return;
     if (performance.now() - this.matchStartTimestamp < 120) return;
-    // Ignore clicks on interactive HUD buttons
-    if ((e.target as HTMLElement)?.closest('button')) return;
+    // Ignore clicks on interactive HUD / Sight Alignment Editor controls
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest('button, input, select, textarea, label, [data-testid="gun-debug-panel"]')) {
+      return;
+    }
+    if (this.sightSandboxMode) {
+      // Silent sandbox: allow quiet drag-panning on canvas without pointer lock, gunfire, or audio
+      if (e.target === this.renderer.domElement) {
+        this.dragAimActive = true;
+        this.lastMouseX = e.clientX;
+        this.lastMouseY = e.clientY;
+      }
+      return;
+    }
     this.activeInputDevice = 'kbm';
     soundEngine.unlock();
     if (e.target === this.renderer.domElement) {
@@ -3249,6 +3385,7 @@ export class VanguardFPSEngine {
     attackerMeta?: { id: string; health: number; maxHealth: number },
   ): void {
     if (!this.playerAlive) return;
+    if (this.sightSandboxMode) return;
     if (this.debugAdsLock !== null && this.debugFreezeSway) return;
     this.playerHealth -= damage;
     this.regenDelay = this.localLoadout.perk3 === 'tracker' ? 2.8 : 4.2;
@@ -3789,7 +3926,9 @@ export class VanguardFPSEngine {
       this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
     }
     const simDt = this.hitstopTimer > 0 ? dt * 0.12 : dt;
-    this.matchElapsed += simDt;
+    if (!this.sightSandboxMode) {
+      this.matchElapsed += simDt;
+    }
 
     if (this.announcementTimer > 0) {
       this.announcementTimer -= dt;
@@ -3805,39 +3944,42 @@ export class VanguardFPSEngine {
     // 1. Update Local Player Movement, Gamepad, Aim Assist & Weapons
     this.updateLocalPlayer(simDt, dt, gp);
 
-    // 2. Update Bots & Remote Peers
-    this.updateBots(simDt, nowMs / 1000);
-    this.updateRemotePeers(dt);
+    // Silent Sight Alignment Sandbox skips bots, match timer/rules, and network broadcast
+    if (!this.sightSandboxMode) {
+      // 2. Update Bots & Remote Peers
+      this.updateBots(simDt, nowMs / 1000);
+      this.updateRemotePeers(dt);
 
-    // 3. Update Projectiles, Sparks, Tracers, Smoke, Explosion Flash
-    this.updateEffects(simDt);
+      // 3. Update Projectiles, Sparks, Tracers, Smoke, Explosion Flash
+      this.updateEffects(simDt);
 
-    // 4. Step Game Mode Rules (TDM, Domination, Hardpoint, S&D, FFA)
-    this.updateModeRules(simDt);
+      // 4. Step Game Mode Rules (TDM, Domination, Hardpoint, S&D, FFA)
+      this.updateModeRules(simDt);
 
-    // 5. Network sync broadcast (~20Hz)
-    if (multiplayerNet.isConnected()) {
-      this.netSyncAccum += dt;
-      if (this.netSyncAccum >= 0.05) {
-        this.netSyncAccum = 0;
-        const { weapon } = this.getCurrentWeaponAndAttachments();
-        multiplayerNet.sendLocalState({
-          id: multiplayerNet.getLocalId(),
-          name: this.localName,
-          team: this.localTeam,
-          x: this.playerPos.x,
-          y: this.playerPos.y,
-          z: this.playerPos.z,
-          yaw: this.playerYaw,
-          pitch: this.playerPitch,
-          crouching: this.crouching,
-          alive: this.playerAlive,
-          health: this.playerHealth,
-          weaponId: weapon.id,
-          operatorId: sanitizeOperatorId(this.localLoadout.operatorId ?? DEFAULT_OPERATOR_ID),
-          firing: this.muzzleFlashTimer > 0,
-          timestamp: nowMs,
-        });
+      // 5. Network sync broadcast (~20Hz)
+      if (multiplayerNet.isConnected()) {
+        this.netSyncAccum += dt;
+        if (this.netSyncAccum >= 0.05) {
+          this.netSyncAccum = 0;
+          const { weapon } = this.getCurrentWeaponAndAttachments();
+          multiplayerNet.sendLocalState({
+            id: multiplayerNet.getLocalId(),
+            name: this.localName,
+            team: this.localTeam,
+            x: this.playerPos.x,
+            y: this.playerPos.y,
+            z: this.playerPos.z,
+            yaw: this.playerYaw,
+            pitch: this.playerPitch,
+            crouching: this.crouching,
+            alive: this.playerAlive,
+            health: this.playerHealth,
+            weaponId: weapon.id,
+            operatorId: sanitizeOperatorId(this.localLoadout.operatorId ?? DEFAULT_OPERATOR_ID),
+            firing: this.muzzleFlashTimer > 0,
+            timestamp: nowMs,
+          });
+        }
       }
     }
 
@@ -5781,6 +5923,7 @@ export class VanguardFPSEngine {
       winner: this.modeState.winner,
       matchXpSummary: this.matchXpSummary,
       campaign: this.buildCampaignHudState(),
+      isSandbox: this.sightSandboxMode,
     };
   }
 

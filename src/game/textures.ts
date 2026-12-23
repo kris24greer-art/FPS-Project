@@ -14,8 +14,8 @@ export interface PbrTextureSet {
   roughness: THREE.CanvasTexture;
 }
 
-// Deterministic fast PRNG so procedural textures are rich and consistent
-function mulberry32(seed: number): () => number {
+// Deterministic fast PRNG so procedural textures & prop layouts are rich and consistent
+export function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
     a |= 0;

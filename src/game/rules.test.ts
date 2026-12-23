@@ -69,6 +69,7 @@ import { lerpAngle } from './botAI';
 import {
   SOLDIER_FORWARD_YAW_OFFSET,
   computeBotLocomotionState,
+  createAdjustableReticle,
   getRealAssetsMaxAnisotropy,
   isBuiltInOpticLensMesh,
   isBuiltInOpticReticleMesh,
@@ -78,6 +79,8 @@ import {
 } from './realAssets';
 import { WEAPON_MODEL_OVERRIDES, computeAutoWeaponOverride } from './viewmodel';
 import {
+  OPTIC_RETICLE_CATALOG,
+  RETICLE_TUNING_STORAGE_KEY,
   SIGHT_ALIGNMENT_STORAGE_KEY,
   StorageLike,
   buildTuningFromOverride,
@@ -85,8 +88,15 @@ import {
   formatAllWeaponOverridesJson,
   formatSingleWeaponOverrideJson,
   loadAllSavedAlignments,
+  loadAllSavedReticles,
+  loadEffectiveReticleTuning,
   loadSavedAlignment,
+  makeWeaponOpticReticleKey,
+  normalizeHexColor,
+  resetReticleTuning,
   resetSavedAlignment,
+  resolveActiveReticleKey,
+  saveReticleTuning,
   saveWeaponAlignment,
   tuningToWeaponModelOverride,
 } from '../utils/sightAlignmentStorage';
@@ -1054,5 +1064,128 @@ test('Sight Alignment storage persists per-weapon Hipfire/ADS/Hands/Zoom tuning,
   assert.equal(loadSavedAlignment('ar_vx4', initial, mockStorage), null);
   assert.equal(backing.has(SIGHT_ALIGNMENT_STORAGE_KEY), false);
 });
+
+test('Per-optic reticle storage persists placement/size/color/glow/style, resolves per-weapon overrides, exports combined JSON, and drives 3D reticle controller', () => {
+  const backing = new Map<string, string>();
+  const mockStorage: StorageLike = {
+    getItem: (k) => (backing.has(k) ? backing.get(k)! : null),
+    setItem: (k, v) => {
+      backing.set(k, v);
+    },
+    removeItem: (k) => {
+      backing.delete(k);
+    },
+  };
+
+  // Catalog covers built-in weapon optics + standalone GLB optics + rail optics
+  const catalogIds = new Set(OPTIC_RETICLE_CATALOG.map((o) => o.id));
+  assert.ok(catalogIds.has('builtin_ar_vx4'));
+  assert.ok(catalogIds.has('builtin_smg_p90_pdw'));
+  assert.ok(catalogIds.has('builtin_sp_plasma_rifle'));
+  assert.ok(catalogIds.has('red_dot_sight'));
+  assert.ok(catalogIds.has('crimson_trace_cts-1550_red_dot_sight'));
+
+  assert.equal(resolveActiveReticleKey('ar_vx4', 'iron'), 'builtin_ar_vx4');
+  assert.equal(resolveActiveReticleKey('sp_plasma_rifle', 'iron'), 'builtin_sp_plasma_rifle');
+  assert.equal(resolveActiveReticleKey('ar_an94', 'red_dot_sight'), 'red_dot_sight');
+  assert.equal(resolveActiveReticleKey('ar_an94', 'iron'), null);
+  assert.equal(normalizeHexColor('00E5FF'), '#00e5ff');
+  assert.equal(normalizeHexColor('#0f8'), '#00ff88');
+
+  // Save global red_dot_sight tuning + per-weapon override for ar_an94
+  saveReticleTuning(
+    'red_dot_sight',
+    {
+      offset: [0.0015, -0.002, 0.004],
+      scale: 1.45,
+      color: '#22ff66',
+      glowIntensity: 2.1,
+      style: 'crosshair_dot',
+    },
+    mockStorage,
+  );
+  assert.ok(backing.has(RETICLE_TUNING_STORAGE_KEY));
+
+  const globalLoaded = loadEffectiveReticleTuning('red_dot_sight', 'ar_scarab_h', mockStorage);
+  assert.equal(globalLoaded.source, 'optic_global');
+  assert.deepEqual(globalLoaded.tuning.offset, [0.0015, -0.002, 0.004]);
+  assert.equal(globalLoaded.tuning.scale, 1.45);
+  assert.equal(globalLoaded.tuning.color, '#22ff66');
+  assert.equal(globalLoaded.tuning.glowIntensity, 2.1);
+  assert.equal(globalLoaded.tuning.style, 'crosshair_dot');
+
+  const scopedKey = makeWeaponOpticReticleKey('ar_an94', 'red_dot_sight');
+  saveReticleTuning(
+    scopedKey,
+    {
+      offset: [-0.001, 0.0025, 0],
+      scale: 0.85,
+      color: '#00e5ff',
+      glowIntensity: 2.6,
+      style: 'chevron',
+    },
+    mockStorage,
+  );
+  const overrideLoaded = loadEffectiveReticleTuning('red_dot_sight', 'ar_an94', mockStorage);
+  assert.equal(overrideLoaded.source, 'weapon_override');
+  assert.equal(overrideLoaded.tuning.color, '#00e5ff');
+  assert.equal(overrideLoaded.tuning.style, 'chevron');
+
+  // Combined Export All JSON contains both WEAPON_MODEL_OVERRIDES and OPTIC_RETICLE_OVERRIDES
+  const combinedParsed = JSON.parse(
+    formatAllWeaponOverridesJson(
+      WEAPON_REGISTRY.map((w) => w.id),
+      (id) => WEAPON_MODEL_OVERRIDES[id],
+      (id) => WEAPON_REGISTRY.find((w) => w.id === id)?.adsZoomFov ?? 55,
+      {},
+      loadAllSavedReticles(mockStorage),
+    ),
+  ) as {
+    WEAPON_MODEL_OVERRIDES: Record<string, unknown>;
+    OPTIC_RETICLE_OVERRIDES: Record<string, { color: string; style: string }>;
+  };
+  assert.equal(Object.keys(combinedParsed.WEAPON_MODEL_OVERRIDES).length, WEAPON_REGISTRY.length);
+  assert.equal(combinedParsed.OPTIC_RETICLE_OVERRIDES.red_dot_sight.color, '#22ff66');
+  assert.equal(combinedParsed.OPTIC_RETICLE_OVERRIDES[scopedKey].style, 'chevron');
+
+  // Single-gun JSON includes active reticle override when provided
+  const singleWithReticle = JSON.parse(
+    formatSingleWeaponOverrideJson(
+      'ar_an94',
+      WEAPON_MODEL_OVERRIDES.ar_an94,
+      buildTuningFromOverride(WEAPON_MODEL_OVERRIDES.ar_an94, 55),
+      { key: scopedKey, tuning: overrideLoaded.tuning },
+    ),
+  ) as {
+    ar_an94: unknown;
+    OPTIC_RETICLE_OVERRIDES: Record<string, { scale: number; glowIntensity: number }>;
+  };
+  assert.ok(singleWithReticle.ar_an94);
+  assert.equal(singleWithReticle.OPTIC_RETICLE_OVERRIDES[scopedKey].scale, 0.85);
+  assert.equal(singleWithReticle.OPTIC_RETICLE_OVERRIDES[scopedKey].glowIntensity, 2.6);
+
+  // Live 3D ReticleController mutates offset, scale, and pattern cleanly across all 4 styles
+  const basePos = new THREE.Vector3(0.01, 0.05, -0.02);
+  const ctrl = createAdjustableReticle(basePos, globalLoaded.tuning);
+  assert.ok(Math.abs(ctrl.group.position.x - 0.0115) < 1e-6);
+  assert.ok(Math.abs(ctrl.group.position.y - 0.048) < 1e-6);
+  assert.ok(Math.abs(ctrl.group.position.z - -0.016) < 1e-6);
+  assert.ok(Math.abs(ctrl.group.scale.x - 1.45) < 1e-6);
+  assert.ok(ctrl.group.children.length >= 6, 'crosshair_dot should render dot + 4 bars + halos');
+
+  ctrl.applyTuning(overrideLoaded.tuning);
+  assert.ok(Math.abs(ctrl.group.position.x - 0.009) < 1e-6);
+  assert.ok(Math.abs(ctrl.group.scale.x - 0.85) < 1e-6);
+  assert.ok(ctrl.group.children.length >= 4, 'chevron should render V arms + apex');
+  ctrl.dispose();
+
+  // Resetting per-weapon override falls back to global optic; resetting global restores default
+  resetReticleTuning(scopedKey, mockStorage);
+  assert.equal(loadEffectiveReticleTuning('red_dot_sight', 'ar_an94', mockStorage).source, 'optic_global');
+  resetReticleTuning('red_dot_sight', mockStorage);
+  assert.equal(loadEffectiveReticleTuning('red_dot_sight', 'ar_an94', mockStorage).source, 'default');
+  assert.equal(backing.has(RETICLE_TUNING_STORAGE_KEY), false);
+});
+
 
 

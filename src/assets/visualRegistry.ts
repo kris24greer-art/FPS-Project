@@ -311,28 +311,6 @@ export function isUpgradedWeapon(weaponId: string): weaponId is UpgradedWeaponId
   return weaponId in UPGRADED_WEAPON_BY_ID;
 }
 
-export interface MissingAssetEntry {
-  category: 'operator' | 'bot' | 'weapon';
-  id: string;
-  label: string;
-  missingAngles: string[];
-}
-
-export function getMissingAssetReport(): MissingAssetEntry[] {
-  const missing: MissingAssetEntry[] = [];
-  for (const bot of BOT_SKINS) {
-    if (bot.missingAngles.length > 0) {
-      missing.push({
-        category: 'bot',
-        id: bot.id,
-        label: `${bot.code} // ${bot.callsign} (${bot.role})`,
-        missingAngles: [...bot.missingAngles],
-      });
-    }
-  }
-  return missing;
-}
-
 // ============================================================================
 // HIGH-RES TEXTURE PROCESSOR & CACHE (SRGB, Anisotropy, Alpha-Edge Cleanup)
 // ============================================================================

@@ -13,25 +13,11 @@ import {
   RiggedSoldierController,
 } from '../game/realAssets';
 import { OperatorId } from '../types/game';
+import { detectSoftwareWebGL } from '../utils/webgl';
 
 interface OperatorPreview3DProps {
   operatorId: OperatorId;
   className?: string;
-}
-
-function detectSoftwareWebGL(): boolean {
-  try {
-    const canvas = document.createElement('canvas');
-    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
-    if (!gl) return true;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param) || '');
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /swiftshader|llvmpipe|software|mesa offscreen|angle.*swiftshader/i.test(gpu);
-  } catch {
-    return true;
-  }
 }
 
 function createContactShadowTexture(): THREE.CanvasTexture {

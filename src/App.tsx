@@ -1,13 +1,27 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArmoryView } from './components/ArmoryView';
-import { BarracksView } from './components/BarracksView';
-import { CampaignView } from './components/CampaignView';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { GameHUD } from './components/GameHUD';
-import { GunDebugPanel } from './components/GunDebugPanel';
-import { LobbyView } from './components/LobbyView';
 import { MainMenu } from './components/MainMenu';
-import { SettingsModal } from './components/SettingsModal';
 import { DEFAULT_OPERATOR_ID } from './assets/visualRegistry';
+
+// Code-split secondary menus and the Sight Alignment Sandbox editor out of the initial boot bundle
+const ArmoryView = lazy(() =>
+  import('./components/ArmoryView').then((m) => ({ default: m.ArmoryView })),
+);
+const BarracksView = lazy(() =>
+  import('./components/BarracksView').then((m) => ({ default: m.BarracksView })),
+);
+const CampaignView = lazy(() =>
+  import('./components/CampaignView').then((m) => ({ default: m.CampaignView })),
+);
+const GunDebugPanel = lazy(() =>
+  import('./components/GunDebugPanel').then((m) => ({ default: m.GunDebugPanel })),
+);
+const LobbyView = lazy(() =>
+  import('./components/LobbyView').then((m) => ({ default: m.LobbyView })),
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })),
+);
 import { CAMPAIGN_MISSIONS, CAMPAIGN_MISSION_BY_ID } from './data/campaign';
 import { MAP_REGISTRY } from './data/maps';
 import { DEFAULT_LOADOUTS } from './data/weapons';
@@ -575,7 +589,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [screen, settingsOpen, handleResume]);
 
-  // Open Sight Alignment Editor from Settings, Pause, or Armory (launches live 3D viewport automatically)
+  // Open Sight Alignment Editor from Settings, Pause, or Armory (launches silent sandbox outside matches)
   const handleOpenSightAlignment = useCallback(
     (requestedWeaponId?: string, requestedOpticId?: OpticId) => {
       const currentScreen = latestStateRef.current.screen;
@@ -608,17 +622,23 @@ export default function App() {
         setScreen('playing');
         engineRef.current?.setDebugGunWeapon(targetWeaponId, targetOpticId);
       } else {
-        deployMatch({
-          mapId: latestStateRef.current.selectedMapId || 'ironbox',
-          modeId: 'tdm',
-          friendlyBotCount: 0,
-          enemyBotCount: 0,
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+        soundEngine.setMenuMusicActive(false);
+        document.body.dataset.state = 'playing';
+        setScreen('playing');
+        engineRef.current?.startSightSandbox({
+          mapId: 'ironbox',
+          loadout: currentLoadout,
+          localName: latestStateRef.current.callsign || 'OPERATOR',
+          weaponId: targetWeaponId,
+          opticId: targetOpticId,
         });
-        engineRef.current?.exitPointerLock();
         engineRef.current?.setDebugGunWeapon(targetWeaponId, targetOpticId);
       }
     },
-    [deployMatch],
+    [],
   );
 
   const handleCloseSightAlignment = useCallback(() => {
@@ -627,23 +647,37 @@ export default function App() {
     engineRef.current?.setDebugFreezeSway(false);
 
     const returnTo = sightEditorReturnScreen;
+    const wasSandbox = engineRef.current?.isSightSandbox() ?? false;
     setSightEditorReturnScreen(null);
-    if (returnTo === 'paused') {
+    if (returnTo === 'paused' && !wasSandbox) {
       engineRef.current?.setPaused(true);
       setScreen('paused');
-    } else if (returnTo && returnTo !== 'playing') {
-      engineRef.current?.setTourMode();
-      setScreen(returnTo);
+    } else if (wasSandbox || (returnTo && returnTo !== 'playing')) {
+      // Dispose sandbox viewmodel geometries, materials, and textures cleanly on exit
+      engineRef.current?.exitSightSandbox();
+      setHud(null);
+      setScreen(returnTo && returnTo !== 'playing' && returnTo !== 'paused' ? returnTo : 'title');
     }
   }, [sightEditorReturnScreen]);
 
   const handleDebugDeployTestRange = useCallback(
     (weaponId: string, opticId: OpticId) => {
-      deployMatch({ mapId: 'ironbox', modeId: 'tdm', friendlyBotCount: 0, enemyBotCount: 0 });
-      engineRef.current?.exitPointerLock();
+      const currentLoadout =
+        latestStateRef.current.loadouts[latestStateRef.current.activeLoadoutIndex] ??
+        latestStateRef.current.loadouts[0];
+      soundEngine.setMenuMusicActive(false);
+      document.body.dataset.state = 'playing';
+      setScreen('playing');
+      engineRef.current?.startSightSandbox({
+        mapId: 'ironbox',
+        loadout: currentLoadout,
+        localName: latestStateRef.current.callsign || 'OPERATOR',
+        weaponId,
+        opticId,
+      });
       engineRef.current?.setDebugGunWeapon(weaponId, opticId);
     },
-    [deployMatch],
+    [],
   );
 
   const handleDebugSelectWeapon = useCallback(
@@ -651,8 +685,9 @@ export default function App() {
       weaponId: string,
       opticId: OpticId,
       tuning?: Parameters<VanguardFPSEngine['applyDebugGunTuning']>[0],
+      reticleTuning?: Parameters<VanguardFPSEngine['applyDebugReticleTuning']>[0],
     ) => {
-      engineRef.current?.setDebugGunWeapon(weaponId, opticId, tuning);
+      engineRef.current?.setDebugGunWeapon(weaponId, opticId, tuning, reticleTuning);
     },
     [],
   );
@@ -668,6 +703,13 @@ export default function App() {
   const handleDebugApplyTuning = useCallback(
     (tuning: Parameters<VanguardFPSEngine['applyDebugGunTuning']>[0]) => {
       engineRef.current?.applyDebugGunTuning(tuning);
+    },
+    [],
+  );
+
+  const handleDebugApplyReticleTuning = useCallback(
+    (tuning: Parameters<VanguardFPSEngine['applyDebugReticleTuning']>[0]) => {
+      engineRef.current?.applyDebugReticleTuning(tuning);
     },
     [],
   );
@@ -1064,203 +1106,210 @@ export default function App() {
         />
       )}
 
-      {/* STORY CAMPAIGN DOSSIER (OPERATION IRON VEIL — 10 MISSIONS) */}
-      {screen === 'campaign' && (
-        <CampaignView
-          progress={campaignProgress}
-          activeLoadout={activeLoadout}
-          useCustomLoadout={campaignUseCustomLoadout}
-          initialMissionId={activeCampaignMissionId}
-          onToggleCustomLoadout={setCampaignUseCustomLoadout}
-          onToggleUnlockAll={handleToggleUnlockAllCampaign}
-          onPreviewMap={handleSelectMap}
-          onDeployMission={(mission, useCustom) => {
-            soundEngine.unlock();
-            soundEngine.playUiClick();
-            deployCampaignMission(mission, useCustom);
-          }}
-          onOpenArmory={() => {
-            soundEngine.playUiClick();
-            setPreviousScreen('campaign');
-            setScreen('armory');
-          }}
-          onBack={() => {
-            soundEngine.playUiClick();
-            setScreen('title');
-          }}
-        />
-      )}
+      {/* LAZY-LOADED SECONDARY MENUS & DIALOGS */}
+      <Suspense fallback={null}>
+        {/* STORY CAMPAIGN DOSSIER (OPERATION IRON VEIL — 10 MISSIONS) */}
+        {screen === 'campaign' && (
+          <CampaignView
+            progress={campaignProgress}
+            activeLoadout={activeLoadout}
+            useCustomLoadout={campaignUseCustomLoadout}
+            initialMissionId={activeCampaignMissionId}
+            onToggleCustomLoadout={setCampaignUseCustomLoadout}
+            onToggleUnlockAll={handleToggleUnlockAllCampaign}
+            onPreviewMap={handleSelectMap}
+            onDeployMission={(mission, useCustom) => {
+              soundEngine.unlock();
+              soundEngine.playUiClick();
+              deployCampaignMission(mission, useCustom);
+            }}
+            onOpenArmory={() => {
+              soundEngine.playUiClick();
+              setPreviousScreen('campaign');
+              setScreen('armory');
+            }}
+            onBack={() => {
+              soundEngine.playUiClick();
+              setScreen('title');
+            }}
+          />
+        )}
 
-      {/* MULTIPLAYER LOBBY */}
-      {screen === 'lobby' && (
-        <LobbyView
-          roomCode={roomCode}
-          isHost={isHost}
-          netStatus={netStatus}
-          netMessage={netMessage}
-          players={
-            lobbyPlayers.length > 0
-              ? lobbyPlayers
-              : [
-                  {
-                    id: multiplayerNet.getLocalId(),
-                    name: callsign || 'OPERATOR',
-                    team: localTeam,
-                    isHost,
-                    isBot: false,
-                    ping: 0,
-                    ready: true,
-                    weaponId: activeLoadout.primaryId,
-                    kills: 0,
-                    deaths: 0,
-                    assists: 0,
-                    score: 0,
-                    alive: true,
-                    prestige: profile.prestige,
-                    level: profile.level,
-                  },
-                ]
-          }
-          localId={multiplayerNet.getLocalId()}
-          localTeam={localTeam}
-          lockPartySameTeam={lockPartySameTeam}
-          selectedMapId={selectedMapId}
-          selectedModeId={selectedModeId}
-          customScoreLimit={customScoreLimit}
-          customTimeLimitMin={customTimeLimitMin}
-          healthPreset={healthPreset}
-          headshotsOnly={headshotsOnly}
-          friendlyBotCount={friendlyBotCount}
-          enemyBotCount={enemyBotCount}
-          botDifficulty={botDifficulty}
-          profile={profile}
-          showPrestigeBadge={showPrestigeBadge}
-          unlockAllPrivate={unlockAllPrivate}
-          onToggleUnlockAllPrivate={handleToggleUnlockAllPrivate}
-          onToggleLockPartySameTeam={handleToggleLockPartySameTeam}
-          onSelectMap={handleSelectMap}
-          onSelectMode={handleSelectMode}
-          onCustomScoreLimitChange={setCustomScoreLimit}
-          onCustomTimeLimitMinChange={setCustomTimeLimitMin}
-          onHealthPresetChange={handleHealthPresetChange}
-          onHeadshotsOnlyChange={handleHeadshotsOnlyChange}
-          onFriendlyBotCountChange={handleFriendlyBotCountChange}
-          onEnemyBotCountChange={handleEnemyBotCountChange}
-          onBotDifficultyChange={handleBotDifficultyChange}
-          onSwitchTeam={handleSwitchTeam}
-          onStartMatch={handleStartFromLobby}
-          onOpenArmory={() => {
-            soundEngine.playUiClick();
-            setPreviousScreen('lobby');
-            setScreen('armory');
-          }}
-          onLeaveLobby={handleLeaveLobby}
-        />
-      )}
+        {/* MULTIPLAYER LOBBY */}
+        {screen === 'lobby' && (
+          <LobbyView
+            roomCode={roomCode}
+            isHost={isHost}
+            netStatus={netStatus}
+            netMessage={netMessage}
+            players={
+              lobbyPlayers.length > 0
+                ? lobbyPlayers
+                : [
+                    {
+                      id: multiplayerNet.getLocalId(),
+                      name: callsign || 'OPERATOR',
+                      team: localTeam,
+                      isHost,
+                      isBot: false,
+                      ping: 0,
+                      ready: true,
+                      weaponId: activeLoadout.primaryId,
+                      kills: 0,
+                      deaths: 0,
+                      assists: 0,
+                      score: 0,
+                      alive: true,
+                      prestige: profile.prestige,
+                      level: profile.level,
+                    },
+                  ]
+            }
+            localId={multiplayerNet.getLocalId()}
+            localTeam={localTeam}
+            lockPartySameTeam={lockPartySameTeam}
+            selectedMapId={selectedMapId}
+            selectedModeId={selectedModeId}
+            customScoreLimit={customScoreLimit}
+            customTimeLimitMin={customTimeLimitMin}
+            healthPreset={healthPreset}
+            headshotsOnly={headshotsOnly}
+            friendlyBotCount={friendlyBotCount}
+            enemyBotCount={enemyBotCount}
+            botDifficulty={botDifficulty}
+            profile={profile}
+            showPrestigeBadge={showPrestigeBadge}
+            unlockAllPrivate={unlockAllPrivate}
+            onToggleUnlockAllPrivate={handleToggleUnlockAllPrivate}
+            onToggleLockPartySameTeam={handleToggleLockPartySameTeam}
+            onSelectMap={handleSelectMap}
+            onSelectMode={handleSelectMode}
+            onCustomScoreLimitChange={setCustomScoreLimit}
+            onCustomTimeLimitMinChange={setCustomTimeLimitMin}
+            onHealthPresetChange={handleHealthPresetChange}
+            onHeadshotsOnlyChange={handleHeadshotsOnlyChange}
+            onFriendlyBotCountChange={handleFriendlyBotCountChange}
+            onEnemyBotCountChange={handleEnemyBotCountChange}
+            onBotDifficultyChange={handleBotDifficultyChange}
+            onSwitchTeam={handleSwitchTeam}
+            onStartMatch={handleStartFromLobby}
+            onOpenArmory={() => {
+              soundEngine.playUiClick();
+              setPreviousScreen('lobby');
+              setScreen('armory');
+            }}
+            onLeaveLobby={handleLeaveLobby}
+          />
+        )}
 
-      {/* CREATE-A-CLASS ARMORY & GUNSMITH */}
-      {screen === 'armory' && (
-        <ArmoryView
-          loadouts={loadouts}
-          activeIndex={activeLoadoutIndex}
-          profile={profile}
-          unlockAllPrivate={previousScreen === 'lobby' ? unlockAllPrivate : false}
-          onSelectIndex={handleSelectLoadoutIndex}
-          onUpdateLoadout={handleUpdateLoadout}
-          onAddLoadoutSlot={handleAddLoadoutSlot}
-          onOpenSightAlignment={(weaponId, opticId) => handleOpenSightAlignment(weaponId, opticId)}
-          onBack={() => {
-            soundEngine.playUiClick();
-            setScreen(previousScreen);
-          }}
-        />
-      )}
+        {/* CREATE-A-CLASS ARMORY & GUNSMITH */}
+        {screen === 'armory' && (
+          <ArmoryView
+            loadouts={loadouts}
+            activeIndex={activeLoadoutIndex}
+            profile={profile}
+            unlockAllPrivate={previousScreen === 'lobby' ? unlockAllPrivate : false}
+            onSelectIndex={handleSelectLoadoutIndex}
+            onUpdateLoadout={handleUpdateLoadout}
+            onAddLoadoutSlot={handleAddLoadoutSlot}
+            onOpenSightAlignment={(weaponId, opticId) => handleOpenSightAlignment(weaponId, opticId)}
+            onBack={() => {
+              soundEngine.playUiClick();
+              setScreen(previousScreen);
+            }}
+          />
+        )}
 
-      {/* BARRACKS & PRESTIGE */}
-      {screen === 'barracks' && (
-        <BarracksView
-          callsign={callsign || 'OPERATOR'}
-          profile={profile}
-          onEnterPrestige={handleEnterPrestige}
-          onToggleShowPrestige={handleToggleShowPrestige}
-          onBack={() => {
-            soundEngine.playUiClick();
-            setScreen(previousScreen);
-          }}
-        />
-      )}
+        {/* BARRACKS & PRESTIGE */}
+        {screen === 'barracks' && (
+          <BarracksView
+            callsign={callsign || 'OPERATOR'}
+            profile={profile}
+            onEnterPrestige={handleEnterPrestige}
+            onToggleShowPrestige={handleToggleShowPrestige}
+            onBack={() => {
+              soundEngine.playUiClick();
+              setScreen(previousScreen);
+            }}
+          />
+        )}
+      </Suspense>
 
-      {/* LIVE IN-GAME HUD, PAUSE & GAMEOVER MODALS */}
-      {(screen === 'playing' || screen === 'paused' || screen === 'gameover') && hud && (
-        <GameHUD
-          hud={hud}
-          isPaused={screen === 'paused'}
-          isMuted={isMuted}
-          settings={settings}
-          profile={profile}
-          callsign={callsign || 'OPERATOR'}
-          loadouts={loadouts}
-          activeLoadoutIndex={activeLoadoutIndex}
-          onToggleMute={handleToggleMute}
-          onPause={() => {
-            engineRef.current?.setPaused(true);
-            setScreen('paused');
-          }}
-          onResume={() => handleResume(true)}
-          onRestart={() => deployMatch()}
-          onNextMap={handleNextMap}
-          onRetryCampaign={handleRetryCampaign}
-          onNextCampaignMission={handleNextCampaignMission}
-          onOpenCampaignDossier={handleOpenCampaignDossier}
-          onOpenSettings={() => {
-            soundEngine.playUiClick();
-            setSettingsOpen(true);
-          }}
-          onOpenSightAlignment={() => {
-            soundEngine.playUiClick();
-            handleOpenSightAlignment();
-          }}
-          onOpenBarracks={handleOpenBarracksFromMatch}
-          onSwitchLoadout={handleSelectLoadoutIndex}
-          onExitToMenu={handleExitToMenu}
-          onRequestLock={() => engineRef.current?.requestPointerLock()}
-          onTriggerKillstreak={() => {
-            engineRef.current?.triggerKillstreak();
-          }}
-          onInspectWeapon={() => {
-            engineRef.current?.startWeaponInspect();
-          }}
-          onTouchInput={handleTouchInput}
-          onTouchLook={handleTouchLook}
-          onTouchAction={handleTouchAction}
-        />
-      )}
+      {/* LIVE IN-GAME HUD, PAUSE & GAMEOVER MODALS (SUPPRESSED IN SILENT SIGHT ALIGNMENT SANDBOX) */}
+      {(screen === 'playing' || screen === 'paused' || screen === 'gameover') &&
+        hud &&
+        !hud.isSandbox && (
+          <GameHUD
+            hud={hud}
+            isPaused={screen === 'paused'}
+            isMuted={isMuted}
+            settings={settings}
+            profile={profile}
+            callsign={callsign || 'OPERATOR'}
+            loadouts={loadouts}
+            activeLoadoutIndex={activeLoadoutIndex}
+            onToggleMute={handleToggleMute}
+            onPause={() => {
+              engineRef.current?.setPaused(true);
+              setScreen('paused');
+            }}
+            onResume={() => handleResume(true)}
+            onRestart={() => deployMatch()}
+            onNextMap={handleNextMap}
+            onRetryCampaign={handleRetryCampaign}
+            onNextCampaignMission={handleNextCampaignMission}
+            onOpenCampaignDossier={handleOpenCampaignDossier}
+            onOpenSettings={() => {
+              soundEngine.playUiClick();
+              setSettingsOpen(true);
+            }}
+            onOpenSightAlignment={() => {
+              soundEngine.playUiClick();
+              handleOpenSightAlignment();
+            }}
+            onOpenBarracks={handleOpenBarracksFromMatch}
+            onSwitchLoadout={handleSelectLoadoutIndex}
+            onExitToMenu={handleExitToMenu}
+            onRequestLock={() => engineRef.current?.requestPointerLock()}
+            onTriggerKillstreak={() => {
+              engineRef.current?.triggerKillstreak();
+            }}
+            onInspectWeapon={() => {
+              engineRef.current?.startWeaponInspect();
+            }}
+            onTouchInput={handleTouchInput}
+            onTouchLook={handleTouchLook}
+            onTouchAction={handleTouchAction}
+          />
+        )}
 
-      {/* NATIVE TOP-LAYER SETTINGS DIALOG */}
-      {settingsOpen && (
-        <SettingsModal
-          settings={settings}
-          onChange={handleSettingsChange}
-          onClose={() => setSettingsOpen(false)}
-          onOpenSightAlignment={() => handleOpenSightAlignment()}
-        />
-      )}
+      {/* NATIVE TOP-LAYER SETTINGS DIALOG & LAZY-LOADED SIGHT ALIGNMENT SANDBOX PANEL */}
+      <Suspense fallback={null}>
+        {settingsOpen && (
+          <SettingsModal
+            settings={settings}
+            onChange={handleSettingsChange}
+            onClose={() => setSettingsOpen(false)}
+            onOpenSightAlignment={() => handleOpenSightAlignment()}
+          />
+        )}
 
-      {/* LIVE SIGHT ALIGNMENT EDITOR (LAUNCHABLE FROM SETTINGS, PAUSE, ARMORY, OR ?debug=gun) */}
-      {sightEditorOpen && (
-        <GunDebugPanel
-          key={sightEditorSeed.weaponId ?? 'default'}
-          inMatch={screen === 'playing' || screen === 'paused'}
-          initialWeaponId={sightEditorSeed.weaponId}
-          initialOpticId={sightEditorSeed.opticId}
-          onDeployTestRange={handleDebugDeployTestRange}
-          onSelectWeapon={handleDebugSelectWeapon}
-          onSetAdsLock={handleDebugSetAdsLock}
-          onSetFreezeSway={handleDebugSetFreezeSway}
-          onApplyTuning={handleDebugApplyTuning}
-          onClose={handleCloseSightAlignment}
-        />
-      )}
+        {sightEditorOpen && (
+          <GunDebugPanel
+            key={sightEditorSeed.weaponId ?? 'default'}
+            inMatch={screen === 'playing' || screen === 'paused'}
+            initialWeaponId={sightEditorSeed.weaponId}
+            initialOpticId={sightEditorSeed.opticId}
+            onDeployTestRange={handleDebugDeployTestRange}
+            onSelectWeapon={handleDebugSelectWeapon}
+            onSetAdsLock={handleDebugSetAdsLock}
+            onSetFreezeSway={handleDebugSetFreezeSway}
+            onApplyTuning={handleDebugApplyTuning}
+            onApplyReticleTuning={handleDebugApplyReticleTuning}
+            onClose={handleCloseSightAlignment}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

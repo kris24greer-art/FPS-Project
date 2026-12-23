@@ -8,18 +8,24 @@ import { CAMO_OPTIONS } from '../data/weapons';
 import { OperatorId, WeaponAttachments, WeaponDef } from '../types/game';
 import {
   applyCamoFinishToMaterial,
+  createAdjustableReticle,
   createFittedOpticModelInstance,
   createFittedWeaponModelInstance,
   loadOpticModelTemplate,
   loadWeaponModelTemplate,
   resolveOpticGlbId,
+  ReticleController,
   WeaponGlbSockets,
   WeaponMaterialGrade,
 } from './realAssets';
 import { getSharedCombatTextures } from './textures';
 import {
   buildTuningFromOverride,
+  getDefaultReticleTuning,
+  loadEffectiveReticleTuning,
   loadSavedAlignment,
+  resolveActiveReticleKey,
+  ReticleTuning,
   SightAlignmentTuning,
 } from '../utils/sightAlignmentStorage';
 
@@ -344,8 +350,12 @@ export interface BuiltWeaponModel {
   adsRotation?: [number, number, number];
   /** Optional calibrated ADS zoom FOV override in degrees (25° to 85°). */
   adsZoomFov?: number;
+  /** Active reticle key for the currently equipped built-in or rail optic (null for iron sights). */
+  activeReticleKey?: string | null;
   /** Live alignment hook used by the Sight Alignment Editor and saved localStorage overrides. */
   applyDebugTuning?: (tuning: GunDebugTuning) => void;
+  /** Live per-optic reticle hook (placement, size, hex color, glow intensity, style). */
+  applyReticleTuning?: (tuning: ReticleTuning) => void;
   dispose: () => void;
 }
 
@@ -560,6 +570,18 @@ export function buildWeaponViewmodel(
       toneMapped: false,
     }),
   );
+
+  const activeReticleKey = resolveActiveReticleKey(weapon.id, attachments.optic);
+  let activeReticleTuning: ReticleTuning | null = activeReticleKey
+    ? loadEffectiveReticleTuning(activeReticleKey, weapon.id).tuning
+    : null;
+  const activeReticleControllers: ReticleController[] = [];
+  const registerReticleController = (ctrl: ReticleController) => {
+    activeReticleControllers.push(ctrl);
+    if (activeReticleTuning) {
+      ctrl.applyTuning(activeReticleTuning);
+    }
+  };
 
   const g = weapon.geometry;
   const isPistol = weapon.weaponClass === 'Handgun';
@@ -1264,6 +1286,8 @@ export function buildWeaponViewmodel(
     const sightGroup = new THREE.Group();
     const optic = attachments.optic;
     const isDotOptic =
+      optic === 'red_dot_sight' ||
+      optic === 'crimson_trace_cts-1550_red_dot_sight' ||
       optic === 'red_dot' ||
       optic === 'red_dot_2' ||
       optic === 'red_dot_3' ||
@@ -1279,7 +1303,6 @@ export function buildWeaponViewmodel(
       const embedDepth = 0.014;
       const baseH = 0.012;
       const sightLineY = railY + baseH + (isHoloOptic ? 0.023 : 0.02);
-      const reticleMat = optic === 'holo_1' ? tritiumGreenMat : reticleGlowMat;
 
       // Solid rail riser block sunk into receiver
       const railPedestal = new THREE.Mesh(
@@ -1422,17 +1445,17 @@ export function buildWeaponViewmodel(
         sightGroup.add(glass);
       }
 
-      const dot = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.0019, 12)), reticleMat);
-      dot.position.set(0, sightLineY, z - 0.006);
-      dot.renderOrder = 3;
-      sightGroup.add(dot);
-
-      if (isHoloOptic) {
-        const ring = new THREE.Mesh(trackGeo(new THREE.RingGeometry(0.0068, 0.0082, 24)), reticleMat);
-        ring.position.set(0, sightLineY, z - 0.006);
-        ring.renderOrder = 3;
-        sightGroup.add(ring);
-      }
+      const railReticleTuning =
+        activeReticleTuning ??
+        getDefaultReticleTuning(activeReticleKey ?? optic);
+      const railReticle = createAdjustableReticle(
+        new THREE.Vector3(0, sightLineY, z - 0.006),
+        railReticleTuning,
+        1.15,
+        '__rail_optic_reticle__',
+      );
+      sightGroup.add(railReticle.group);
+      registerReticleController(railReticle);
 
       return { group: sightGroup, sightLineY };
     }
@@ -1638,16 +1661,29 @@ export function buildWeaponViewmodel(
   // =========================================================================
   // 10. REAL FIRST-PERSON TACTICAL OPERATOR ARMS & MULTI-FINGER GLOVED HANDS
   // =========================================================================
-  const buildOperatorArms = (
-    rightGrip: THREE.Vector3,
-    leftSupport: THREE.Vector3,
-    handguardHalfWidth: number,
-    gripStyle: 'rifle' | 'pistol' | 'chainsaw' = isPistol ? 'pistol' : 'rifle',
-    hasForegrip = false,
-    handRotation?: WeaponHandRotation,
-  ): THREE.Group => {
-    const isPistolPose = gripStyle === 'pistol';
-    const isChainsawPose = gripStyle === 'chainsaw';
+  // Create operator arm materials ONCE per viewmodel & track disposable arm geometries separately
+  // so live 60 FPS hand-position slider drags never leak duplicate materials or geometries on the GPU.
+  const activeArmGeometries: THREE.BufferGeometry[] = [];
+  const disposeArmGeometries = () => {
+    for (const geo of activeArmGeometries) geo.dispose();
+    activeArmGeometries.length = 0;
+  };
+  const trackArmGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    activeArmGeometries.push(g);
+    return g;
+  };
+
+  let cachedArmMaterials: {
+    sleeveMat: THREE.MeshStandardMaterial;
+    cuffMat: THREE.MeshStandardMaterial;
+    skinMat: THREE.MeshStandardMaterial;
+    gloveMat: THREE.MeshStandardMaterial;
+    palmPadMat: THREE.MeshStandardMaterial;
+    knuckleMat: THREE.MeshStandardMaterial;
+  } | null = null;
+
+  const getArmMaterials = () => {
+    if (cachedArmMaterials) return cachedArmMaterials;
     // Darker, gritty matte tactical combat-shirt & glove palettes (zero plastic tan/orange glare)
     const opPalettes: Record<string, { sleeve: string; cuff: string; glove: string; knuckle: string }> = {
       spector_recon: { sleeve: '#252d24', cuff: '#181e17', glove: '#15181a', knuckle: '#283028' },
@@ -1658,69 +1694,85 @@ export function buildWeaponViewmodel(
     };
     const opPal = opPalettes[options.operatorId ?? 'spector_recon'] ?? opPalettes.spector_recon;
 
-    const sleeveMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: new THREE.Color(opPal.sleeve),
-        normalMap: sharedTex.polymerNormal,
-        normalScale: new THREE.Vector2(0.55, 0.55),
-        bumpMap: sharedTex.polymerBump,
-        bumpScale: 0.012,
-        roughnessMap: sharedTex.polymerRough,
-        roughness: 0.94,
-        metalness: 0.03,
-        envMapIntensity: 0.72,
-      }),
-    );
-    const cuffMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: new THREE.Color(opPal.cuff),
-        normalMap: sharedTex.polymerNormal,
-        normalScale: new THREE.Vector2(0.45, 0.45),
-        bumpMap: sharedTex.polymerBump,
-        bumpScale: 0.01,
-        roughnessMap: sharedTex.polymerRough,
-        roughness: 0.92,
-        metalness: 0.04,
-        envMapIntensity: 0.7,
-      }),
-    );
-    const skinMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: new THREE.Color('#9c745a'),
-        roughness: 0.82,
-        metalness: 0.02,
-        envMapIntensity: 0.65,
-      }),
-    );
-    const gloveMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: new THREE.Color(opPal.glove),
-        normalMap: sharedTex.polymerNormal,
-        normalScale: new THREE.Vector2(0.42, 0.42),
-        bumpMap: sharedTex.polymerBump,
-        bumpScale: 0.008,
-        roughnessMap: sharedTex.polymerRough,
-        roughness: 0.88,
-        metalness: 0.05,
-        envMapIntensity: 0.75,
-      }),
-    );
-    const palmPadMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: new THREE.Color('#22262c'),
-        roughness: 0.95,
-        metalness: 0.03,
-        envMapIntensity: 0.65,
-      }),
-    );
-    const knuckleMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: new THREE.Color(opPal.knuckle),
-        roughness: 0.56,
-        metalness: 0.18,
-        envMapIntensity: 0.8,
-      }),
-    );
+    cachedArmMaterials = {
+      sleeveMat: trackMat(
+        new THREE.MeshStandardMaterial({
+          color: new THREE.Color(opPal.sleeve),
+          normalMap: sharedTex.polymerNormal,
+          normalScale: new THREE.Vector2(0.55, 0.55),
+          bumpMap: sharedTex.polymerBump,
+          bumpScale: 0.012,
+          roughnessMap: sharedTex.polymerRough,
+          roughness: 0.94,
+          metalness: 0.03,
+          envMapIntensity: 0.72,
+        }),
+      ),
+      cuffMat: trackMat(
+        new THREE.MeshStandardMaterial({
+          color: new THREE.Color(opPal.cuff),
+          normalMap: sharedTex.polymerNormal,
+          normalScale: new THREE.Vector2(0.45, 0.45),
+          bumpMap: sharedTex.polymerBump,
+          bumpScale: 0.01,
+          roughnessMap: sharedTex.polymerRough,
+          roughness: 0.92,
+          metalness: 0.04,
+          envMapIntensity: 0.7,
+        }),
+      ),
+      skinMat: trackMat(
+        new THREE.MeshStandardMaterial({
+          color: new THREE.Color('#9c745a'),
+          roughness: 0.82,
+          metalness: 0.02,
+          envMapIntensity: 0.65,
+        }),
+      ),
+      gloveMat: trackMat(
+        new THREE.MeshStandardMaterial({
+          color: new THREE.Color(opPal.glove),
+          normalMap: sharedTex.polymerNormal,
+          normalScale: new THREE.Vector2(0.42, 0.42),
+          bumpMap: sharedTex.polymerBump,
+          bumpScale: 0.008,
+          roughnessMap: sharedTex.polymerRough,
+          roughness: 0.88,
+          metalness: 0.05,
+          envMapIntensity: 0.75,
+        }),
+      ),
+      palmPadMat: trackMat(
+        new THREE.MeshStandardMaterial({
+          color: new THREE.Color('#22262c'),
+          roughness: 0.95,
+          metalness: 0.03,
+          envMapIntensity: 0.65,
+        }),
+      ),
+      knuckleMat: trackMat(
+        new THREE.MeshStandardMaterial({
+          color: new THREE.Color(opPal.knuckle),
+          roughness: 0.56,
+          metalness: 0.18,
+          envMapIntensity: 0.8,
+        }),
+      ),
+    };
+    return cachedArmMaterials;
+  };
+
+  const buildOperatorArms = (
+    rightGrip: THREE.Vector3,
+    leftSupport: THREE.Vector3,
+    handguardHalfWidth: number,
+    gripStyle: 'rifle' | 'pistol' | 'chainsaw' = isPistol ? 'pistol' : 'rifle',
+    hasForegrip = false,
+    handRotation?: WeaponHandRotation,
+  ): THREE.Group => {
+    const isPistolPose = gripStyle === 'pistol';
+    const isChainsawPose = gripStyle === 'chainsaw';
+    const { sleeveMat, cuffMat, skinMat, gloveMat, palmPadMat, knuckleMat } = getArmMaterials();
 
     const armsGroup = new THREE.Group();
     armsGroup.name = '__operator_arms__';
@@ -1748,7 +1800,7 @@ export function buildWeaponViewmodel(
         const segLen = Math.max(0.008, (t1 - t0) * totalLen);
         const pos = new THREE.Vector3().lerpVectors(wrist, elbow, (t0 + t1) * 0.5);
         const mesh = new THREE.Mesh(
-          trackGeo(new THREE.CylinderGeometry(rEnd, rStart, segLen, 16)),
+          trackArmGeo(new THREE.CylinderGeometry(rEnd, rStart, segLen, 16)),
           mat,
         );
         mesh.position.copy(pos);
@@ -1769,11 +1821,11 @@ export function buildWeaponViewmodel(
       addSegment(0.62, 1.0, 0.048, 0.055, sleeveMat, 1.1, 0.92);
 
       // 6. Seamless wrist + elbow + upper-arm transition
-      const wristCap = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.031, 12, 10)), gloveMat);
+      const wristCap = new THREE.Mesh(trackArmGeo(new THREE.SphereGeometry(0.031, 12, 10)), gloveMat);
       wristCap.position.copy(wrist);
       armsGroup.add(wristCap);
 
-      const elbowCap = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.056, 14, 12)), sleeveMat);
+      const elbowCap = new THREE.Mesh(trackArmGeo(new THREE.SphereGeometry(0.056, 14, 12)), sleeveMat);
       elbowCap.position.copy(elbow);
       armsGroup.add(elbowCap);
 
@@ -1782,7 +1834,7 @@ export function buildWeaponViewmodel(
       const upperLen = upperDir.length();
       const upperQuat = new THREE.Quaternion().setFromUnitVectors(yAxis, upperDir.clone().normalize());
       const upperArm = new THREE.Mesh(
-        trackGeo(new THREE.CylinderGeometry(0.064, 0.055, upperLen, 16)),
+        trackArmGeo(new THREE.CylinderGeometry(0.064, 0.055, upperLen, 16)),
         sleeveMat,
       );
       upperArm.position.copy(new THREE.Vector3().lerpVectors(elbow, shoulder, 0.5));
@@ -1806,7 +1858,7 @@ export function buildWeaponViewmodel(
       fRoot.rotation.set(rot1[0], rot1[1], rot1[2]);
 
       const phalange1 = new THREE.Mesh(
-        trackGeo(new THREE.CapsuleGeometry(radius, len1, 4, 8)),
+        trackArmGeo(new THREE.CapsuleGeometry(radius, len1, 4, 8)),
         gloveMat,
       );
       phalange1.position.set(0, -len1 * 0.5, 0);
@@ -1817,7 +1869,7 @@ export function buildWeaponViewmodel(
       joint.rotation.x = curl2X;
 
       const phalange2 = new THREE.Mesh(
-        trackGeo(new THREE.CapsuleGeometry(radius * 0.9, len2, 4, 8)),
+        trackArmGeo(new THREE.CapsuleGeometry(radius * 0.9, len2, 4, 8)),
         palmPadMat,
       );
       phalange2.position.set(0, -len2 * 0.5, 0);
@@ -1835,7 +1887,7 @@ export function buildWeaponViewmodel(
     }
 
     const rPalm = new THREE.Mesh(
-      trackGeo(createBeveledExtrude(0.044, 0.054, 0.058, 0.008)),
+      trackArmGeo(createBeveledExtrude(0.044, 0.054, 0.058, 0.008)),
       gloveMat,
     );
     rPalm.position.set(0.004, -0.004, 0.004);
@@ -1844,7 +1896,7 @@ export function buildWeaponViewmodel(
 
     // Flush low-profile molded knuckle domes (no boxy floating wrist/knuckle cubes)
     for (let i = 0; i < 4; i++) {
-      const dome = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.0062, 8, 8)), knuckleMat);
+      const dome = new THREE.Mesh(trackArmGeo(new THREE.SphereGeometry(0.0062, 8, 8)), knuckleMat);
       dome.position.set(0.024, 0.012 - i * 0.0125, -0.01 + i * 0.002);
       rHand.add(dome);
     }
@@ -1879,7 +1931,7 @@ export function buildWeaponViewmodel(
     }
 
     const lPalm = new THREE.Mesh(
-      trackGeo(createBeveledExtrude(0.05, 0.038, 0.062, 0.008)),
+      trackArmGeo(createBeveledExtrude(0.05, 0.038, 0.062, 0.008)),
       gloveMat,
     );
     lPalm.position.set(-0.004, -0.008, 0.004);
@@ -1888,7 +1940,7 @@ export function buildWeaponViewmodel(
 
     // Suede grip palm pad
     const lPad = new THREE.Mesh(
-      trackGeo(createBeveledExtrude(0.044, 0.012, 0.048, 0.004)),
+      trackArmGeo(createBeveledExtrude(0.044, 0.012, 0.048, 0.004)),
       palmPadMat,
     );
     lPad.position.set(0.0, 0.005, 0.002);
@@ -2031,8 +2083,20 @@ export function buildWeaponViewmodel(
     muzzleFlashMesh: muzzleFlashGroup,
     ejectionPoint,
     adsOffsetY: -procSights.sightLineY,
+    activeReticleKey,
+    applyReticleTuning: (next: ReticleTuning) => {
+      activeReticleTuning = next;
+      for (const ctrl of activeReticleControllers) {
+        ctrl.applyTuning(next);
+      }
+    },
     dispose: () => {
       disposed = true;
+      disposeArmGeometries();
+      for (const ctrl of activeReticleControllers) {
+        ctrl.dispose();
+      }
+      activeReticleControllers.length = 0;
       glbDispose?.();
       glbDispose = null;
       geometries.forEach((geo) => geo.dispose());
@@ -2448,6 +2512,7 @@ export function buildWeaponViewmodel(
         if (!oldArms) break;
         root.remove(oldArms);
       }
+      disposeArmGeometries();
     };
 
     const applyTuningNow = (tuning: GunDebugTuning) => {
@@ -2535,9 +2600,13 @@ export function buildWeaponViewmodel(
         camoHex,
         attachments.camo,
         preOverride.materialGrade,
+        activeReticleTuning ?? undefined,
       );
       glbDispose = fitted.dispose;
       activeFittedGroup = fitted.group;
+      if (fitted.reticleController) {
+        registerReticleController(fitted.reticleController);
+      }
       // Hide procedural gun parts while keeping muzzle flash visible (arms & sights are rebuilt to exact GLB bounds)
       for (const child of root.children) {
         if (child === muzzleFlashGroup) continue;
@@ -2637,21 +2706,74 @@ export function buildWeaponViewmodel(
         }
         modelHandle.adsRotation = [...override.adsRotation];
 
-        // Mount real 3D optic GLB (red_dot_sight.glb / crimson_trace_cts-1550_red_dot_sight.glb) on compatible weapons
+        // Built-in holographic projector sight for the Plasma Gun when on its factory sight
+        if (weapon.id === 'sp_plasma_rifle' && attachments.optic === 'iron' && !sockets.opticCenter) {
+          const plasmaSightPos = new THREE.Vector3(
+            0,
+            baseSightAnchorY,
+            sockets.sightRail ? sockets.sightRail.z : rearZ,
+          );
+          const plasmaReticle = createAdjustableReticle(
+            plasmaSightPos,
+            activeReticleTuning ?? getDefaultReticleTuning('builtin_sp_plasma_rifle'),
+            1.15,
+            '__plasma_optic_reticle__',
+          );
+          fitted.group.add(plasmaReticle.group);
+          registerReticleController(plasmaReticle);
+        }
+
+        // Mount real 3D optic GLB (red_dot_sight.glb / crimson_trace_cts-1550_red_dot_sight.glb) on compatible weapons,
+        // falling back cleanly to the crystal-clear 3D rail housing when a standalone GLB isn't bundled or for Holo sights.
         const opticGlbSlug = resolveOpticGlbId(attachments.optic, weapon.weaponClass);
         const hasFixedBuiltInOptic = Boolean(sockets.opticCenter);
+        const isAftermarketReflectorOptic =
+          attachments.optic !== 'iron' &&
+          attachments.optic !== 'acog' &&
+          attachments.optic !== 'sniper_8x' &&
+          attachments.optic !== 'thermal';
+
+        const mountProceduralRailOpticOnGlb = () => {
+          if (disposed || !activeFittedGroup) return;
+          const railMount = buildMountedOpticOrIrons(
+            rearSurfaceY - 0.002,
+            frontSurfaceY,
+            rearZ,
+            frontZ,
+          );
+          activeFittedGroup.add(railMount.group);
+          baseSightAnchorX = 0;
+          baseSightAnchorY = railMount.sightLineY;
+          if (pendingDebugTuning) {
+            applyTuningNow(pendingDebugTuning);
+          } else {
+            modelHandle.adsOffsetX = ovAdsX;
+            modelHandle.adsOffsetY = -baseSightAnchorY + ovAdsYTrim;
+          }
+          options.onGlbMounted?.();
+        };
+
         if (opticGlbSlug && !hasFixedBuiltInOptic) {
           const mountX = sockets.sightRail?.x ?? 0;
           const mountY = rearSurfaceY - 0.002;
           const mountZ = rearZ;
           const opticLen = opticGlbSlug === 'crimson_trace_cts-1550_red_dot_sight' ? 0.042 : 0.062;
           void loadOpticModelTemplate(opticGlbSlug).then((opticTpl) => {
-            if (disposed || !opticTpl || !activeFittedGroup) return;
-            const mountedOptic = createFittedOpticModelInstance(opticTpl, opticLen);
+            if (disposed || !activeFittedGroup) return;
+            if (!opticTpl) {
+              mountProceduralRailOpticOnGlb();
+              return;
+            }
+            const mountedOptic = createFittedOpticModelInstance(
+              opticTpl,
+              opticLen,
+              activeReticleTuning ?? undefined,
+            );
             opticGlbDispose = mountedOptic.dispose;
             mountedOptic.group.position.set(mountX, mountY, mountZ);
             activeFittedGroup.add(mountedOptic.group);
-            // Center ADS sightline dead-on the mounted GLB optic's glowing red dot
+            registerReticleController(mountedOptic.reticleController);
+            // Center ADS sightline dead-on the mounted GLB optic's glowing reticle
             baseSightAnchorX = mountX + mountedOptic.reticleCenter.x;
             baseSightAnchorY = mountY + mountedOptic.reticleCenter.y;
             if (pendingDebugTuning) {
@@ -2662,6 +2784,8 @@ export function buildWeaponViewmodel(
             }
             options.onGlbMounted?.();
           });
+        } else if (isAftermarketReflectorOptic && !hasFixedBuiltInOptic) {
+          mountProceduralRailOpticOnGlb();
         }
       }
 

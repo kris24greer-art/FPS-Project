@@ -129,23 +129,6 @@ export async function loadAssetManifest(forceReload = false): Promise<AssetManif
   return loadPromise;
 }
 
-export function isAssetManifestLoaded(): boolean {
-  return manifestLoaded;
-}
-
-export function getAssetManifest(): AssetManifest {
-  return {
-    textures: [...cachedManifest.textures],
-    maps: [...cachedManifest.maps],
-    audio: [...cachedManifest.audio],
-    hdris: [...cachedManifest.hdris],
-    models: [...cachedManifest.models],
-    weaponModels: [...cachedManifest.weaponModels],
-    optics: [...(cachedManifest.optics ?? [])],
-    mapEnvs: [...(cachedManifest.mapEnvs ?? [])],
-  };
-}
-
 export function onAssetManifestLoaded(cb: (manifest: AssetManifest) => void): () => void {
   listeners.add(cb);
   if (manifestLoaded) {
@@ -196,10 +179,6 @@ export function getTextureAssetUrls(name: string): { albedo: string; normal: str
     normal: `/assets/textures/${name}_normal.webp`,
     roughness: `/assets/textures/${name}_roughness.webp`,
   };
-}
-
-export function getMapCardAssetUrl(id: string): string {
-  return `/assets/maps/${id}.webp`;
 }
 
 export function getAudioAssetUrls(key: string): { mp3: string; ogg: string } {

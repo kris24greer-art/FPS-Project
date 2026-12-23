@@ -386,5 +386,3 @@ export const MapThumbnailSvg: React.FC<MapThumbnailProps> = ({
     </div>
   );
 };
-
-export const MapThumbnailCard = MapThumbnailSvg;
