@@ -629,6 +629,15 @@ export function applyCamoFinishToMaterial(
 
   // Standard tactical camo or sleek dark anodized factory gunmetal with CNC brushed micro-detail
   if (isGlbMesh) {
+    const hasNativePbrMaps = Boolean(mat.map || mat.normalMap || mat.roughnessMap);
+    if (hasNativePbrMaps) {
+      mat.envMapIntensity = Math.max(mat.envMapIntensity ?? 1.0, 1.5);
+      if (camoHex && camoId && camoId !== 'factory') {
+        mat.color.set(camoHex);
+      }
+      mat.needsUpdate = true;
+      return;
+    }
     const combatTex = getSharedCombatTextures();
     mat.vertexColors = false;
     mat.normalMap = combatTex.brushedNormal;

@@ -4323,6 +4323,7 @@ export class VanguardFPSEngine {
     const upgradedVisual = getUpgradedWeaponVisual(weapon.id);
     const useUpgradedAdsOverlay =
       upgradedVisual !== null &&
+      !upgradedVisual.glbUrl &&
       (activeOptic === 'iron' || (upgradedVisual.hasIntegratedHoloAds && activeOptic === 'holo'));
     // Hide 3D viewmodel when looking fully through magnified scope or hyper-realistic ADS POV sight frame
     this.weaponHolder.visible =

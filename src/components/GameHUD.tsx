@@ -129,7 +129,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const upgradedWeaponDef = getUpgradedWeaponVisual(hud.weaponId);
 
   useEffect(() => {
-    if (!upgradedWeaponDef) {
+    if (!upgradedWeaponDef || upgradedWeaponDef.glbUrl) {
       setAdsCutoutState(null);
       return;
     }
