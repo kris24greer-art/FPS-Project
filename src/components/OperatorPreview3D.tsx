@@ -7,6 +7,11 @@ import {
   loadOperatorTextures,
   setVisualRegistryAnisotropy,
 } from '../assets/visualRegistry';
+import {
+  createRiggedSoldierInstance,
+  preloadOperatorSoldierTemplate,
+  RiggedSoldierController,
+} from '../game/realAssets';
 import { OperatorId } from '../types/game';
 
 interface OperatorPreview3DProps {
@@ -339,9 +344,10 @@ export const OperatorPreview3D: React.FC<OperatorPreview3DProps> = ({
     };
   }, []);
 
-  // Swap operator textures cleanly without rebuilding WebGL context
+  // Swap real 3D soldier GLB cleanly without rebuilding WebGL context
   useEffect(() => {
     let cancelled = false;
+    let mountedCtrl: RiggedSoldierController | null = null;
     setLoading(true);
     const def = getOperatorDef(operatorId);
     const objs = sceneObjsRef.current;
@@ -349,22 +355,49 @@ export const OperatorPreview3D: React.FC<OperatorPreview3DProps> = ({
       objs.ringMat.color.set(def.accentHex);
     }
 
-    void loadOperatorTextures(operatorId).then((bundle) => {
-      if (cancelled || !bundle || !sceneObjsRef.current) return;
+    void preloadOperatorSoldierTemplate(operatorId).then((gltf) => {
+      if (cancelled || !sceneObjsRef.current) return;
       const cur = sceneObjsRef.current;
-      cur.frontMat.map = bundle.front;
-      cur.frontMat.needsUpdate = true;
-      cur.rearMat.map = bundle.rear;
-      cur.rearMat.needsUpdate = true;
-      const scaleX = Math.max(0.75, Math.min(1.25, bundle.aspect / (1.26 / 1.78)));
-      cur.frontMesh.scale.x = scaleX;
-      cur.rearMesh.scale.x = scaleX;
-      setLoading(false);
-      cur.renderNow();
+      const turntable = cur.frontMesh.parent;
+      if (gltf && turntable) {
+        // Remove any previously mounted 3D operator model
+        const prev = turntable.getObjectByName('__operator_glb__');
+        if (prev) turntable.remove(prev);
+
+        const ctrl = createRiggedSoldierInstance(gltf, 'alpha', false, operatorId);
+        ctrl.group.name = '__operator_glb__';
+        ctrl.group.position.set(0, 0.02, 0);
+        mountedCtrl = ctrl;
+        cur.frontMesh.visible = false;
+        cur.rearMesh.visible = false;
+        turntable.add(ctrl.group);
+        setLoading(false);
+        cur.renderNow();
+        return;
+      }
+      // Graceful fallback to 2D textures only if GLB fails to load
+      void loadOperatorTextures(operatorId).then((bundle) => {
+        if (cancelled || !bundle || !sceneObjsRef.current) return;
+        cur.frontMesh.visible = true;
+        cur.rearMesh.visible = true;
+        cur.frontMat.map = bundle.front;
+        cur.frontMat.needsUpdate = true;
+        cur.rearMat.map = bundle.rear;
+        cur.rearMat.needsUpdate = true;
+        const scaleX = Math.max(0.75, Math.min(1.25, bundle.aspect / (1.26 / 1.78)));
+        cur.frontMesh.scale.x = scaleX;
+        cur.rearMesh.scale.x = scaleX;
+        setLoading(false);
+        cur.renderNow();
+      });
     });
 
     return () => {
       cancelled = true;
+      if (mountedCtrl) {
+        mountedCtrl.group.parent?.remove(mountedCtrl.group);
+        mountedCtrl.dispose();
+      }
     };
   }, [operatorId]);
 

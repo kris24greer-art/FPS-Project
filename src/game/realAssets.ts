@@ -110,6 +110,37 @@ export function loadBiomeHdri(
   return promise;
 }
 
+const OPERATOR_SOLDIER_GLB_MAP: Record<string, string> = {
+  spector_recon: '/assets/models/soldiers/spector_recon.glb',
+  vanguard_breacher: '/assets/models/soldiers/vanguard_breacher.glb',
+  ironclad_heavy: '/assets/models/soldiers/ironclad_heavy.glb',
+  shadow_infiltrator: '/assets/models/soldiers/shadow_infiltrator.glb',
+  stitch_medic: '/assets/models/soldiers/stitch_medic.glb',
+  // All bots use the animated 3D Combine Soldier (full CombatIdle / Walk / Run skeletal animations)
+  bot_spector: '/assets/models/soldiers/stitch_medic.glb',
+  bot_vanguard: '/assets/models/soldiers/stitch_medic.glb',
+  bot_ironclad: '/assets/models/soldiers/stitch_medic.glb',
+  bot_shadow: '/assets/models/soldiers/stitch_medic.glb',
+  bot_stitch: '/assets/models/soldiers/stitch_medic.glb',
+};
+const operatorSoldierCache = new Map<string, Promise<GLTF | null>>();
+
+/** Preloads and caches any of the 5 custom 3D operator/bot soldier GLB models. */
+export function preloadOperatorSoldierTemplate(skinKey: string): Promise<GLTF | null> {
+  const url = OPERATOR_SOLDIER_GLB_MAP[skinKey] ?? '/assets/models/soldiers/stitch_medic.glb';
+  const existing = operatorSoldierCache.get(url);
+  if (existing) return existing;
+  const p = (async () => {
+    try {
+      return await gltfLoader.loadAsync(url);
+    } catch {
+      return await preloadSoldierTemplate();
+    }
+  })();
+  operatorSoldierCache.set(url, p);
+  return p;
+}
+
 /** Preloads and caches the rigged Soldier.glb template once. */
 export function preloadSoldierTemplate(): Promise<GLTF | null> {
   if (soldierTemplatePromise) return soldierTemplatePromise;
@@ -126,8 +157,8 @@ export function preloadSoldierTemplate(): Promise<GLTF | null> {
 }
 
 /**
- * Clones the rigged Soldier.glb with independent skeleton & AnimationMixer (Idle/Walk/Run),
- * normalized to 1.74m tall, grounded at y = 0, facing -Z with tactical Alpha/Bravo IFF styling.
+ * Clones a 3D soldier GLB with independent skeleton & AnimationMixer (Idle/Walk/Run),
+ * normalized to 1.76m tall, centered on X/Z, grounded at y = 0, facing -Z.
  */
 const SOLDIER_SKIN_PALETTES: Record<
   string,
@@ -137,8 +168,8 @@ const SOLDIER_SKIN_PALETTES: Record<
   bot_spector: { armor: 0x8da67a, visor: 0x86efac, visorEmissive: 0x166534 },
   vanguard_breacher: { armor: 0xd4a66a, visor: 0xf59e0b, visorEmissive: 0x92400e },
   bot_vanguard: { armor: 0xd4a66a, visor: 0xf59e0b, visorEmissive: 0x92400e },
-  ironclad_heavy: { armor: 0xb8ad96, visor: 0xfbbf24, visorEmissive: 0x78350f, scaleMult: 1.07 },
-  bot_ironclad: { armor: 0xb8ad96, visor: 0xfbbf24, visorEmissive: 0x78350f, scaleMult: 1.07 },
+  ironclad_heavy: { armor: 0xb8ad96, visor: 0xfbbf24, visorEmissive: 0x78350f, scaleMult: 1.05 },
+  bot_ironclad: { armor: 0xb8ad96, visor: 0xfbbf24, visorEmissive: 0x78350f, scaleMult: 1.05 },
   shadow_infiltrator: { armor: 0x4b5563, visor: 0x38bdf8, visorEmissive: 0x0c4a6e },
   bot_shadow: { armor: 0x4b5563, visor: 0x38bdf8, visorEmissive: 0x0c4a6e },
   stitch_medic: { armor: 0xa64d47, visor: 0xf87171, visorEmissive: 0x7f1d1d },
@@ -182,8 +213,10 @@ export function createRiggedSoldierInstance(
             mat.roughness = 0.14;
             mat.metalness = 0.9;
             mat.envMapIntensity = 1.8;
+          } else if (mat.map) {
+            // Preserve authored photorealistic PBR textures from custom soldier GLBs
+            mat.envMapIntensity = 1.35;
           } else {
-            // Preserve photorealistic PBR maps while applying the chosen operator/bot skin finish
             mat.color.multiply(armorTint);
             mat.envMapIntensity = 1.3;
           }
@@ -194,43 +227,39 @@ export function createRiggedSoldierInstance(
     }
   });
 
-  // Measure height and normalize cleanly to 1.74m tall, grounded at y = 0
+  // Measure height and normalize cleanly to 1.76m tall, centered on X/Z, grounded at y = 0
   cloned.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(cloned);
   const size = new THREE.Vector3();
   box.getSize(size);
-  const targetHeight = 1.74;
+  const targetHeight = 1.76;
   const scale = size.y > 0.01 ? targetHeight / size.y : 1;
   cloned.scale.multiplyScalar(scale);
   cloned.updateMatrixWorld(true);
   const scaledBox = new THREE.Box3().setFromObject(cloned);
+  const scaledCenter = new THREE.Vector3();
+  scaledBox.getCenter(scaledCenter);
+  cloned.position.x -= scaledCenter.x;
+  cloned.position.z -= scaledCenter.z;
   cloned.position.y -= scaledBox.min.y;
-  // Soldier.glb faces -Z naturally in Three.js; ensure exact forward alignment
   group.add(cloned);
 
-  // Add compact tactical shoulder IFF beacon so allies/enemies read cleanly at long range
-  const beaconGeo = new THREE.BoxGeometry(0.11, 0.045, 0.11);
-  const beaconMat = new THREE.MeshStandardMaterial({
-    color: visorTint,
-    emissive: visorTint,
-    emissiveIntensity: 1.4,
-    roughness: 0.25,
-    metalness: 0.4,
-  });
-  ownedMaterials.push(beaconMat);
-  const leftBeacon = new THREE.Mesh(beaconGeo, beaconMat);
-  leftBeacon.position.set(-0.24, 1.38, 0.0);
-  const rightBeacon = new THREE.Mesh(beaconGeo, beaconMat);
-  rightBeacon.position.set(0.24, 1.38, 0.0);
-  group.add(leftBeacon, rightBeacon);
-
   const mixer = new THREE.AnimationMixer(cloned);
-  const findClip = (name: string) =>
-    gltf.animations.find((c) => c.name.toLowerCase() === name.toLowerCase()) ?? null;
+  const findClip = (patterns: string[]) => {
+    for (const pat of patterns) {
+      const exact = gltf.animations.find((c) => c.name.toLowerCase() === pat);
+      if (exact) return exact;
+    }
+    for (const pat of patterns) {
+      const partial = gltf.animations.find((c) => c.name.toLowerCase().includes(pat));
+      if (partial) return partial;
+    }
+    return null;
+  };
 
-  const idleClip = findClip('Idle');
-  const walkClip = findClip('Walk');
-  const runClip = findClip('Run');
+  const idleClip = findClip(['combatidle', 'idle']) ?? gltf.animations[0] ?? null;
+  const walkClip = findClip(['a_walkn', 'walk']) ?? idleClip;
+  const runClip = findClip(['a_runn', 'run']) ?? walkClip;
 
   const actions: Partial<Record<'idle' | 'walk' | 'run', THREE.AnimationAction>> = {};
   if (idleClip) actions.idle = mixer.clipAction(idleClip);
@@ -268,7 +297,6 @@ export function createRiggedSoldierInstance(
     dispose: () => {
       mixer.stopAllAction();
       mixer.uncacheRoot(cloned);
-      beaconGeo.dispose();
       ownedMaterials.forEach((m) => m.dispose());
     },
   };

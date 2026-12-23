@@ -13,7 +13,7 @@ import {
   createRiggedSoldierInstance,
   loadMapEnvironmentModel,
   loadPropTemplate,
-  preloadSoldierTemplate,
+  preloadOperatorSoldierTemplate,
   RiggedSoldierController,
 } from './realAssets';
 import { createProceduralMaterials, getSharedCombatTextures, MaterialBundle } from './textures';
@@ -3308,11 +3308,11 @@ export function buildOperatorAvatar(
   muzzleFlash.visible = false;
   bodyGroup.add(muzzleFlash);
 
-  // Mount real 3D rigged walking Soldier.glb with the chosen operator/bot skin finish
+  // Mount real 3D soldier GLB matching the chosen operator or animated 3D Combine bot model
   let disposed = false;
   let riggedCtrl: RiggedSoldierController | null = null;
   if (typeof window !== 'undefined') {
-    void preloadSoldierTemplate().then((gltf) => {
+    void preloadOperatorSoldierTemplate(skinKey).then((gltf) => {
       if (disposed || !gltf) return;
       const ctrl = createRiggedSoldierInstance(gltf, team, opts.enableShadows !== false, skinKey);
       riggedCtrl = ctrl;
