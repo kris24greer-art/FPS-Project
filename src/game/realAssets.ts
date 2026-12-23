@@ -398,10 +398,8 @@ export function loadWeaponModelTemplate(weaponId: string): Promise<LoadedPropTem
   if (existing) return existing;
 
   const promise = (async (): Promise<LoadedPropTemplate | null> => {
-    await loadAssetManifest();
-    if (!hasWeaponModelAsset(weaponId)) return null;
     try {
-      const gltf = await gltfLoader.loadAsync(getWeaponModelAssetUrl(weaponId));
+      const gltf = await gltfLoader.loadAsync(`${getWeaponModelAssetUrl(weaponId)}?v=glb10`);
       const root = gltf.scene;
       root.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(root);

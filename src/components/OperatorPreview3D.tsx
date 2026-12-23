@@ -217,11 +217,13 @@ export const OperatorPreview3D: React.FC<OperatorPreview3DProps> = ({
 
     const frontMesh = new THREE.Mesh(planeGeo, frontMat);
     frontMesh.position.set(0, soldierH * 0.5, 0.006);
+    frontMesh.visible = false;
     pivot.add(frontMesh);
 
     const rearMesh = new THREE.Mesh(planeGeo, rearMat);
     rearMesh.position.set(0, soldierH * 0.5, -0.006);
     rearMesh.rotation.y = Math.PI;
+    rearMesh.visible = false;
     pivot.add(rearMesh);
 
     const resize = () => {
@@ -265,15 +267,20 @@ export const OperatorPreview3D: React.FC<OperatorPreview3DProps> = ({
         }
       }
 
+      // Tick 3D soldier skeletal animation live on the turntable when present
+      const activeCtrl = (pivot as THREE.Group & { __activeSoldierCtrl?: RiggedSoldierController }).__activeSoldierCtrl;
+      if (activeCtrl) {
+        activeCtrl.update(dt);
+        needsAnother = true;
+      }
+
       // Subtle breathing idle sway on the preview
       pivot.rotation.y = st.yaw;
       pivot.position.y = Math.sin(ts * 0.0018) * 0.006;
 
-      // Sync side badge indicator based on visible face
+      // Sync side badge indicator based on visible face (never force 2D placeholder planes visible!)
       const cosA = Math.cos(st.yaw);
       const showingFront = cosA >= 0;
-      frontMesh.visible = true;
-      rearMesh.visible = true;
       if (st.autoRotate) {
         setViewSide(showingFront ? 'front' : 'rear');
       }
@@ -368,6 +375,7 @@ export const OperatorPreview3D: React.FC<OperatorPreview3DProps> = ({
         ctrl.group.name = '__operator_glb__';
         ctrl.group.position.set(0, 0.02, 0);
         mountedCtrl = ctrl;
+        (turntable as THREE.Group & { __activeSoldierCtrl?: RiggedSoldierController }).__activeSoldierCtrl = ctrl;
         cur.frontMesh.visible = false;
         cur.rearMesh.visible = false;
         turntable.add(ctrl.group);
@@ -395,6 +403,10 @@ export const OperatorPreview3D: React.FC<OperatorPreview3DProps> = ({
     return () => {
       cancelled = true;
       if (mountedCtrl) {
+        const parent = mountedCtrl.group.parent as (THREE.Group & { __activeSoldierCtrl?: RiggedSoldierController }) | null;
+        if (parent && parent.__activeSoldierCtrl === mountedCtrl) {
+          parent.__activeSoldierCtrl = undefined;
+        }
         mountedCtrl.group.parent?.remove(mountedCtrl.group);
         mountedCtrl.dispose();
       }

@@ -2163,19 +2163,25 @@ export function buildWeaponViewmodel(
           root.add(buildOperatorArms(glbRightGrip, glbLeftSupport, Math.max(0.024, glbW * 0.5)));
         }
 
-        if (attachments.optic === 'iron') {
-          // Use the GLB weapon's own built-in iron sights — zero extra procedural sights mounted!
-          // Center the camera eye cleanly along the built-in iron sight line (x = 0, y = builtInSightY).
-          const builtInSightY = sockets.sightRail ? sockets.sightRail.y + 0.006 : rearSurfaceY + 0.012;
-          modelHandle.adsOffsetY = -builtInSightY;
-          modelHandle.adsOffsetZ = -Math.max(0.28, glbBox.max.z + 0.07);
-        } else {
-          // Player explicitly equipped an aftermarket 3D optic (Red Dot / Holo / Scope)
-          const glbSights = buildMountedOpticOrIrons(rearSurfaceY, frontSurfaceY, rearZ, frontZ);
-          fitted.group.add(glbSights.group);
-          modelHandle.adsOffsetY = -glbSights.sightLineY;
-          modelHandle.adsOffsetZ = -Math.max(0.32, glbBox.max.z + 0.09);
-        }
+        // Never mount blocky procedural optics or extra iron sights onto our real 3D GLB models!
+        // Align camera eye directly down each GLB weapon's own built-in iron sights (or built-in P90 red dot)
+        // so aiming down sights centers cleanly on the exact bullet impact line (x = 0, y = 0).
+        const BUILT_IN_SIGHT_Y_FRAC: Record<string, number> = {
+          ar_vx4: 0.96,
+          ar_an94: 0.96,
+          ar_scarab_h: 0.90,
+          smg_vector_k: 0.98,
+          smg_ump45: 0.96,
+          smg_p90_pdw: 0.93,
+          smg_mp40: 0.95,
+          hg_jw3_combat: 0.96,
+          lmg_m134: 0.85,
+          sp_plasma_rifle: 0.88,
+        };
+        const sightFrac = BUILT_IN_SIGHT_Y_FRAC[weapon.id] ?? 0.95;
+        const builtInSightY = glbBox.min.y + glbH * sightFrac;
+        modelHandle.adsOffsetY = -builtInSightY;
+        modelHandle.adsOffsetZ = -Math.max(0.28, glbBox.max.z + 0.07);
       }
 
       root.add(fitted.group);
