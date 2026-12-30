@@ -1,6 +1,7 @@
+import {fieldWeapons} from '../data/fieldWeapons';
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
-import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { CamoId, MapBiome, TeamId } from '../types/game';
 import {
@@ -150,7 +151,7 @@ export function optimizeGlbMaterialTextures(mat: THREE.Material): void {
 }
 
 const gltfLoader = new GLTFLoader();
-const rgbeLoader = new RGBELoader();
+const rgbeLoader = new HDRLoader();
 
 const hdriCache = new Map<string, Promise<LoadedHdriBundle | null>>();
 const propCache = new Map<string, Promise<LoadedPropTemplate | null>>();
@@ -600,6 +601,7 @@ export function computeWeaponMeshBounds(root: THREE.Object3D): {
  * Manifest-gated via `hasWeaponModelAsset` so zero 404s occur before Colab 3D weapon assets exist.
  */
 export function loadWeaponModelTemplate(weaponId: string): Promise<LoadedPropTemplate | null> {
+  if(fieldWeapons.some(w=>w.id===weaponId)) return Promise.resolve(null);
   const existing = weaponModelCache.get(weaponId);
   if (existing) return existing;
 

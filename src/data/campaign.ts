@@ -1,7 +1,7 @@
 import { CampaignMissionDef } from '../types/game';
 
 /**
- * OPERATION IRON VEIL — 10 Short Tactical Story Campaign Missions (2–4 min each)
+ * OPERATION IRON VEIL — 12 Short Tactical Story Campaign Missions (2–4 min each)
  * Uses existing handcrafted & curated maps, sculpted weapons, and tactical bot AI.
  */
 export const CAMPAIGN_OPERATION_TITLE = 'OPERATION IRON VEIL';
@@ -244,6 +244,29 @@ export const CAMPAIGN_MISSIONS: CampaignMissionDef[] = [
     assignedSecondaryId: 'hg_jw3_combat',
     xpReward: 1500,
     parTimeSec: 185,
+  },
+  {
+    id:'m11_last_signal', number:11, code:'M11', title:'Last Signal',
+    operationSubtitle:'Wildfront · Timber relay', mapId:'pinefall',objectiveType:'waves',
+    objectiveSummary:'Survive three waves of scouts at Pinefall.',
+    briefing:'A distress burst from the logging camp carries a familiar call sign. Protect the relay while the crew gets out by boat. Use the timber stacks to break sightlines and the long lakeside route to separate pursuers.',
+    radioIntro:'OVERLORD // Three groups approaching. Hold until the last boat clears the lake.',
+    targetKills:15,waveCounts:[4,5,6],timeLimitSec:300,botDifficulty:'regular',
+    enemyWeaponPool:['smg_vector_k','ar_an94','smg_mp40','ar_scarab_h'],
+    assignedPrimaryId:'dmr_rook',assignedSecondaryId:'hg_kestrel',
+    assignedAttachments:{optic:'acog',grip:'angled',camo:'olive_drab'},xpReward:1400,parTimeSec:175,
+  },
+  {
+    id:'m12_red_leaves',number:12,code:'M12',title:'Red Leaves',
+    operationSubtitle:'Wildfront · Shrine pursuit',mapId:'ember_shrine',objectiveType:'hvt',
+    objectiveSummary:'Intercept the courier and eliminate ten escorts.',
+    briefing:'The relay traced the last Iron Veil courier to a mountain shrine. The gates leave you exposed. Take the lantern path, cross behind the plaster walls and close the distance before opening fire.',
+    radioIntro:'OVERLORD // Courier in the gardens. Ten escorts. Recover the ledger.',
+    targetKills:11,timeLimitSec:280,botDifficulty:'hardened',
+    boss:{kind:'hvt',name:'THE COURIER',maxHealth:350,weaponId:'honey_badger'},
+    enemyWeaponPool:['smg_p90_pdw','ar_vx4','smg_ump45','ar_an94'],
+    assignedPrimaryId:'sg_briar',assignedSecondaryId:'hg_kestrel',
+    assignedAttachments:{optic:'iron',barrel:'long_heavy',camo:'crimson_tiger'},xpReward:1500,parTimeSec:165,
   },
 ];
 

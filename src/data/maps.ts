@@ -1,6 +1,8 @@
+import {wildMaps,buildWildLayout} from "./wildfront";
 import { MapBoxCollider, MapPreset, MapSpawnPoint, MapZoneDef } from '../types/game';
 
 export const MAP_REGISTRY: MapPreset[] = [
+  ...wildMaps,
   // ========= PHASE 1 FEATURED MAPS (5 — All Handcrafted Launch Maps) =========
   {
     id: 'canyon_killhouse',
@@ -295,6 +297,8 @@ function seededRand(seed: number): () => number {
 export function getMapLayout(mapId: string): MapLayoutData {
   const preset = MAP_BY_ID[mapId] ?? MAP_REGISTRY[0];
   switch (preset.id) {
+    case "pinefall":
+    case "ember_shrine": return buildWildLayout(preset);
     case 'canyon_killhouse':
       return buildCanyonKillhouseLayout(preset);
     case 'ironbox':

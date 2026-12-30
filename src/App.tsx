@@ -102,7 +102,7 @@ export default function App() {
   const [sightEditorOpen, setSightEditorOpen] = useState<boolean>(() => isGunDebugMode);
   const [sightEditorReturnScreen, setSightEditorReturnScreen] = useState<AppScreen | null>(null);
   const [sightEditorSeed, setSightEditorSeed] = useState<{ weaponId?: string; opticId?: OpticId }>({});
-  const [selectedMapId, setSelectedMapId] = useState<string>('canyon_killhouse');
+  const [selectedMapId, setSelectedMapId] = useState<string>('pinefall');
   const [selectedModeId, setSelectedModeId] = useState<GameModeId>('tdm');
   const [customScoreLimit, setCustomScoreLimit] = useState<number | null>(null);
   const [customTimeLimitMin, setCustomTimeLimitMin] = useState<number | null>(null);
@@ -455,7 +455,7 @@ export default function App() {
       }
     };
 
-    const engine = new VanguardFPSEngine(mount, 'canyon_killhouse', activeLoadout, settings, {
+    const engine = new VanguardFPSEngine(mount, 'pinefall', activeLoadout, settings, {
       onHudUpdate: (snapshot) => setHud(snapshot),
       onPauseRequested: () => {
         if (latestStateRef.current.screen === 'playing') {
@@ -566,7 +566,7 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (latestStateRef.current.screen !== 'title' || settingsOpen) return;
       const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (document.querySelector('dialog[open]') || tag === 'BUTTON' || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.code === 'Enter' || e.code === 'Space') {
         e.preventDefault();
         deployMatch();
@@ -867,7 +867,7 @@ export default function App() {
   const handleSelectMap = useCallback(
     (mapId: string) => {
       setSelectedMapId(mapId);
-      engineRef.current?.loadMap(mapId);
+      if (latestStateRef.current.screen !== 'title') engineRef.current?.loadMap(mapId);
       if (isHost) multiplayerNet.updateHostLobbyConfig({ mapId });
     },
     [isHost],
@@ -1067,7 +1067,7 @@ export default function App() {
 
       {/* TITLE / MAIN MENU */}
       {screen === 'title' && (
-        <MainMenu
+        <MainMenu muted={isMuted} onMute={handleToggleMute}
           callsign={callsign}
           onCallsignChange={handleCallsignChange}
           selectedMapId={selectedMapId}
@@ -1108,7 +1108,7 @@ export default function App() {
 
       {/* LAZY-LOADED SECONDARY MENUS & DIALOGS */}
       <Suspense fallback={null}>
-        {/* STORY CAMPAIGN DOSSIER (OPERATION IRON VEIL — 10 MISSIONS) */}
+        {/* STORY CAMPAIGN DOSSIER (OPERATION IRON VEIL — 12 MISSIONS) */}
         {screen === 'campaign' && (
           <CampaignView
             progress={campaignProgress}

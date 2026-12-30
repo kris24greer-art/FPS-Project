@@ -122,24 +122,24 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({
     const hemi = new THREE.HemisphereLight(0xe8e4da, 0x1a1e1b, 1.2);
     scene.add(hemi);
 
-    const key = new THREE.DirectionalLight(0xfff1d6, 2.7);
+    const key = new THREE.DirectionalLight(0xffe8cd, 3.9);
     key.position.set(2.8, 3.5, 2.6);
     scene.add(key);
 
-    const rim = new THREE.DirectionalLight(0xc8b58a, 1.4);
+    const rim = new THREE.DirectionalLight(0x9bd9ff, 4.6);
     rim.position.set(-2.7, 1.9, -2.5);
     scene.add(rim);
 
-    const warmUnder = new THREE.DirectionalLight(0xc98a2c, 0.55);
+    const warmUnder = new THREE.DirectionalLight(0xff9746, 1.1);
     warmUnder.position.set(0.4, -1.6, 1.2);
     scene.add(warmUnder);
 
     // Matte gunmetal studio turntable pedestal with weathered brass rim ring
     const discGeo = new THREE.CylinderGeometry(0.47, 0.52, 0.022, 48);
     const discMat = new THREE.MeshStandardMaterial({
-      color: 0x141716,
-      roughness: 0.52,
-      metalness: 0.52,
+      color: 0x0a1b23,
+      roughness: 0.74,
+      metalness: 0.06,
     });
     const disc = new THREE.Mesh(discGeo, discMat);
     disc.position.y = -0.215;
@@ -148,7 +148,7 @@ export const WeaponPreview3D: React.FC<WeaponPreview3DProps> = ({
     const ringGeo = new THREE.RingGeometry(0.41, 0.432, 48);
     ringGeo.rotateX(-Math.PI / 2);
     const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xc98a2c,
+      color: 0xff893c,
       transparent: true,
       opacity: 0.36,
     });

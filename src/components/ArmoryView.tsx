@@ -280,14 +280,14 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
     REAR_GRIP_OPTIONS.length;
 
   return (
-    <div className="fixed inset-0 z-30 flex flex-col bg-[#0b0d0e]/98 text-[#e8e4da] overflow-hidden">
+    <div className="fixed inset-0 z-30 flex flex-col bg-[#081115]/98 text-[#e8e4da] overflow-hidden">
       {/* Top Bar */}
-      <div className="flex items-center justify-between gap-4 px-5 py-2.5 border-b border-[rgba(214,205,184,0.14)] bg-[#141716] shrink-0">
+      <div className="flex items-center justify-between gap-4 px-5 py-2.5 border-b border-[rgba(214,205,184,0.14)] bg-[#101c22] shrink-0">
         <div className="flex items-center gap-3.5">
           <button
             type="button"
             onClick={onBack}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#e8e4da] bg-[#1a1e1b] hover:bg-[#242a25] border border-[rgba(214,205,184,0.16)] rounded-sm transition-colors cursor-pointer whitespace-nowrap"
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#e8e4da] bg-[#192c33] hover:bg-[#242a25] border border-[rgba(214,205,184,0.16)] rounded-sm transition-colors cursor-pointer whitespace-nowrap"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             Back
@@ -297,12 +297,12 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
 
         <div className="flex items-center gap-3">
           {unlockAllPrivate && (
-            <span className="hidden md:inline-flex items-center gap-1.5 text-[11px] font-mono-num font-semibold text-[#8ca478]">
+            <span className="hidden md:inline-flex items-center gap-1.5 text-[11px] font-mono-num font-semibold text-[#70ceb8]">
               <Unlock className="w-3.5 h-3.5" />
               PRIVATE UNLOCK ALL
             </span>
           )}
-          <div className="hidden lg:block text-xs font-mono-num text-[#8e948f]">
+          <div className="hidden lg:block text-xs font-mono-num text-[#a3b3ba]">
             {WEAPON_REGISTRY.length} Weapons · {totalAttachmentModules} Modules
           </div>
           {onOpenSightAlignment && (
@@ -310,15 +310,15 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
               type="button"
               data-testid="armory-edit-sight-btn"
               onClick={() => onOpenSightAlignment(activeWeapon.id, equippedAttachments.optic)}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold uppercase tracking-wider bg-[#c98a2c]/20 hover:bg-[#c98a2c]/32 border border-[#c98a2c]/65 text-[#f4d79e] rounded-sm transition-colors cursor-pointer whitespace-nowrap"
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold uppercase tracking-wider bg-[#ff893c]/20 hover:bg-[#ff893c]/32 border border-[#ff893c]/65 text-[#f4d79e] rounded-sm transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Crosshair className="w-3.5 h-3.5 text-[#c98a2c]" />
+              <Crosshair className="w-3.5 h-3.5 text-[#ff893c]" />
               Edit Sight Alignment
             </button>
           )}
-          <div className="flex items-center gap-2 px-2.5 py-1 rounded-sm bg-[#0b0d0e] border border-[rgba(214,205,184,0.14)]">
+          <div className="flex items-center gap-2 px-2.5 py-1 rounded-sm bg-[#081115] border border-[rgba(214,205,184,0.14)]">
             <PrestigeBadge prestige={profile.prestige} level={profile.level} size="sm" />
-            <span className="font-mono-num text-xs font-semibold text-[#c98a2c]">
+            <span className="font-mono-num text-xs font-semibold text-[#ff893c]">
               LVL {profile.level}
             </span>
           </div>
@@ -326,7 +326,7 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
       </div>
 
       {/* Loadout Slots Strip */}
-      <div className="flex items-center gap-2 px-5 py-2 border-b border-[rgba(214,205,184,0.12)] bg-[#0b0d0e] overflow-x-auto shrink-0">
+      <div className="flex items-center gap-2 px-5 py-2 border-b border-[rgba(214,205,184,0.12)] bg-[#081115] overflow-x-auto shrink-0">
         {loadouts.map((slot, idx) => (
           <button
             key={slot.id}
@@ -334,8 +334,8 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
             onClick={() => onSelectIndex(idx)}
             className={`px-3 py-1.5 text-xs font-semibold rounded-sm transition-colors cursor-pointer whitespace-nowrap shrink-0 border ${
               idx === activeIndex
-                ? 'bg-[#c98a2c] text-[#0b0d0e] border-[#c98a2c]'
-                : 'bg-[#141716] text-[#c8b58a] border-[rgba(214,205,184,0.14)] hover:border-[rgba(214,205,184,0.3)]'
+                ? 'bg-[#ff893c] text-[#081115] border-[#ff893c]'
+                : 'bg-[#101c22] text-[#d8e2e6] border-[rgba(214,205,184,0.14)] hover:border-[rgba(214,205,184,0.3)]'
             }`}
           >
             {idx + 1}. {slot.name}
@@ -346,7 +346,7 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
             type="button"
             onClick={onAddLoadoutSlot}
             aria-label="Add Custom Loadout Slot"
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#c8b58a] hover:text-[#c98a2c] border border-dashed border-[rgba(214,205,184,0.22)] rounded-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#d8e2e6] hover:text-[#ff893c] border border-dashed border-[rgba(214,205,184,0.22)] rounded-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
             New Slot
@@ -356,10 +356,10 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
 
       {/* Main Split Workspace */}
       <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4 p-4 sm:p-5 overflow-y-auto lg:overflow-hidden">
-        {/* Left Column: 40-Weapon Browser (4 cols) */}
+        {/* Left Column: Weapon browser (4 cols) */}
         <div className="lg:col-span-4 flex flex-col gap-3 min-h-0">
           <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <div className="flex flex-wrap items-center gap-1 bg-[#141716] p-1 rounded-sm border border-[rgba(214,205,184,0.14)]">
+            <div className="flex flex-wrap items-center gap-1 bg-[#101c22] p-1 rounded-sm border border-[rgba(214,205,184,0.14)]">
               <button
                 type="button"
                 onClick={() => {
@@ -367,7 +367,7 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                   setSelectedClass('ALL');
                 }}
                 className={`px-2.5 py-1 text-xs font-semibold rounded-sm transition-colors cursor-pointer whitespace-nowrap ${
-                  editingSlot === 'primary' ? 'bg-[#c98a2c] text-[#0b0d0e]' : 'text-[#c8b58a] hover:text-[#e8e4da]'
+                  editingSlot === 'primary' ? 'bg-[#ff893c] text-[#081115]' : 'text-[#d8e2e6] hover:text-[#e8e4da]'
                 }`}
               >
                 Primary
@@ -379,7 +379,7 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                   setSelectedClass('ALL');
                 }}
                 className={`px-2.5 py-1 text-xs font-semibold rounded-sm transition-colors cursor-pointer whitespace-nowrap ${
-                  editingSlot === 'secondary' ? 'bg-[#c98a2c] text-[#0b0d0e]' : 'text-[#c8b58a] hover:text-[#e8e4da]'
+                  editingSlot === 'secondary' ? 'bg-[#ff893c] text-[#081115]' : 'text-[#d8e2e6] hover:text-[#e8e4da]'
                 }`}
               >
                 Secondary
@@ -389,7 +389,7 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                 data-testid="armory-tab-operator"
                 onClick={() => setEditingSlot('operator')}
                 className={`px-2.5 py-1 text-xs font-semibold rounded-sm transition-colors cursor-pointer whitespace-nowrap ${
-                  editingSlot === 'operator' ? 'bg-[#c98a2c] text-[#0b0d0e]' : 'text-[#c8b58a] hover:text-[#e8e4da]'
+                  editingSlot === 'operator' ? 'bg-[#ff893c] text-[#081115]' : 'text-[#d8e2e6] hover:text-[#e8e4da]'
                 }`}
               >
                 Operator
@@ -398,7 +398,7 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                 type="button"
                 onClick={() => setEditingSlot('perks')}
                 className={`px-2.5 py-1 text-xs font-semibold rounded-sm transition-colors cursor-pointer whitespace-nowrap ${
-                  editingSlot === 'perks' ? 'bg-[#c98a2c] text-[#0b0d0e]' : 'text-[#c8b58a] hover:text-[#e8e4da]'
+                  editingSlot === 'perks' ? 'bg-[#ff893c] text-[#081115]' : 'text-[#d8e2e6] hover:text-[#e8e4da]'
                 }`}
               >
                 Perks &amp; Gear
@@ -411,7 +411,7 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
               value={loadout.name}
               maxLength={22}
               onChange={(e) => updateField({ name: e.target.value })}
-              className="bg-[#141716] border border-[rgba(214,205,184,0.16)] rounded-sm px-2.5 py-1.5 text-xs font-semibold text-[#e8e4da] w-32 focus:outline-none focus:border-[#c98a2c]"
+              className="bg-[#101c22] border border-[rgba(214,205,184,0.16)] rounded-sm px-2.5 py-1.5 text-xs font-semibold text-[#e8e4da] w-32 focus:outline-none focus:border-[#ff893c]"
             />
           </div>
 
@@ -421,7 +421,7 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
               type="button"
               onClick={() => setEditingSlot('operator')}
               data-testid="armory-operator-quick-card"
-              className="flex items-center justify-between gap-3 px-3 py-2 rounded-sm bg-[#141716] hover:bg-[#1a1e1b] border border-[rgba(214,205,184,0.14)] transition-colors cursor-pointer shrink-0 text-left"
+              className="flex items-center justify-between gap-3 px-3 py-2 rounded-sm bg-[#101c22] hover:bg-[#192c33] border border-[rgba(214,205,184,0.14)] transition-colors cursor-pointer shrink-0 text-left"
             >
               <div className="flex items-center gap-2.5 min-w-0">
                 <img
@@ -432,13 +432,13 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                   style={{ objectPosition: `50% ${selectedOperator.portraitFocusY}%` }}
                 />
                 <div className="min-w-0">
-                  <div className="text-[11px] text-[#8e948f]">Active Operator</div>
+                  <div className="text-[11px] text-[#a3b3ba]">Active Operator</div>
                   <div className="text-xs font-semibold text-[#e8e4da] truncate">
                     {selectedOperator.callsign} · {selectedOperator.role}
                   </div>
                 </div>
               </div>
-              <span className="text-[11px] font-semibold text-[#c98a2c] whitespace-nowrap shrink-0">
+              <span className="text-[11px] font-semibold text-[#ff893c] whitespace-nowrap shrink-0">
                 Change
               </span>
             </button>
@@ -447,8 +447,8 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
           {editingSlot === 'operator' ? (
             <div className="flex-1 min-h-0 flex flex-col gap-3 overflow-y-auto pr-1">
               {/* Squad Group Overview Banner */}
-              <div className="rounded-sm border border-[rgba(214,205,184,0.16)] bg-[#141716] overflow-hidden shrink-0">
-                <div className="relative aspect-[16/9] w-full bg-[#0b0d0e]">
+              <div className="rounded-sm border border-[rgba(214,205,184,0.16)] bg-[#101c22] overflow-hidden shrink-0">
+                <div className="relative aspect-[16/9] w-full bg-[#081115]">
                   <img
                     src={squadBannerVariant === 'updated' ? SQUAD_BANNERS.updated : SQUAD_BANNERS.original}
                     alt="Task Force Vanguard Squad Lineup"
@@ -456,22 +456,22 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                     data-testid="operator-squad-banner"
                     className="w-full h-full object-cover"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#0b0d0e]/90 via-transparent to-transparent pointer-events-none" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#081115]/90 via-transparent to-transparent pointer-events-none" />
                   <div className="absolute bottom-2.5 inset-x-3 flex items-end justify-between gap-2">
                     <div>
-                      <div className="text-[11px] font-mono-num text-[#c8b58a]">Task Force Vanguard</div>
+                      <div className="text-[11px] font-mono-num text-[#d8e2e6]">Task Force Vanguard</div>
                       <div className="font-display text-sm font-bold tracking-wider uppercase text-[#e8e4da]">
                         Playable Squad Roster
                       </div>
                     </div>
-                    <div className="flex items-center gap-1 bg-[#0b0d0e]/90 p-0.5 rounded-sm border border-[rgba(214,205,184,0.18)]">
+                    <div className="flex items-center gap-1 bg-[#081115]/90 p-0.5 rounded-sm border border-[rgba(214,205,184,0.18)]">
                       <button
                         type="button"
                         onClick={() => setSquadBannerVariant('updated')}
                         className={`px-2 py-0.5 text-[10px] font-semibold rounded-sm cursor-pointer ${
                           squadBannerVariant === 'updated'
-                            ? 'bg-[#c98a2c] text-[#0b0d0e]'
-                            : 'text-[#c8b58a] hover:text-[#e8e4da]'
+                            ? 'bg-[#ff893c] text-[#081115]'
+                            : 'text-[#d8e2e6] hover:text-[#e8e4da]'
                         }`}
                       >
                         Field
@@ -481,8 +481,8 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                         onClick={() => setSquadBannerVariant('original')}
                         className={`px-2 py-0.5 text-[10px] font-semibold rounded-sm cursor-pointer ${
                           squadBannerVariant === 'original'
-                            ? 'bg-[#c98a2c] text-[#0b0d0e]'
-                            : 'text-[#c8b58a] hover:text-[#e8e4da]'
+                            ? 'bg-[#ff893c] text-[#081115]'
+                            : 'text-[#d8e2e6] hover:text-[#e8e4da]'
                         }`}
                       >
                         Hangar
@@ -504,11 +504,11 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                       onClick={() => updateField({ operatorId: op.id })}
                       className={`w-full text-left p-2 rounded-sm border transition-all cursor-pointer flex items-center gap-3 ${
                         isActive
-                          ? 'bg-[#1a1e1b] border-[#c98a2c] text-[#e8e4da]'
-                          : 'bg-[#141716] border-[rgba(214,205,184,0.12)] text-[#e8e4da] hover:bg-[#1a1e1b] hover:border-[rgba(214,205,184,0.26)]'
+                          ? 'bg-[#192c33] border-[#ff893c] text-[#e8e4da]'
+                          : 'bg-[#101c22] border-[rgba(214,205,184,0.12)] text-[#e8e4da] hover:bg-[#192c33] hover:border-[rgba(214,205,184,0.26)]'
                       }`}
                     >
-                      <div className="w-14 h-16 rounded-sm overflow-hidden border border-[rgba(214,205,184,0.18)] bg-[#0b0d0e] shrink-0">
+                      <div className="w-14 h-16 rounded-sm overflow-hidden border border-[rgba(214,205,184,0.18)] bg-[#081115] shrink-0">
                         <img
                           src={op.frontUrl}
                           alt={`${op.callsign} — ${op.role}`}
@@ -523,16 +523,16 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                             {op.callsign}
                           </span>
                           {isActive && (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#c98a2c] shrink-0">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#ff893c] shrink-0">
                               <UserCheck className="w-3.5 h-3.5" />
                               Equipped
                             </span>
                           )}
                         </div>
-                        <div className="text-xs text-[#c8b58a] mt-0.5">
+                        <div className="text-xs text-[#d8e2e6] mt-0.5">
                           {op.code}. {op.role} · {op.faction}
                         </div>
-                        <p className="text-[11px] text-[#8e948f] mt-1 line-clamp-2 leading-snug">
+                        <p className="text-[11px] text-[#a3b3ba] mt-1 line-clamp-2 leading-snug">
                           {op.bio}
                         </p>
                       </div>
@@ -583,8 +583,8 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                     onClick={() => setSelectedClass('ALL')}
                     className={`px-2.5 py-1 text-[11px] font-semibold rounded-sm border transition-colors cursor-pointer ${
                       selectedClass === 'ALL'
-                        ? 'bg-[#e8e4da] text-[#0b0d0e] border-[#e8e4da]'
-                        : 'bg-[#141716] text-[#c8b58a] border-[rgba(214,205,184,0.14)] hover:border-[rgba(214,205,184,0.3)]'
+                        ? 'bg-[#e8e4da] text-[#081115] border-[#e8e4da]'
+                        : 'bg-[#101c22] text-[#d8e2e6] border-[rgba(214,205,184,0.14)] hover:border-[rgba(214,205,184,0.3)]'
                     }`}
                   >
                     All ({isSecondary ? secondaryCount : primaryCount})
@@ -596,8 +596,8 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                       onClick={() => setSelectedClass(cls.id)}
                       className={`px-2.5 py-1 text-[11px] font-semibold rounded-sm border transition-colors cursor-pointer whitespace-nowrap ${
                         selectedClass === cls.id
-                          ? 'bg-[#e8e4da] text-[#0b0d0e] border-[#e8e4da]'
-                          : 'bg-[#141716] text-[#c8b58a] border-[rgba(214,205,184,0.14)] hover:border-[rgba(214,205,184,0.3)]'
+                          ? 'bg-[#e8e4da] text-[#081115] border-[#e8e4da]'
+                          : 'bg-[#101c22] text-[#d8e2e6] border-[rgba(214,205,184,0.14)] hover:border-[rgba(214,205,184,0.3)]'
                       }`}
                     >
                       {cls.label}
@@ -606,14 +606,14 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                 </div>
 
                 <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-[#8e948f] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Search className="w-3.5 h-3.5 text-[#a3b3ba] absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     aria-label="Search weapons"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder={`Search ${WEAPON_REGISTRY.length} weapons...`}
-                    className="w-full bg-[#141716] border border-[rgba(214,205,184,0.14)] rounded-sm pl-8 pr-3 py-1.5 text-xs text-[#e8e4da] focus:outline-none focus:border-[#c98a2c]"
+                    className="w-full bg-[#101c22] border border-[rgba(214,205,184,0.14)] rounded-sm pl-8 pr-3 py-1.5 text-xs text-[#e8e4da] focus:outline-none focus:border-[#ff893c]"
                   />
                 </div>
               </div>
@@ -632,27 +632,27 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                       onClick={() => handleWeaponClick(w.id)}
                       className={`w-full text-left px-3 py-2 rounded-sm border transition-all cursor-pointer flex items-center justify-between gap-2.5 ${
                         isEquipped
-                          ? 'bg-[#1a1e1b] border-[#c98a2c] text-[#e8e4da]'
+                          ? 'bg-[#192c33] border-[#ff893c] text-[#e8e4da]'
                           : isInspected
-                          ? 'bg-[#1a1e1b] border-[#c8b58a] text-[#e8e4da]'
+                          ? 'bg-[#192c33] border-[#d8e2e6] text-[#e8e4da]'
                           : unlocked
-                          ? 'bg-[#141716] border-[rgba(214,205,184,0.12)] text-[#e8e4da] hover:bg-[#1a1e1b] hover:border-[rgba(214,205,184,0.24)]'
-                          : 'bg-[#0b0d0e] border-[rgba(214,205,184,0.08)] text-[#8e948f] hover:bg-[#141716]'
+                          ? 'bg-[#101c22] border-[rgba(214,205,184,0.12)] text-[#e8e4da] hover:bg-[#192c33] hover:border-[rgba(214,205,184,0.24)]'
+                          : 'bg-[#081115] border-[rgba(214,205,184,0.08)] text-[#a3b3ba] hover:bg-[#101c22]'
                       }`}
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
-                          <span className={`font-semibold text-sm truncate ${unlocked ? 'text-[#e8e4da]' : 'text-[#8e948f]'}`}>
+                          <span className={`font-semibold text-sm truncate ${unlocked ? 'text-[#e8e4da]' : 'text-[#a3b3ba]'}`}>
                             {w.name}
                           </span>
                           {isUpgradedWeapon(w.id) && (
-                            <span className="text-[10px] font-mono-num font-semibold text-[#8ca478] shrink-0">
+                            <span className="text-[10px] font-mono-num font-semibold text-[#70ceb8] shrink-0">
                               HD 3-Angle
                             </span>
                           )}
-                          {isEquipped && <Check className="w-3.5 h-3.5 text-[#c98a2c] shrink-0" />}
+                          {isEquipped && <Check className="w-3.5 h-3.5 text-[#ff893c] shrink-0" />}
                         </div>
-                        <div className="text-[11px] text-[#8e948f] truncate mt-0.5 font-mono-num">
+                        <div className="text-[11px] text-[#a3b3ba] truncate mt-0.5 font-mono-num">
                           {w.weaponClass} · {w.fireMode.toUpperCase()} · {w.rpm} RPM · {w.magSize} Rd
                         </div>
                       </div>
@@ -664,11 +664,11 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                             LVL {w.unlockLevel}
                           </span>
                         ) : (
-                          <span className="font-mono-num text-xs font-semibold text-[#c98a2c]">
+                          <span className="font-mono-num text-xs font-semibold text-[#ff893c]">
                             {w.pellets > 1 ? `${w.damage}×${w.pellets}` : `${w.damage} DMG`}
                           </span>
                         )}
-                        <span className="font-mono-num text-[10px] text-[#8e948f]">
+                        <span className="font-mono-num text-[10px] text-[#a3b3ba]">
                           {closeTtk === 0 ? '1-Shot' : `${closeTtk}ms TTK`}
                         </span>
                       </div>
@@ -686,19 +686,19 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
             <div className="flex-1 min-h-0 flex flex-col gap-3">
               <div className="flex flex-wrap items-start justify-between gap-3 shrink-0">
                 <div className="min-w-0">
-                  <div className="text-xs font-mono-num text-[#c8b58a]">
+                  <div className="text-xs font-mono-num text-[#d8e2e6]">
                     Operator {selectedOperator.code} · {selectedOperator.faction}
                   </div>
                   <h2 className="font-display text-3xl font-bold tracking-wider uppercase text-[#e8e4da] leading-tight mt-0.5">
                     {selectedOperator.callsign} — {selectedOperator.role}
                   </h2>
-                  <p className="text-xs text-[#8e948f] mt-1 max-w-2xl">
+                  <p className="text-xs text-[#a3b3ba] mt-1 max-w-2xl">
                     {selectedOperator.bio}
                   </p>
                 </div>
-                <div className="text-right text-xs text-[#8e948f] shrink-0">
+                <div className="text-right text-xs text-[#a3b3ba] shrink-0">
                   <div>Saved to Loadout #{activeIndex + 1}</div>
-                  <div className="text-[#8ca478] font-medium mt-0.5">Synced to Party &amp; Match</div>
+                  <div className="text-[#70ceb8] font-medium mt-0.5">Synced to Party &amp; Match</div>
                 </div>
               </div>
 
@@ -709,7 +709,7 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
 
               {/* Front & Rear High-Res Reference Cards */}
               <div className="grid grid-cols-2 gap-3 shrink-0">
-                <div className="bg-[#141716] border border-[rgba(214,205,184,0.14)] rounded-sm p-2.5 flex items-center gap-3">
+                <div className="bg-[#101c22] border border-[rgba(214,205,184,0.14)] rounded-sm p-2.5 flex items-center gap-3">
                   <img
                     src={selectedOperator.frontUrl}
                     alt={`${selectedOperator.callsign} Front`}
@@ -718,12 +718,12 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                   />
                   <div className="min-w-0">
                     <div className="text-xs font-semibold text-[#e8e4da]">Front Profile</div>
-                    <div className="text-[11px] text-[#8e948f] mt-0.5">
+                    <div className="text-[11px] text-[#a3b3ba] mt-0.5">
                       Primary combat silhouette, chest rig, optics, and weapon stance.
                     </div>
                   </div>
                 </div>
-                <div className="bg-[#141716] border border-[rgba(214,205,184,0.14)] rounded-sm p-2.5 flex items-center gap-3">
+                <div className="bg-[#101c22] border border-[rgba(214,205,184,0.14)] rounded-sm p-2.5 flex items-center gap-3">
                   <img
                     src={selectedOperator.rearUrl}
                     alt={`${selectedOperator.callsign} Rear`}
@@ -732,7 +732,7 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                   />
                   <div className="min-w-0">
                     <div className="text-xs font-semibold text-[#e8e4da]">Rear Profile</div>
-                    <div className="text-[11px] text-[#8e948f] mt-0.5">
+                    <div className="text-[11px] text-[#a3b3ba] mt-0.5">
                       Back pack, breach gear, comms harness, and directional rear visibility.
                     </div>
                   </div>
@@ -747,13 +747,13 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                 <Lock className="w-4 h-4 text-[#d46255] shrink-0" />
                 <span>
                   Inspecting locked weapon <strong>{activeWeapon.name}</strong> · Unlocks at{' '}
-                  <strong className="font-mono-num text-[#c98a2c]">Level {activeWeapon.unlockLevel}</strong>.
+                  <strong className="font-mono-num text-[#ff893c]">Level {activeWeapon.unlockLevel}</strong>.
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => setInspectedWeaponId(null)}
-                className="px-2.5 py-1 rounded-sm bg-[#1a1e1b] hover:bg-[#242a25] border border-[rgba(214,205,184,0.18)] text-[11px] font-semibold text-[#e8e4da] cursor-pointer whitespace-nowrap"
+                className="px-2.5 py-1 rounded-sm bg-[#192c33] hover:bg-[#242a25] border border-[rgba(214,205,184,0.18)] text-[11px] font-semibold text-[#e8e4da] cursor-pointer whitespace-nowrap"
               >
                 Return to Equipped
               </button>
@@ -775,14 +775,14 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                     </span>
                   )}
                 </div>
-                <p className="text-xs text-[#8e948f] mt-1">
+                <p className="text-xs text-[#a3b3ba] mt-1">
                   {activeWeapon.weaponClass} · {activeWeapon.fireMode.toUpperCase()} · {activeWeapon.description}
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 {buildStackingWarning && (
-                  <span className="inline-flex items-center gap-1 px-2 py-1 rounded-sm bg-[#c98a2c]/15 border border-[#c98a2c]/45 text-[11px] font-mono-num font-semibold text-[#c98a2c]">
+                  <span className="inline-flex items-center gap-1 px-2 py-1 rounded-sm bg-[#ff893c]/15 border border-[#ff893c]/45 text-[11px] font-mono-num font-semibold text-[#ff893c]">
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                     {buildStackingWarning}
                   </span>
@@ -791,7 +791,7 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                   <button
                     type="button"
                     onClick={handleResetStockBuild}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-sm bg-[#141716] hover:bg-[#1a1e1b] border border-[rgba(214,205,184,0.16)] text-[11px] font-semibold text-[#c8b58a] hover:text-[#e8e4da] transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-sm bg-[#101c22] hover:bg-[#192c33] border border-[rgba(214,205,184,0.16)] text-[11px] font-semibold text-[#d8e2e6] hover:text-[#e8e4da] transition-colors cursor-pointer"
                   >
                     <RotateCcw className="w-3 h-3" />
                     Stock
@@ -800,9 +800,9 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setCompareOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm bg-[#1a1e1b] hover:bg-[#242a25] border border-[#c8b58a]/40 text-[11px] font-semibold text-[#c8b58a] transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm bg-[#192c33] hover:bg-[#242a25] border border-[#d8e2e6]/40 text-[11px] font-semibold text-[#d8e2e6] transition-colors cursor-pointer"
                 >
-                  <ArrowLeftRight className="w-3.5 h-3.5 text-[#c98a2c]" />
+                  <ArrowLeftRight className="w-3.5 h-3.5 text-[#ff893c]" />
                   Compare
                 </button>
               </div>
@@ -818,13 +818,13 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
           </div>
 
           {/* Camos */}
-          <div className="bg-[#141716] border border-[rgba(214,205,184,0.14)] rounded-sm p-3.5 flex flex-col gap-2.5 shrink-0">
+          <div className="bg-[#101c22] border border-[rgba(214,205,184,0.14)] rounded-sm p-3.5 flex flex-col gap-2.5 shrink-0">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold uppercase tracking-[0.14em] text-[#c8b58a] flex items-center gap-1.5">
-                <Crosshair className="w-3.5 h-3.5 text-[#c98a2c]" />
+              <span className="text-xs font-semibold uppercase tracking-[0.14em] text-[#d8e2e6] flex items-center gap-1.5">
+                <Crosshair className="w-3.5 h-3.5 text-[#ff893c]" />
                 Weapon Camos
               </span>
-              <span className="text-[10px] font-mono-num text-[#8e948f]">
+              <span className="text-[10px] font-mono-num text-[#a3b3ba]">
                 Hover for live 3D preview
               </span>
             </div>
@@ -857,10 +857,10 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                     onClick={() => updateAttachment('camo', camo.id)}
                     className={`flex items-center gap-2 px-2.5 py-1.5 text-xs rounded-sm border transition-colors ${
                       active
-                        ? 'bg-[#1a1e1b] border-[#c98a2c] text-[#e8e4da]'
+                        ? 'bg-[#192c33] border-[#ff893c] text-[#e8e4da]'
                         : isMastery
-                        ? 'bg-[#1a1e1b]/70 border-[#c8b58a]/30 text-[#e8e4da] hover:border-[#c98a2c]/60'
-                        : 'bg-[#0b0d0e] border-[rgba(214,205,184,0.12)] text-[#c8b58a] hover:border-[rgba(214,205,184,0.28)]'
+                        ? 'bg-[#192c33]/70 border-[#d8e2e6]/30 text-[#e8e4da] hover:border-[#ff893c]/60'
+                        : 'bg-[#081115] border-[rgba(214,205,184,0.12)] text-[#d8e2e6] hover:border-[rgba(214,205,184,0.28)]'
                     } ${isInspectingLocked ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
                   >
                     <span
@@ -884,12 +884,12 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
           />
 
           {/* 6-Slot Gunsmith Workbench */}
-          <div className="bg-[#141716] border border-[rgba(214,205,184,0.14)] rounded-sm p-4 flex flex-col gap-3 shrink-0">
+          <div className="bg-[#101c22] border border-[rgba(214,205,184,0.14)] rounded-sm p-4 flex flex-col gap-3 shrink-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold uppercase tracking-[0.14em] text-[#c8b58a]">
+              <span className="text-xs font-semibold uppercase tracking-[0.14em] text-[#d8e2e6]">
                 6-Slot Gunsmith
               </span>
-              <span className="text-[11px] font-mono-num text-[#8e948f]">
+              <span className="text-[11px] font-mono-num text-[#a3b3ba]">
                 {isInspectingLocked ? 'Inspection Preview Only' : 'Select slot to customize'}
               </span>
             </div>
@@ -918,16 +918,16 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                     }}
                     className={`text-left px-2.5 py-2 rounded-sm border transition-all cursor-pointer flex flex-col justify-between gap-1 ${
                       isSelected
-                        ? 'bg-[#1a1e1b] border-[#c98a2c] text-[#e8e4da]'
-                        : 'bg-[#0b0d0e] border-[rgba(214,205,184,0.12)] text-[#c8b58a] hover:bg-[#1a1e1b] hover:border-[rgba(214,205,184,0.25)]'
+                        ? 'bg-[#192c33] border-[#ff893c] text-[#e8e4da]'
+                        : 'bg-[#081115] border-[rgba(214,205,184,0.12)] text-[#d8e2e6] hover:bg-[#192c33] hover:border-[rgba(214,205,184,0.25)]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
-                      <span className="text-[10px] font-mono-num uppercase tracking-wider text-[#8e948f]">
+                      <span className="text-[10px] font-mono-num uppercase tracking-wider text-[#a3b3ba]">
                         {slot.shortLabel}
                       </span>
                       {isModified && (
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#c98a2c] shrink-0" />
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#ff893c] shrink-0" />
                       )}
                     </div>
                     <span className="text-[11px] font-semibold truncate text-[#e8e4da]">
@@ -990,7 +990,7 @@ function SelectorSection<T extends string>({
 }) {
   return (
     <div className="flex flex-col gap-2">
-      <h3 className="text-xs font-semibold uppercase tracking-wider text-[#c8b58a]">{title}</h3>
+      <h3 className="text-xs font-semibold uppercase tracking-wider text-[#d8e2e6]">{title}</h3>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         {options.map((opt) => {
           const active = opt.id === selectedId;
@@ -1001,12 +1001,12 @@ function SelectorSection<T extends string>({
               onClick={() => onSelect(opt.id)}
               className={`text-left p-2.5 rounded-sm border transition-colors cursor-pointer ${
                 active
-                  ? 'bg-[#1a1e1b] border-[#c98a2c] text-[#e8e4da]'
-                  : 'bg-[#141716] border-[rgba(214,205,184,0.12)] text-[#c8b58a] hover:bg-[#1a1e1b]'
+                  ? 'bg-[#192c33] border-[#ff893c] text-[#e8e4da]'
+                  : 'bg-[#101c22] border-[rgba(214,205,184,0.12)] text-[#d8e2e6] hover:bg-[#192c33]'
               }`}
             >
               <div className="text-xs font-semibold text-[#e8e4da]">{opt.name}</div>
-              <div className="text-[11px] text-[#8e948f] mt-0.5">{opt.desc}</div>
+              <div className="text-[11px] text-[#a3b3ba] mt-0.5">{opt.desc}</div>
             </button>
           );
         })}

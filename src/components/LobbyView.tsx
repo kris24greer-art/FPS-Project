@@ -145,14 +145,14 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
   } as React.CSSProperties;
 
   return (
-    <div className="fixed inset-0 z-30 flex flex-col bg-[#0b0d0e]/98 text-[#e8e4da] overflow-hidden">
+    <div className="fixed inset-0 z-30 flex flex-col bg-[#081115]/98 text-[#e8e4da] overflow-hidden">
       {/* Top Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-2.5 border-b border-[rgba(214,205,184,0.14)] bg-[#141716] shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-2.5 border-b border-[rgba(214,205,184,0.14)] bg-[#101c22] shrink-0">
         <div className="flex items-center gap-3.5">
           <button
             type="button"
             onClick={onLeaveLobby}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#e8e4da] bg-[#1a1e1b] hover:bg-[#232824] border border-[rgba(214,205,184,0.16)] rounded-sm transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#e8e4da] bg-[#192c33] hover:bg-[#232824] border border-[rgba(214,205,184,0.16)] rounded-sm transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             Leave Lobby
@@ -161,11 +161,11 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-2 px-3 py-1.5 bg-[#0b0d0e] border border-[rgba(214,205,184,0.16)] rounded-sm">
-            <Radio className="w-3.5 h-3.5 text-[#c98a2c]" />
-            <span className="text-[11px] text-[#8e948f] uppercase">Code</span>
+          <div className="flex items-center gap-2 px-3 py-1.5 bg-[#081115] border border-[rgba(214,205,184,0.16)] rounded-sm">
+            <Radio className="w-3.5 h-3.5 text-[#ff893c]" />
+            <span className="text-[11px] text-[#a3b3ba] uppercase">Code</span>
             <span
-              className="font-mono-num text-sm font-bold tracking-widest text-[#c98a2c]"
+              className="font-mono-num text-sm font-bold tracking-widest text-[#ff893c]"
               data-testid="room-code"
             >
               {roomCode || 'LOCAL'}
@@ -175,12 +175,12 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
             <button
               type="button"
               onClick={copyInviteLink}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#1a1e1b] hover:bg-[#242a25] border border-[rgba(214,205,184,0.16)] rounded-sm text-[#e8e4da] transition-colors cursor-pointer whitespace-nowrap"
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#192c33] hover:bg-[#242a25] border border-[rgba(214,205,184,0.16)] rounded-sm text-[#e8e4da] transition-colors cursor-pointer whitespace-nowrap"
             >
               {copied ? (
-                <Check className="w-3.5 h-3.5 text-[#8ca478]" />
+                <Check className="w-3.5 h-3.5 text-[#70ceb8]" />
               ) : (
-                <Copy className="w-3.5 h-3.5 text-[#c8b58a]" />
+                <Copy className="w-3.5 h-3.5 text-[#d8e2e6]" />
               )}
               {copied ? 'Link Copied' : 'Copy Friend Link'}
             </button>
@@ -188,7 +188,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
           <button
             type="button"
             onClick={onOpenArmory}
-            className="px-3.5 py-1.5 text-xs font-semibold bg-[#1a1e1b] hover:bg-[#242a25] border border-[#c98a2c]/50 rounded-sm text-[#c98a2c] transition-colors cursor-pointer whitespace-nowrap"
+            className="px-3.5 py-1.5 text-xs font-semibold bg-[#192c33] hover:bg-[#242a25] border border-[#ff893c]/50 rounded-sm text-[#ff893c] transition-colors cursor-pointer whitespace-nowrap"
           >
             Edit Loadout
           </button>
@@ -203,10 +203,10 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
           <div className="tac-panel-subtle rounded-sm p-3.5 flex flex-col gap-2.5 shrink-0">
             <div className="flex items-center justify-between gap-2">
               <h2 className="font-display text-lg font-bold uppercase tracking-wider text-[#e8e4da] flex items-center gap-2">
-                <Users className="w-4 h-4 text-[#c98a2c]" />
+                <Users className="w-4 h-4 text-[#ff893c]" />
                 Squad Roster
               </h2>
-              <span className="text-[11px] font-mono-num text-[#8e948f] truncate">
+              <span className="text-[11px] font-mono-num text-[#a3b3ba] truncate">
                 {netStatus === 'error' ? 'Local Fallback' : netMessage || 'Ready'}
               </span>
             </div>
@@ -216,15 +216,15 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
               data-testid="squad-locked-badge"
               className={`flex items-center justify-between gap-2.5 px-3 py-2 rounded-sm border text-[11px] ${
                 lockPartySameTeam
-                  ? 'bg-[#5a6b4c]/20 border-[#8ca478]/55 text-[#e8e4da]'
-                  : 'bg-[#0b0d0e] border-[rgba(214,205,184,0.14)] text-[#8e948f]'
+                  ? 'bg-[#5a6b4c]/20 border-[#70ceb8]/55 text-[#e8e4da]'
+                  : 'bg-[#081115] border-[rgba(214,205,184,0.14)] text-[#a3b3ba]'
               }`}
             >
               <div className="flex items-center gap-2 min-w-0">
                 {lockPartySameTeam ? (
-                  <Lock className="w-3.5 h-3.5 text-[#8ca478] shrink-0" />
+                  <Lock className="w-3.5 h-3.5 text-[#70ceb8] shrink-0" />
                 ) : (
-                  <Unlock className="w-3.5 h-3.5 text-[#c8b58a] shrink-0" />
+                  <Unlock className="w-3.5 h-3.5 text-[#d8e2e6] shrink-0" />
                 )}
                 <div className="min-w-0">
                   <div className="font-bold uppercase tracking-wider text-[10px] truncate">
@@ -232,7 +232,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                       ? 'Squad Locked Together (Same Team)'
                       : 'Split Teams Enabled (1v1 / Custom)'}
                   </div>
-                  <div className="text-[10px] text-[#8e948f] truncate">
+                  <div className="text-[10px] text-[#a3b3ba] truncate">
                     {lockPartySameTeam
                       ? 'All friends join & switch with Host squad'
                       : 'Players can switch sides independently'}
@@ -252,8 +252,8 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                   }}
                   className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
                     lockPartySameTeam
-                      ? 'bg-[#5a6b4c] border-[#8ca478]'
-                      : 'bg-[#0b0d0e] border-[rgba(214,205,184,0.2)]'
+                      ? 'bg-[#5a6b4c] border-[#70ceb8]'
+                      : 'bg-[#081115] border-[rgba(214,205,184,0.2)]'
                   }`}
                 >
                   <span
@@ -275,8 +275,8 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                   lockPartySameTeam && !isHost ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer'
                 } ${
                   localTeam === 'alpha'
-                    ? 'bg-[#5a6b4c]/30 border-[#8ca478] text-[#e8e4da]'
-                    : 'bg-[#141716] border-[rgba(214,205,184,0.14)] text-[#8e948f] hover:text-[#e8e4da]'
+                    ? 'bg-[#5a6b4c]/30 border-[#70ceb8] text-[#e8e4da]'
+                    : 'bg-[#101c22] border-[rgba(214,205,184,0.14)] text-[#a3b3ba] hover:text-[#e8e4da]'
                 }`}
               >
                 {lockPartySameTeam && isHost ? 'Squad → Alpha' : 'Join Alpha'}
@@ -291,7 +291,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                 } ${
                   localTeam === 'bravo'
                     ? 'bg-[#b83a2d]/25 border-[#b83a2d] text-[#e8e4da]'
-                    : 'bg-[#141716] border-[rgba(214,205,184,0.14)] text-[#8e948f] hover:text-[#e8e4da]'
+                    : 'bg-[#101c22] border-[rgba(214,205,184,0.14)] text-[#a3b3ba] hover:text-[#e8e4da]'
                 }`}
               >
                 {lockPartySameTeam && isHost ? 'Squad → Bravo' : 'Join Bravo'}
@@ -307,12 +307,12 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                 return (
                   <div
                     key={p.id}
-                    className="flex items-center justify-between px-3 py-1.5 bg-[#0b0d0e] border border-[rgba(214,205,184,0.12)] rounded-sm text-xs"
+                    className="flex items-center justify-between px-3 py-1.5 bg-[#081115] border border-[rgba(214,205,184,0.12)] rounded-sm text-xs"
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       <span
                         className={`font-mono-num font-bold uppercase shrink-0 ${
-                          p.team === 'alpha' ? 'text-[#8ca478]' : 'text-[#d46255]'
+                          p.team === 'alpha' ? 'text-[#70ceb8]' : 'text-[#d46255]'
                         }`}
                       >
                         {p.team === 'alpha' ? 'ALP' : 'BRV'}
@@ -328,13 +328,13 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                         {p.name} {isLocal ? '(You)' : ''}
                       </span>
                       {showPrestigeBadge && (
-                        <span className="font-mono-num text-[10px] text-[#8e948f] shrink-0">
+                        <span className="font-mono-num text-[10px] text-[#a3b3ba] shrink-0">
                           L{playerLevel}
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-2.5 text-[#8e948f] font-mono-num shrink-0">
-                      <span className={p.isHost ? 'text-[#c98a2c] font-semibold' : ''}>
+                    <div className="flex items-center gap-2.5 text-[#a3b3ba] font-mono-num shrink-0">
+                      <span className={p.isHost ? 'text-[#ff893c] font-semibold' : ''}>
                         {p.isHost ? 'HOST' : 'PEER'}
                       </span>
                       <span>{p.ping}ms</span>
@@ -342,7 +342,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                   </div>
                 );
               })}
-              <div className="text-[11px] font-mono-num text-[#8e948f] pt-0.5">
+              <div className="text-[11px] font-mono-num text-[#a3b3ba] pt-0.5">
                 + {friendlyBotCount} Friendly · {enemyBotCount} Enemy AI Bots ({totalBots}/{MAX_TOTAL_BOTS} cap)
               </div>
             </div>
@@ -363,13 +363,13 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                   className="text-xs font-bold uppercase tracking-wider text-[#e8e4da] flex items-center gap-1.5 cursor-pointer"
                 >
                   {unlockAllPrivate ? (
-                    <Unlock className="w-3.5 h-3.5 text-[#8ca478]" />
+                    <Unlock className="w-3.5 h-3.5 text-[#70ceb8]" />
                   ) : (
-                    <Lock className="w-3.5 h-3.5 text-[#c8b58a]" />
+                    <Lock className="w-3.5 h-3.5 text-[#d8e2e6]" />
                   )}
                   Unlock All (Private Match)
                 </label>
-                <p className="text-[11px] text-[#8e948f] mt-0.5 leading-snug">
+                <p className="text-[11px] text-[#a3b3ba] mt-0.5 leading-snug">
                   Unlocks all 40 weapons &amp; attachments for private squad lobbies.
                 </p>
               </div>
@@ -384,8 +384,8 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                 }}
                 className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
                   unlockAllPrivate
-                    ? 'bg-[#5a6b4c] border-[#8ca478]'
-                    : 'bg-[#0b0d0e] border-[rgba(214,205,184,0.2)]'
+                    ? 'bg-[#5a6b4c] border-[#70ceb8]'
+                    : 'bg-[#081115] border-[rgba(214,205,184,0.2)]'
                 }`}
               >
                 <span
@@ -415,17 +415,17 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                       isHost ? 'cursor-pointer' : 'cursor-default opacity-80'
                     } ${
                       active
-                        ? 'bg-[#1a1e1b] border-[#c98a2c] text-[#e8e4da]'
-                        : 'bg-[#141716] border-[rgba(214,205,184,0.12)] text-[#c8b58a] hover:bg-[#1a1e1b]'
+                        ? 'bg-[#192c33] border-[#ff893c] text-[#e8e4da]'
+                        : 'bg-[#101c22] border-[rgba(214,205,184,0.12)] text-[#d8e2e6] hover:bg-[#192c33]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold">{m.name}</span>
-                      <span className="text-[11px] font-mono-num text-[#c98a2c] shrink-0">
+                      <span className="text-[11px] font-mono-num text-[#ff893c] shrink-0">
                         {m.roundBased ? `First to ${m.roundsToWin}` : `Limit ${m.scoreLimit}`}
                       </span>
                     </div>
-                    {active && <p className="text-[11px] text-[#8e948f] mt-1">{m.description}</p>}
+                    {active && <p className="text-[11px] text-[#a3b3ba] mt-1">{m.description}</p>}
                   </button>
                 );
               })}
@@ -434,8 +434,8 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
             {/* Edit Mode Rules */}
             <div className="mt-2 pt-2.5 border-t border-[rgba(214,205,184,0.14)] space-y-2">
               <div className="flex items-center justify-between text-[11px] gap-2">
-                <span className="font-semibold text-[#c8b58a] uppercase tracking-wider">Edit Mode Rules</span>
-                <span className="text-[#c98a2c] font-mono-num truncate">
+                <span className="font-semibold text-[#d8e2e6] uppercase tracking-wider">Edit Mode Rules</span>
+                <span className="text-[#ff893c] font-mono-num truncate">
                   {customScoreLimit ? (customScoreLimit >= 9999 ? '∞' : `${customScoreLimit} pts`) : 'Def'}
                   {' · '}
                   {customTimeLimitMin ? `${customTimeLimitMin}m` : 'Def'}
@@ -446,7 +446,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
               </div>
 
               <div className="space-y-1.5">
-                <div className="text-[10px] uppercase tracking-wider text-[#8e948f]">Score / Kill Limit</div>
+                <div className="text-[10px] uppercase tracking-wider text-[#a3b3ba]">Score / Kill Limit</div>
                 <div className="grid grid-cols-5 gap-1">
                   {[
                     { label: 'Default', val: null },
@@ -474,8 +474,8 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                           isHost ? 'cursor-pointer' : 'cursor-default opacity-75'
                         } ${
                           active
-                            ? 'bg-[#c98a2c]/25 border-[#c98a2c] text-[#e8e4da]'
-                            : 'bg-[#0b0d0e] border-[rgba(214,205,184,0.12)] text-[#8e948f] hover:text-[#e8e4da]'
+                            ? 'bg-[#ff893c]/25 border-[#ff893c] text-[#e8e4da]'
+                            : 'bg-[#081115] border-[rgba(214,205,184,0.12)] text-[#a3b3ba] hover:text-[#e8e4da]'
                         }`}
                       >
                         {opt.label}
@@ -484,7 +484,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                   })}
                 </div>
 
-                <div className="text-[10px] uppercase tracking-wider text-[#8e948f] pt-1">Time Limit</div>
+                <div className="text-[10px] uppercase tracking-wider text-[#a3b3ba] pt-1">Time Limit</div>
                 <div className="grid grid-cols-6 gap-1">
                   {[
                     { label: 'Def', val: null },
@@ -508,8 +508,8 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                           isHost ? 'cursor-pointer' : 'cursor-default opacity-75'
                         } ${
                           active
-                            ? 'bg-[#c98a2c]/25 border-[#c98a2c] text-[#e8e4da]'
-                            : 'bg-[#0b0d0e] border-[rgba(214,205,184,0.12)] text-[#8e948f] hover:text-[#e8e4da]'
+                            ? 'bg-[#ff893c]/25 border-[#ff893c] text-[#e8e4da]'
+                            : 'bg-[#081115] border-[rgba(214,205,184,0.12)] text-[#a3b3ba] hover:text-[#e8e4da]'
                         }`}
                       >
                         {opt.label}
@@ -518,7 +518,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                   })}
                 </div>
 
-                <div className="text-[10px] uppercase tracking-wider text-[#8e948f] pt-1.5">
+                <div className="text-[10px] uppercase tracking-wider text-[#a3b3ba] pt-1.5">
                   Health Preset
                 </div>
                 <div className="grid grid-cols-3 gap-1.5" data-testid="lobby-health-presets">
@@ -544,12 +544,12 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                           isHost ? 'cursor-pointer' : 'cursor-default opacity-75'
                         } ${
                           active
-                            ? 'bg-[#c98a2c]/25 border-[#c98a2c] text-[#e8e4da]'
-                            : 'bg-[#0b0d0e] border-[rgba(214,205,184,0.12)] text-[#8e948f] hover:text-[#e8e4da]'
+                            ? 'bg-[#ff893c]/25 border-[#ff893c] text-[#e8e4da]'
+                            : 'bg-[#081115] border-[rgba(214,205,184,0.12)] text-[#a3b3ba] hover:text-[#e8e4da]'
                         }`}
                       >
                         <div className="text-[10px] font-bold font-mono-num leading-tight">{opt.label}</div>
-                        <div className="text-[9px] text-[#8e948f] leading-tight mt-0.5">{opt.sub}</div>
+                        <div className="text-[9px] text-[#a3b3ba] leading-tight mt-0.5">{opt.sub}</div>
                       </button>
                     );
                   })}
@@ -563,7 +563,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                     >
                       Headshots Only
                     </label>
-                    <p className="text-[10px] text-[#8e948f] leading-snug">
+                    <p className="text-[10px] text-[#a3b3ba] leading-snug">
                       Only critical headshots deal weapon damage.
                     </p>
                   </div>
@@ -582,8 +582,8 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                       isHost ? 'cursor-pointer' : 'cursor-default opacity-75'
                     } ${
                       headshotsOnly
-                        ? 'bg-[#c98a2c] border-[#c8b58a]'
-                        : 'bg-[#0b0d0e] border-[rgba(214,205,184,0.2)]'
+                        ? 'bg-[#ff893c] border-[#d8e2e6]'
+                        : 'bg-[#081115] border-[rgba(214,205,184,0.2)]'
                     }`}
                   >
                     <span
@@ -601,15 +601,15 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
           <div className="tac-panel-subtle rounded-sm p-3.5 flex flex-col gap-3 shrink-0">
             <div className="flex items-center justify-between gap-2">
               <div className="text-xs font-bold uppercase tracking-wider text-[#e8e4da] flex items-center gap-1.5">
-                <Shield className="w-3.5 h-3.5 text-[#c98a2c]" />
+                <Shield className="w-3.5 h-3.5 text-[#ff893c]" />
                 AI Bot Team Allocation
               </div>
               <span
                 data-testid="lobby-total-bots"
                 className={`font-mono-num text-[11px] font-bold px-2 py-0.5 rounded-sm border ${
                   totalBots >= MAX_TOTAL_BOTS
-                    ? 'bg-[#c98a2c]/20 border-[#c98a2c] text-[#c98a2c]'
-                    : 'bg-[#0b0d0e] border-[rgba(214,205,184,0.16)] text-[#c8b58a]'
+                    ? 'bg-[#ff893c]/20 border-[#ff893c] text-[#ff893c]'
+                    : 'bg-[#081115] border-[rgba(214,205,184,0.16)] text-[#d8e2e6]'
                 }`}
               >
                 Total Bots: {totalBots} / {MAX_TOTAL_BOTS}
@@ -621,7 +621,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor="lobby-friendly-bots"
-                  className="text-xs font-semibold text-[#8ca478]"
+                  className="text-xs font-semibold text-[#70ceb8]"
                 >
                   Friendly Bots (Your Team)
                 </label>
@@ -635,7 +635,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                       soundEngine.playUiClick();
                       onFriendlyBotCountChange(friendlyBotCount - 1);
                     }}
-                    className="w-6 h-6 rounded-sm bg-[#0b0d0e] border border-[rgba(214,205,184,0.16)] flex items-center justify-center text-[#e8e4da] hover:border-[#8ca478] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                    className="w-6 h-6 rounded-sm bg-[#081115] border border-[rgba(214,205,184,0.16)] flex items-center justify-center text-[#e8e4da] hover:border-[#70ceb8] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
                   >
                     <Minus className="w-3 h-3" />
                   </button>
@@ -654,7 +654,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                       soundEngine.playUiClick();
                       onFriendlyBotCountChange(friendlyBotCount + 1);
                     }}
-                    className="w-6 h-6 rounded-sm bg-[#0b0d0e] border border-[rgba(214,205,184,0.16)] flex items-center justify-center text-[#e8e4da] hover:border-[#8ca478] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                    className="w-6 h-6 rounded-sm bg-[#081115] border border-[rgba(214,205,184,0.16)] flex items-center justify-center text-[#e8e4da] hover:border-[#70ceb8] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
                   >
                     <Plus className="w-3 h-3" />
                   </button>
@@ -695,7 +695,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                       soundEngine.playUiClick();
                       onEnemyBotCountChange(enemyBotCount - 1);
                     }}
-                    className="w-6 h-6 rounded-sm bg-[#0b0d0e] border border-[rgba(214,205,184,0.16)] flex items-center justify-center text-[#e8e4da] hover:border-[#b83a2d] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                    className="w-6 h-6 rounded-sm bg-[#081115] border border-[rgba(214,205,184,0.16)] flex items-center justify-center text-[#e8e4da] hover:border-[#b83a2d] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
                   >
                     <Minus className="w-3 h-3" />
                   </button>
@@ -714,7 +714,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                       soundEngine.playUiClick();
                       onEnemyBotCountChange(enemyBotCount + 1);
                     }}
-                    className="w-6 h-6 rounded-sm bg-[#0b0d0e] border border-[rgba(214,205,184,0.16)] flex items-center justify-center text-[#e8e4da] hover:border-[#b83a2d] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                    className="w-6 h-6 rounded-sm bg-[#081115] border border-[rgba(214,205,184,0.16)] flex items-center justify-center text-[#e8e4da] hover:border-[#b83a2d] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
                   >
                     <Plus className="w-3 h-3" />
                   </button>
@@ -734,15 +734,15 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                 onChange={(e) => onEnemyBotCountChange(Number(e.target.value))}
                 className="w-full"
               />
-              <p className="text-[10px] text-[#8e948f]">
+              <p className="text-[10px] text-[#a3b3ba]">
                 Min {MIN_ENEMY_BOTS} enemy bot required · Hard cap of {MAX_TOTAL_BOTS} total bots across both teams.
               </p>
             </div>
 
             <div className="pt-2 border-t border-[rgba(214,205,184,0.14)] space-y-1.5">
               <div className="flex items-center justify-between text-[11px]">
-                <span className="font-semibold text-[#c8b58a] uppercase tracking-wider">Bot Difficulty</span>
-                <span className="text-[#c98a2c] font-mono-num uppercase">{botDifficulty}</span>
+                <span className="font-semibold text-[#d8e2e6] uppercase tracking-wider">Bot Difficulty</span>
+                <span className="text-[#ff893c] font-mono-num uppercase">{botDifficulty}</span>
               </div>
               <div className="grid grid-cols-4 gap-1.5">
                 {BOT_DIFFICULTY_OPTIONS.map((opt) => {
@@ -761,8 +761,8 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                         isHost ? 'cursor-pointer' : 'cursor-default opacity-80'
                       } ${
                         active
-                          ? 'bg-[#c98a2c]/25 border-[#c98a2c] text-[#e8e4da]'
-                          : 'bg-[#0b0d0e] border-[rgba(214,205,184,0.12)] text-[#8e948f] hover:text-[#e8e4da]'
+                          ? 'bg-[#ff893c]/25 border-[#ff893c] text-[#e8e4da]'
+                          : 'bg-[#081115] border-[rgba(214,205,184,0.12)] text-[#a3b3ba] hover:text-[#e8e4da]'
                       }`}
                     >
                       {opt.label}
@@ -779,8 +779,8 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
             onClick={onStartMatch}
             className={`w-full py-3 px-6 rounded-sm font-display text-2xl font-bold uppercase tracking-wider flex items-center justify-center gap-2.5 transition-colors shrink-0 ${
               isHost
-                ? 'bg-[#c98a2c] hover:bg-[#d89b3c] text-[#0b0d0e] cursor-pointer'
-                : 'bg-[#1a1e1b] text-[#8e948f] cursor-not-allowed'
+                ? 'bg-[#ff893c] hover:bg-[#d89b3c] text-[#081115] cursor-pointer'
+                : 'bg-[#192c33] text-[#a3b3ba] cursor-not-allowed'
             }`}
           >
             <Play className="w-5 h-5 fill-current" />
@@ -795,11 +795,11 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
               <h2 className="font-display text-2xl font-bold uppercase tracking-wider text-[#e8e4da]">
                 Map Selection · {selectedMap.name}
               </h2>
-              <p className="text-xs text-[#8e948f] truncate mt-0.5">
+              <p className="text-xs text-[#a3b3ba] truncate mt-0.5">
                 {selectedMap.location} · {selectedMap.size} · {selectedMap.recommendedPlayers} Players · {selectedMap.description}
               </p>
             </div>
-            <div className="flex items-center gap-1 bg-[#141716] p-1 rounded-sm border border-[rgba(214,205,184,0.14)] shrink-0">
+            <div className="flex items-center gap-1 bg-[#101c22] p-1 rounded-sm border border-[rgba(214,205,184,0.14)] shrink-0">
               {(
                 [
                   { id: 'ALL', label: `All (${MAP_REGISTRY.length})` },
@@ -815,8 +815,8 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                   onClick={() => setMapFilter(f.id)}
                   className={`px-2.5 py-1 text-xs font-semibold rounded-sm transition-colors cursor-pointer ${
                     mapFilter === f.id
-                      ? 'bg-[#c98a2c] text-[#0b0d0e]'
-                      : 'text-[#8e948f] hover:text-[#e8e4da]'
+                      ? 'bg-[#ff893c] text-[#081115]'
+                      : 'text-[#a3b3ba] hover:text-[#e8e4da]'
                   }`}
                 >
                   {f.label}
@@ -838,28 +838,28 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                     isHost ? 'cursor-pointer' : 'cursor-default opacity-80'
                   } ${
                     active
-                      ? 'bg-[#1a1e1b] border-[#c98a2c]'
-                      : 'bg-[#141716] border-[rgba(214,205,184,0.14)] hover:border-[rgba(214,205,184,0.3)]'
+                      ? 'bg-[#192c33] border-[#ff893c]'
+                      : 'bg-[#101c22] border-[rgba(214,205,184,0.14)] hover:border-[rgba(214,205,184,0.3)]'
                   }`}
                 >
                   <div className="relative w-full h-28 shrink-0 overflow-hidden">
                     <MapThumbnailSvg map={m} className="w-full h-full block" />
                     {active && (
-                      <span className="absolute top-2 left-2 px-1.5 py-0.5 text-[9px] font-mono-num font-bold uppercase tracking-wider bg-[#c98a2c] text-[#0b0d0e] rounded-sm">
+                      <span className="absolute top-2 left-2 px-1.5 py-0.5 text-[9px] font-mono-num font-bold uppercase tracking-wider bg-[#ff893c] text-[#081115] rounded-sm">
                         Selected
                       </span>
                     )}
                   </div>
                   <div className="p-3 w-full shrink-0">
                     <div className="flex items-baseline justify-between gap-2">
-                      <span className="font-display text-lg font-bold tracking-wide text-[#e8e4da] uppercase truncate group-hover:text-[#c98a2c] transition-colors">
+                      <span className="font-display text-lg font-bold tracking-wide text-[#e8e4da] uppercase truncate group-hover:text-[#ff893c] transition-colors">
                         {m.name}
                       </span>
-                      <span className="text-[11px] font-mono-num text-[#c8b58a] shrink-0">
+                      <span className="text-[11px] font-mono-num text-[#d8e2e6] shrink-0">
                         {m.size}
                       </span>
                     </div>
-                    <div className="text-[11px] text-[#8e948f] truncate mt-0.5">
+                    <div className="text-[11px] text-[#a3b3ba] truncate mt-0.5">
                       {m.location} · {m.handcrafted ? '3D Arena' : m.biome}
                     </div>
                   </div>

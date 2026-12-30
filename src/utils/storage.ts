@@ -1,3 +1,4 @@
+import {CAMPAIGN_MISSIONS} from '../data/campaign';
 import { DEFAULT_OPERATOR_ID, sanitizeOperatorId } from '../assets/visualRegistry';
 import { DEFAULT_LOADOUTS, WEAPON_BY_ID } from '../data/weapons';
 import {
@@ -658,7 +659,8 @@ export function loadCampaignProgress(): CampaignSaveData {
     return {
       unlockedMissionIndex: Math.max(
         0,
-        Math.min(9, Math.floor(Number(parsed.unlockedMissionIndex) || 0)),
+        Math.min(CAMPAIGN_MISSIONS.length-1, Math.floor(Number(parsed.unlockedMissionIndex) || 0)),
+        missions.m10_iron_veil_finale?.completed ? 10 : 0,
       ),
       unlockAllMissions: Boolean(parsed.unlockAllMissions),
       missions,
@@ -689,7 +691,7 @@ export function recordCampaignMissionComplete(
     existing?.bestTimeSec != null
       ? Math.min(existing.bestTimeSec, clearTimeSec)
       : clearTimeSec;
-  const nextUnlocked = Math.min(9, Math.max(prev.unlockedMissionIndex, missionNumber));
+  const nextUnlocked = Math.min(CAMPAIGN_MISSIONS.length-1, Math.max(prev.unlockedMissionIndex, missionNumber));
   const next: CampaignSaveData = {
     ...prev,
     unlockedMissionIndex: nextUnlocked,

@@ -1,3 +1,6 @@
+import {charges,projectileImpact, type SmokeScreen} from './fieldGear';
+import {fieldKits} from '../data/fieldWeapons';
+import {isWildMap} from "../data/wildfront";
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { CAMPAIGN_MISSIONS, computeCampaignStars } from '../data/campaign';
@@ -137,7 +140,8 @@ interface ActiveProjectile {
   vy: number;
   vz: number;
   life: number;
-  kind: 'rocket' | 'frag' | 'flash' | 'smoke';
+  kind: 'rocket' | 'frag' | 'flash' | 'smoke' | 'stun' | 'thermite' | 'c4' | 'semtex';
+  stuck?:boolean;
   ownerId: string;
   ownerTeam: TeamId;
   ownerName: string;
@@ -176,7 +180,8 @@ export type CareerMatchEventKind =
   | 'multi_kill'
   | 'bomb_plant'
   | 'bomb_defuse'
-  | 'zone_capture';
+  | 'zone_capture'
+  | 'field_order';
 
 export interface CareerMatchEvent {
   kind: CareerMatchEventKind;
@@ -320,7 +325,57 @@ export class VanguardFPSEngine {
   private dummyEuler = new THREE.Euler();
   private tracerLines: { mesh: THREE.Mesh; life: number; maxLife: number }[] = [];
   private projectiles: ActiveProjectile[] = [];
-  private smokeClouds: { mesh: THREE.Mesh; life: number }[] = [];
+  private smokeClouds: SmokeScreen[] = [];
+  private fires: {source:ActiveProjectile;life:number;tick:number}[]=[];
+  private stunLeft=0;
+  private cacheHold=0;
+  private cachePrompt:string|null=null;
+  private caches:{x:number;z:number;readyAt:number;kit:number;visited:boolean}[]=[];
+  private fieldKills=new Set<string>();
+  private fieldOrders(){
+    return [
+      {label:'Open two supply cases',count:this.caches.filter(c=>c.visited).length,target:2,xp:150},
+      {label:'Eliminate with 3 weapons',count:this.fieldKills.size,target:3,xp:250},
+      {label:'Land 5 headshot kills',count:this.localHeadshots,target:5,xp:300}
+    ];
+  }
+  private completedOrders=new Set<string>();
+  private updateField(dt:number){
+    this.cachePrompt=null;
+    this.stunLeft=Math.max(0,this.stunLeft-dt);
+    if(!this.caches.length||!this.playerAlive){this.cacheHold=0;return;}
+    for(const task of this.fieldOrders()){
+      if(task.count>=task.target&&!this.completedOrders.has(task.label)){
+        this.completedOrders.add(task.label);
+        this.awardCareerEvent('field_order',task.xp,task.label,'emerald');
+        soundEngine.playMedalStinger('longshot');
+      }
+    }
+    const c=this.caches.find(c=>Math.hypot(c.x-this.playerPos.x,c.z-this.playerPos.z)<2.6);
+    if(!c||this.matchElapsed<c.readyAt){
+      this.cacheHold=0;
+      if(c)this.cachePrompt='Resupply in '+Math.ceil(c.readyAt-this.matchElapsed)+'s';
+      return;
+    }
+    const kit=fieldKits[c.kit];
+    const key=this.activeInputDevice==='kbm'?formatKeyCode(this.getKeybinds().interact):
+      gamepadManager.getActionGlyph('reload',this.activeInputDevice,this.settings.controllerLayout);
+    const held=this.keys.has(this.getKeybinds().interact)||this.gamepadInteractHeld||this.touchInput.interact;
+    this.cacheHold=held?this.cacheHold+dt:0;
+    this.cachePrompt='Hold ['+key+'] · '+WEAPON_BY_ID[kit.primaryId].name+' + '+WEAPON_BY_ID[kit.secondaryId].name+' · '+Math.floor(this.cacheHold/.75*100)+'%';
+    if(this.cacheHold<.75)return;
+    this.cacheHold=0;c.readyAt=this.matchElapsed+32;c.visited=true;
+    c.kit=(c.kit+1)%fieldKits.length;
+    this.localLoadout={...this.localLoadout,...kit,
+      primaryAttachments:{...DEFAULT_ATTACHMENTS,optic:kit.primaryId==='sr_summit'?'sniper_8x':kit.primaryId==='dmr_rook'?'acog':'iron'},
+      secondaryAttachments:{...DEFAULT_SECONDARY_ATTACHMENTS,optic:'iron'}};
+    this.activeSlot=0;this.adsToggled=false;this.inspectTimer=0;
+    this.equipCurrentWeapon(true);
+    this.playerHealth=this.maxHealthSetting;
+    this.showAnnouncement(kit.name.toUpperCase()+' · KIT EQUIPPED');
+    soundEngine.playReload('in');
+    soundEngine.playAnnouncerStinger('capture');
+  }
   private pendingAirstrikes: PendingAirstrikeStrike[] = [];
 
   // Mode & Match State
@@ -737,9 +792,9 @@ export class VanguardFPSEngine {
     this.shellInstanced.instanceMatrix.needsUpdate = true;
     this.scene.add(this.shellInstanced);
 
-    // Pooled muzzle smoke & wall impact dust sprites (36 slots)
+    // Pooled muzzle smoke & wall impact dust sprites (128 slots)
     const combatTex = getSharedCombatTextures();
-    for (let i = 0; i < 36; i++) {
+    for (let i = 0; i < 128; i++) {
       const mat = new THREE.SpriteMaterial({
         map: combatTex.smokePuff,
         color: 0xd8dce0,
@@ -887,7 +942,7 @@ export class VanguardFPSEngine {
 
     if (this.builtMap && prevEnabled !== shadowsOn) {
       this.builtMap.group.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
+        if (obj instanceof THREE.Mesh && !obj.userData.noShadow) {
           obj.receiveShadow = shadowsOn;
           if (obj.geometry && !(obj.geometry instanceof THREE.PlaneGeometry)) {
             obj.castShadow = shadowsOn;
@@ -998,7 +1053,7 @@ export class VanguardFPSEngine {
       void loadBiomeHdri(preset.id, preset.biome, this.renderer).then((hdri) => {
         if (this.disposed || token !== this.hdriLoadToken || !hdri) return;
         this.scene.environment = hdri.envMap;
-        if (preset.biome !== 'warehouse') {
+        if (preset.biome !== 'warehouse' && !isWildMap(preset.id)) {
           this.scene.background = hdri.background;
           this.scene.backgroundIntensity = hdri.backgroundIntensity;
           this.scene.backgroundBlurriness = hdri.backgroundBlurriness;
@@ -1030,6 +1085,7 @@ export class VanguardFPSEngine {
     if (typeof opts.localPrestige === 'number') this.localPrestige = opts.localPrestige;
     if (typeof opts.localLevel === 'number') this.localLevel = opts.localLevel;
     this.localLoadout = opts.loadout;
+    this.caches=this.layout.colliders.filter(c=>c.id?.startsWith('cache_')).map((c,kit)=>({x:c.x,z:c.z,readyAt:0,kit,visited:false}));
     void preloadMatchVisualAssets(
       [sanitizeOperatorId(opts.loadout.operatorId ?? DEFAULT_OPERATOR_ID)],
       [opts.loadout.primaryId, opts.loadout.secondaryId],
@@ -1252,6 +1308,7 @@ export class VanguardFPSEngine {
     if (typeof opts.localPrestige === 'number') this.localPrestige = opts.localPrestige;
     if (typeof opts.localLevel === 'number') this.localLevel = opts.localLevel;
     this.localLoadout = activeLoadout;
+    this.caches=this.layout.colliders.filter(c=>c.id?.startsWith('cache_')).map((c,kit)=>({x:c.x,z:c.z,readyAt:0,kit,visited:false}));
     void preloadMatchVisualAssets(
       [sanitizeOperatorId(activeLoadout.operatorId ?? DEFAULT_OPERATOR_ID)],
       [activeLoadout.primaryId, activeLoadout.secondaryId],
@@ -1718,7 +1775,7 @@ export class VanguardFPSEngine {
   public requestPointerLock(): void {
     if (this.enginePhase !== 'playing') return;
     try {
-      this.renderer.domElement.requestPointerLock?.();
+      this.renderer.domElement.requestPointerLock?.()?.catch(()=>{});
     } catch {
       // Headless or sandboxed iframes may reject pointer lock; keyboard/mouse fallback still works
     }
@@ -2093,9 +2150,14 @@ export class VanguardFPSEngine {
       peer.firingTimer = 0.08;
       const dist = Math.hypot(snap.x - this.playerPos.x, snap.z - this.playerPos.z);
       const w = WEAPON_BY_ID[snap.weaponId];
-      if (w) soundEngine.playGunshot(w.weaponClass, false, dist, w.id);
+      if (w) soundEngine.playGunshot(w.weaponClass, false, dist, w.id,this.panFor(snap));
     }
     peer.lastUpdate = performance.now();
+  }
+
+  private panFor(source:{x:number;z:number}){
+    const dx=source.x-this.playerPos.x,dz=source.z-this.playerPos.z;
+    return .9*(dx*Math.cos(this.playerYaw)-dz*Math.sin(this.playerYaw))/Math.max(.01,Math.hypot(dx,dz));
   }
 
   public handleRemoteHitEvent(ev: {
@@ -2140,11 +2202,8 @@ export class VanguardFPSEngine {
     });
     this.projectiles = [];
 
-    this.smokeClouds.forEach((s) => {
-      this.scene.remove(s.mesh);
-      s.mesh.geometry.dispose();
-      (s.mesh.material as THREE.Material).dispose();
-    });
+    this.caches=[];this.completedOrders.clear();this.fieldKills.clear();
+    this.cachePrompt=null;this.cacheHold=0;this.fires=[];this.stunLeft=0;
     this.smokeClouds = [];
 
     this.tracerLines.forEach((t) => {
@@ -2291,6 +2350,7 @@ export class VanguardFPSEngine {
     this.burstShotIndex = 0;
     this.pendingRecoilPitch = 0;
     this.pendingRecoilYaw = 0;
+    this.stunLeft=0;
     this.flashAlpha = 0;
     this.equipCurrentWeapon(true);
   }
@@ -2712,15 +2772,20 @@ export class VanguardFPSEngine {
   }
 
   private useLethal(): void {
-    if (!this.playerAlive || this.lethalCount <= 0) return;
+    if (!this.playerAlive) return;
+    const remote=this.projectiles.find(pr=>pr.kind==='c4');
+    if(remote){remote.life=0;return;}
+    if(this.lethalCount<=0)return;
+    const kind=this.localLoadout.lethal;
+    const charge=charges[kind];
     this.lethalCount -= 1;
     const dir = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(this.playerPitch, this.playerYaw, 0, 'YXZ'));
     const eyeY = this.playerPos.y + (this.crouching ? 1.15 : 1.56);
     const mesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.11, 8, 8),
-      new THREE.MeshStandardMaterial({ color: 0x3f4d36, roughness: 0.6, metalness: 0.4 }),
+      kind==='c4'?new THREE.BoxGeometry(.29,.11,.2):kind==='thermite'?new THREE.CylinderGeometry(.065,.065,.32,10):new THREE.SphereGeometry(.11,12,8),
+      new THREE.MeshStandardMaterial({ color: charge.color, roughness: 0.6, metalness: 0.4 }),
     );
-    mesh.position.set(this.playerPos.x + dir.x * 0.6, eyeY, this.playerPos.z + dir.z * 0.6);
+    mesh.position.set(this.playerPos.x, eyeY, this.playerPos.z);
     this.scene.add(mesh);
 
     const lethalDef = LETHAL_OPTIONS.find((l) => l.id === this.localLoadout.lethal);
@@ -2729,16 +2794,16 @@ export class VanguardFPSEngine {
       x: mesh.position.x,
       y: mesh.position.y,
       z: mesh.position.z,
-      vx: dir.x * 16,
-      vy: dir.y * 16 + 4.2,
-      vz: dir.z * 16,
-      life: 1.65,
-      kind: 'frag',
+      vx: dir.x * charge.speed,
+      vy: dir.y * charge.speed + 4.2,
+      vz: dir.z * charge.speed,
+      life: charge.fuse,
+      kind,
       ownerId: multiplayerNet.getLocalId(),
       ownerTeam: this.localTeam,
       ownerName: this.localName,
-      damage: 125,
-      blastRadius: 6.2,
+      damage: charge.damage,
+      blastRadius: charge.radius,
       weaponName: lethalDef?.name ?? 'Frag Grenade',
       weaponId: this.localLoadout.lethal,
     });
@@ -2752,6 +2817,7 @@ export class VanguardFPSEngine {
     if (this.localLoadout.tactical === 'stim') {
       this.playerHealth = Math.min(this.maxHealthSetting, this.playerHealth + Math.round(this.maxHealthSetting * 0.55));
       soundEngine.playAnnouncerStinger('capture');
+      this.stunLeft=0;
       this.showAnnouncement('COMBAT STIM APPLIED');
       return;
     }
@@ -2763,7 +2829,7 @@ export class VanguardFPSEngine {
       new THREE.CylinderGeometry(0.06, 0.06, 0.18, 8),
       new THREE.MeshStandardMaterial({ color: isSmoke ? 0x64748b : 0x38bdf8, roughness: 0.5 }),
     );
-    mesh.position.set(this.playerPos.x + dir.x * 0.6, eyeY, this.playerPos.z + dir.z * 0.6);
+    mesh.position.set(this.playerPos.x, eyeY, this.playerPos.z);
     this.scene.add(mesh);
 
     const tacDef = TACTICAL_OPTIONS.find((t) => t.id === this.localLoadout.tactical);
@@ -2776,7 +2842,7 @@ export class VanguardFPSEngine {
       vy: dir.y * 17 + 3.8,
       vz: dir.z * 17,
       life: 1.1,
-      kind: isSmoke ? 'smoke' : 'flash',
+      kind: isSmoke ? 'smoke' : this.localLoadout.tactical==='stun'?'stun':'flash',
       ownerId: multiplayerNet.getLocalId(),
       ownerTeam: this.localTeam,
       ownerName: this.localName,
@@ -2918,7 +2984,7 @@ export class VanguardFPSEngine {
         new THREE.CylinderGeometry(0.06, 0.06, 0.42, 8),
         new THREE.MeshBasicMaterial({ color: 0xf97316 }),
       );
-      mesh.position.set(origin.x + dir.x * 0.8, origin.y + dir.y * 0.8, origin.z + dir.z * 0.8);
+      mesh.position.set(origin.x, origin.y, origin.z);
       this.scene.add(mesh);
       const velocityMult = stats.muzzleVelocity / Math.max(1, weapon.muzzleVelocity);
       const rocketSpeed = stats.muzzleVelocity * Math.max(0.75, Math.min(1.5, velocityMult));
@@ -3242,6 +3308,7 @@ export class VanguardFPSEngine {
         this.localScore += headshot ? 150 : 100;
 
         if (weaponId) {
+          if(WEAPON_BY_ID[weaponId])this.fieldKills.add(weaponId);
           this.weaponKills[weaponId] = (this.weaponKills[weaponId] ?? 0) + 1;
         }
 
@@ -3666,39 +3733,38 @@ export class VanguardFPSEngine {
   private detonateProjectile(pr: ActiveProjectile): void {
     const distToLocal = Math.hypot(pr.x - this.playerPos.x, pr.z - this.playerPos.z);
 
-    if (pr.kind === 'smoke') {
-      const cloud = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(3.6, 1),
-        new THREE.MeshStandardMaterial({
-          color: 0xb8c2cc,
-          transparent: true,
-          opacity: 0.82,
-          roughness: 1,
-          depthWrite: false,
-        }),
-      );
-      cloud.position.set(pr.x, 1.8, pr.z);
-      this.scene.add(cloud);
-      this.smokeClouds.push({ mesh: cloud, life: 9.0 });
-      soundEngine.playExplosion(distToLocal + 15);
+    const clear=(v:Vec3)=>hasLineOfSight(pr,{x:v.x,y:v.y+1,z:v.z},this.layout.colliders);
+    if(pr.kind==='smoke'){
+      this.smokeClouds.push({x:pr.x,z:pr.z,y:pr.y+1.3,life:9});
+      soundEngine.playFieldEffect('smoke',distToLocal);
       return;
     }
-
-    if (pr.kind === 'flash') {
-      soundEngine.playExplosion(distToLocal);
-      if (distToLocal < pr.blastRadius) {
-        const mult = this.localLoadout.perk3 === 'tac_mask' ? 0.35 : 0.95;
-        this.flashAlpha = Math.max(this.flashAlpha, mult * (1 - distToLocal / pr.blastRadius));
+    if(pr.kind==='flash'||pr.kind==='stun'){
+      const stun=pr.kind==='stun';
+      soundEngine.playFieldEffect(stun?'stun':'flash',distToLocal);
+      if(distToLocal<pr.blastRadius&&clear(this.playerPos)){
+        const strength=(1-distToLocal/pr.blastRadius)*(this.localLoadout.perk3==='tac_mask'?.35:1);
+        this.flashAlpha=Math.max(this.flashAlpha,strength*(stun?.22:.96));
+        if(stun){this.stunLeft=3.8*strength;this.cameraTrauma+=.32*strength}
       }
-      for (const b of this.bots) {
-        if (!b.alive) continue;
-        if (Math.hypot(b.x - pr.x, b.z - pr.z) < pr.blastRadius) {
-          b.flashBlindTimer = 3.2;
+      for(const b of this.bots){
+        if(!b.alive||(this.modeId!=='ffa'&&b.team===pr.ownerTeam))continue;
+        if(Math.hypot(b.x-pr.x,b.z-pr.z)<pr.blastRadius&&clear(b)){
+          if(stun){b.stunTimer=4;b.fireCooldown=Math.max(b.fireCooldown,1.25)}
+          else b.flashBlindTimer=3.2;
         }
       }
       return;
     }
-
+    if(pr.kind==='thermite'){
+      this.fires.push({source:pr,life:4.5,tick:0});
+      soundEngine.playFieldEffect('thermite',distToLocal);
+      return;
+    }
+    for(let i=0;i<13;i++){
+      const a=i*2.4;
+      this.spawnSmokePuff(pr.x+Math.cos(a)*.8,pr.y+.35,pr.z+Math.sin(a)*.8,Math.cos(a)*4,1+Math.random()*3,Math.sin(a)*4,i<6?.4:1.9,.65,i<6?3:5,.92,i<6?0xff9032:0x514941);
+    }
     // Explosive detonation (Frag / Rocket)
     soundEngine.playExplosion(distToLocal);
     if (this.settings.dynamicLighting) {
@@ -3726,13 +3792,20 @@ export class VanguardFPSEngine {
       );
     }
 
+    this.splash(pr);
+  }
+
+  private splash(pr:ActiveProjectile){
+    if (this.headshotsOnly) return;
+    const distToLocal=Math.hypot(pr.x-this.playerPos.x,pr.z-this.playerPos.z,pr.y-this.playerPos.y-.8);
+    const clear=(v:Vec3)=>hasLineOfSight(pr,{x:v.x,y:v.y+.9,z:v.z},this.layout.colliders);
     // Damage nearby bots
     let scoredLocalSplashHit = false;
     for (const b of this.bots) {
       if (!b.alive) continue;
       if (this.modeId !== 'ffa' && b.team === pr.ownerTeam && pr.ownerId !== b.id) continue;
-      const d = Math.hypot(b.x - pr.x, b.z - pr.z);
-      if (d < pr.blastRadius) {
+      const d = Math.hypot(b.x - pr.x, b.z - pr.z,b.y+.8-pr.y);
+      if (d < pr.blastRadius && clear(b)) {
         const dmg = Math.round(pr.damage * (1 - d / pr.blastRadius));
         const isLocalOwner = pr.ownerId === multiplayerNet.getLocalId();
         const killed = this.damageBot(
@@ -3757,8 +3830,26 @@ export class VanguardFPSEngine {
       }
     }
 
+    if (pr.ownerId === multiplayerNet.getLocalId()) {
+      for (const peer of this.remotePeers.values()) {
+        if (!peer.alive || (this.modeId !== 'ffa' && peer.team === pr.ownerTeam)) continue;
+        const pos = peer.currentPos;
+        const d = Math.hypot(pos.x - pr.x, pos.y + 0.8 - pr.y, pos.z - pr.z);
+        if (d >= pr.blastRadius || !clear(pos)) continue;
+        const damage = Math.round(pr.damage * (1 - d / pr.blastRadius));
+        if (damage <= 0) continue;
+        multiplayerNet.sendHitEvent({
+          targetId: peer.id, attackerId: pr.ownerId, damage, headshot: false, weaponName: pr.weaponName,
+        });
+        if (pr.kind === 'rocket' && !scoredLocalSplashHit) this.shotsHit += 1;
+        scoredLocalSplashHit = true;
+        this.hitMarker = 'hit';
+        this.hitMarkerTime = performance.now();
+      }
+    }
+
     // Damage local player if close
-    if (distToLocal < pr.blastRadius && this.playerAlive) {
+    if (distToLocal < pr.blastRadius && this.playerAlive && clear(this.playerPos)) {
       const flakMult = this.localLoadout.perk1 === 'flak_jacket' ? 0.6 : 1.0;
       const dmg = Math.round(pr.damage * (1 - distToLocal / pr.blastRadius) * flakMult);
       if (dmg > 4) {
@@ -3801,6 +3892,12 @@ export class VanguardFPSEngine {
     const rawDt = (now - this.lastTime) / 1000;
     this.lastTime = now;
     const dt = Math.min(0.033, Math.max(0.001, rawDt));
+
+    // The full-bleed deployment screen completely covers the 3D tour.
+    if (this.enginePhase === 'tour' && document.querySelector('.deploy')) {
+      this.frameId = requestAnimationFrame(this.tick);
+      return;
+    }
 
     // FPS counter + Auto-Adaptive 60 FPS Governor (works on phones, Android/DeX desktop mode, and laptops)
     this.fpsAccum += rawDt;
@@ -3943,6 +4040,8 @@ export class VanguardFPSEngine {
 
     // 1. Update Local Player Movement, Gamepad, Aim Assist & Weapons
     this.updateLocalPlayer(simDt, dt, gp);
+    this.updateField(simDt);
+    soundEngine.stepForest(this.layout.preset.id,simDt);
 
     // Silent Sight Alignment Sandbox skips bots, match timer/rules, and network broadcast
     if (!this.sightSandboxMode) {
@@ -4300,7 +4399,7 @@ export class VanguardFPSEngine {
     const crouchSlow = this.crouching ? 0.58 : 1.0;
     const sprintMult = isSprinting ? 1.42 : 1.0;
     const baseMoveSpeed = stats.movementSpeedMs > 0 ? stats.movementSpeedMs : 5.4 * weapon.mobility;
-    const moveSpeed = baseMoveSpeed * perkSpeedMult * sprintMult * adsSlow * crouchSlow;
+    const moveSpeed = (this.stunLeft>0?.36:1) * baseMoveSpeed * perkSpeedMult * sprintMult * adsSlow * crouchSlow;
 
     if (this.slideTimer > 0) {
       this.slideTimer = Math.max(0, this.slideTimer - simDt);
@@ -4820,6 +4919,7 @@ export class VanguardFPSEngine {
             bot.yaw = sp.yaw;
             bot.health = this.maxHealthSetting;
             bot.maxHealth = this.maxHealthSetting;
+            bot.route=undefined;bot.targetWaypoint=null;bot.flashBlindTimer=0;bot.stunTimer=0;
             bot.alive = true;
             bot.koTimer = 0;
           }
@@ -4851,6 +4951,7 @@ export class VanguardFPSEngine {
         graceActive,
         this.botDifficulty,
         isEnemyBot && this.counterUavActiveTimer > 0,
+        this.smokeClouds,
       );
 
       const { attachments: localAttachments } = this.getCurrentWeaponAndAttachments();
@@ -4882,7 +4983,7 @@ export class VanguardFPSEngine {
       if (shot) {
         const distToPlayer = botDist;
         if (distToPlayer < 65) {
-          soundEngine.playGunshot(shot.weapon.weaponClass, false, distToPlayer, shot.weapon.id);
+          soundEngine.playGunshot(shot.weapon.weaponClass, false, distToPlayer, shot.weapon.id,this.panFor(bot));
         }
 
         // Resolve bot bullet hitscan
@@ -5173,50 +5274,44 @@ export class VanguardFPSEngine {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const pr = this.projectiles[i];
       pr.life -= simDt;
-      if (pr.kind !== 'rocket') {
-        pr.vy -= 16 * simDt;
-      }
-      const nextX = pr.x + pr.vx * simDt;
-      const nextY = pr.y + pr.vy * simDt;
-      const nextZ = pr.z + pr.vz * simDt;
-
-      let impacted = nextY <= 0.08 || pr.life <= 0;
-      if (!impacted) {
-        for (const c of this.layout.colliders) {
-          if (c.collidable === false) continue;
-          if (
-            nextX >= c.x - c.w * 0.5 &&
-            nextX <= c.x + c.w * 0.5 &&
-            nextY >= c.y &&
-            nextY <= c.y + c.h &&
-            nextZ >= c.z - c.d * 0.5 &&
-            nextZ <= c.z + c.d * 0.5
-          ) {
-            if (pr.kind === 'rocket') {
-              impacted = true;
-            } else {
-              // Bounce grenade softly
-              pr.vx *= -0.4;
-              pr.vz *= -0.4;
-              pr.vy *= 0.5;
-            }
-            break;
+      let impacted=false;
+      if(!pr.stuck&&pr.life>0){
+        if(pr.kind!=='rocket')pr.vy-=16*simDt;
+        const velocity={x:pr.vx,y:pr.vy,z:pr.vz};
+        const targets:Vec3[]=[];
+        if (pr.kind==='rocket') {
+          for (const b of this.bots) {
+            if (b.alive && (this.modeId==='ffa'||b.team!==pr.ownerTeam)) targets.push(b);
+          }
+          for (const peer of this.remotePeers.values()) {
+            if (peer.alive && (this.modeId==='ffa'||peer.team!==pr.ownerTeam)) targets.push(peer.currentPos);
           }
         }
+        const hit=projectileImpact(pr,velocity,simDt,this.layout.colliders,targets);
+        if(hit){
+          pr.x=hit.x;pr.y=hit.y;pr.z=hit.z;
+          if(pr.kind==='rocket'||pr.kind==='thermite') impacted=true;
+          else if(pr.kind==='c4'||pr.kind==='semtex'){
+            pr.stuck=true;
+            soundEngine.playShellBounce('metal',2);
+          }else{
+            const n=hit.normal;
+            const v=pr.vx*n.x+pr.vy*n.y+pr.vz*n.z;
+            pr.vx=pr.vx*.68-v*n.x;pr.vy=pr.vy*.68-v*n.y;pr.vz=pr.vz*.68-v*n.z;
+            if(n.y>0&&Math.abs(v)<1)pr.stuck=true;
+            if(Math.abs(v)>2)soundEngine.playShellBounce('metal',3);
+          }
+        }else{
+          pr.x+=pr.vx*simDt;pr.y+=pr.vy*simDt;pr.z+=pr.vz*simDt;
+        }
+        if(pr.kind==='rocket'){
+          pr.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),new THREE.Vector3(pr.vx,pr.vy,pr.vz).normalize());
+          this.spawnSmokePuff(pr.x,pr.y,pr.z,0,.38,0,.48,.16,.88,.51,0xc0b69f);
+        }else if(!pr.stuck)pr.mesh.rotation.x+=simDt*9;
       }
-
-      if (nextY <= 0.08 && pr.kind !== 'rocket' && pr.life > 0) {
-        pr.y = 0.08;
-        pr.vy = Math.abs(pr.vy) * 0.35;
-        pr.vx *= 0.65;
-        pr.vz *= 0.65;
-        impacted = false;
-      } else {
-        pr.x = nextX;
-        pr.y = nextY;
-        pr.z = nextZ;
+      if(pr.kind==='c4'||pr.kind==='semtex'){
+        (pr.mesh.material as THREE.MeshStandardMaterial).emissive.setHex(pr.life%0.5<.14?0xff2300:0x420a00);
       }
-
       pr.mesh.position.set(pr.x, pr.y, pr.z);
 
       if (impacted || pr.life <= 0) {
@@ -5228,20 +5323,26 @@ export class VanguardFPSEngine {
       }
     }
 
-    // Smoke clouds
-    for (let i = this.smokeClouds.length - 1; i >= 0; i--) {
-      const s = this.smokeClouds[i];
-      s.life -= simDt;
-      if (s.life <= 0) {
-        this.scene.remove(s.mesh);
-        s.mesh.geometry.dispose();
-        (s.mesh.material as THREE.Material).dispose();
-        this.smokeClouds.splice(i, 1);
-      } else if (s.life < 2) {
-        (s.mesh.material as THREE.MeshStandardMaterial).opacity = (s.life / 2) * 0.82;
+    for(let i=this.smokeClouds.length-1;i>=0;i--){
+      const s=this.smokeClouds[i],prev=s.life;
+      s.life-=simDt;
+      if(s.life<=0){this.smokeClouds.splice(i,1);continue}
+      if(Math.floor(s.life*5)!==Math.floor(prev*5)){
+        for(let k=0;k<6;k++){
+          const a=k*Math.PI/3+s.life;
+          this.spawnSmokePuff(s.x+Math.cos(a)*1.6,s.y-.7+Math.random(),s.z+Math.sin(a)*1.6,0,.48,0,1.6,4.1,7.8,Math.min(.94,s.life),0xa8b2b3);
+        }
       }
     }
-
+    for(let i=this.fires.length-1;i>=0;i--){
+      const fire=this.fires[i],p=fire.source;
+      fire.life-=simDt;fire.tick-=simDt;
+      if(fire.life<=0){this.fires.splice(i,1);continue}
+      if(fire.tick<=0){fire.tick+=.35;this.splash(p)}
+      const a=fire.life*32,r=Math.random()*2.6,x=p.x+Math.cos(a)*r,z=p.z+Math.sin(a)*r;
+      this.spawnSpark(x,p.y,z,Math.sin(a),2+Math.random()*5,Math.cos(a),.6,1.25,0xff6317);
+      this.spawnSmokePuff(x,p.y+.12,z,0,2.2,0,.42,.7,1.4,.82,0xff9518);
+    }
     // Pooled explosion flash PointLight smooth decay
     if (this.explosionLightIntensity > 0) {
       this.explosionLightIntensity *= Math.exp(-simDt * 9.5);
@@ -5423,7 +5524,7 @@ export class VanguardFPSEngine {
     // Check interact hold (bound interact key or Gamepad Reload/Interact) within 4.4m of Site A
     const dist = Math.hypot(this.playerPos.x - bx, this.playerPos.z - bz);
     const interactKey = this.getKeybinds().interact;
-    const holdingDefuse = this.keys.has(interactKey) || this.gamepadInteractHeld;
+    const holdingDefuse = this.keys.has(interactKey) || this.gamepadInteractHeld || this.touchInput.interact;
     if (this.playerAlive && dist <= 4.4 && holdingDefuse) {
       rt.defuseHoldProgress = Math.min(1, rt.defuseHoldProgress + simDt * 0.36);
       this.modeState.bomb.actionProgress = rt.defuseHoldProgress;
@@ -5463,7 +5564,7 @@ export class VanguardFPSEngine {
       const nearSite = this.modeState.zones.find(
         (z) => Math.hypot(this.playerPos.x - z.x, this.playerPos.z - z.z) <= 3.8,
       );
-      const holdingInteract = this.keys.has(this.getKeybinds().interact) || this.gamepadInteractHeld;
+      const holdingInteract = this.keys.has(this.getKeybinds().interact) || this.gamepadInteractHeld || this.touchInput.interact;
       const speedMult = this.localLoadout.perk2 === 'hardline' ? 1.25 : 1.0;
 
       if (
@@ -5779,7 +5880,7 @@ export class VanguardFPSEngine {
       })),
     ];
 
-    let interactPrompt: string | null = null;
+    let interactPrompt: string | null = this.cachePrompt;
     if (
       this.campaignMission &&
       this.campaignRuntime &&
@@ -5890,6 +5991,9 @@ export class VanguardFPSEngine {
       damageIndicatorAlpha: this.damageIndicatorAlpha,
       announcement: this.announcement,
       interactPrompt,
+      remoteReady:this.projectiles.some(p=>p.kind==='c4'),
+      fieldOrder:this.caches.length?this.fieldOrders().find(t=>t.count<t.target):undefined,
+      supplyCases:this.caches.map(c=>({x:c.x,z:c.z,ready:c.readyAt<=this.matchElapsed})),
       xpFeed: [...this.xpFeed],
       levelUpToast: this.levelUpToast ? { ...this.levelUpToast } : null,
       medals: [...this.medals],

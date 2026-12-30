@@ -1,38 +1,42 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
-  Award,
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsRight,
+  ChevronDown,
   Crosshair,
-  Gamepad2,
-  Play,
-  Radio,
+  MapPin,
+  Pencil,
+  Plus,
   Settings,
   Shield,
-  Sparkles,
-  Target,
   Users,
+  Volume2,
+  VolumeX,
+  X,
+  Check,
+  Keyboard,
+  Swords,
 } from 'lucide-react';
-import { CAMPAIGN_MISSIONS, CAMPAIGN_OPERATION_TITLE } from '../data/campaign';
 import { MAP_BY_ID, MAP_REGISTRY } from '../data/maps';
-import { GAME_MODES, GAME_MODE_MAP, WEAPON_BY_ID, WEAPON_REGISTRY } from '../data/weapons';
-import { gamepadManager } from '../game/gamepad';
-import {
-  canEnterPrestige,
-  getPrestigeTier,
-  getRankTitle,
-  xpRequiredForLevel,
-} from '../game/progression';
-import {
+import { GAME_MODES, GAME_MODE_MAP, WEAPON_BY_ID } from '../data/weapons';
+import { CAMPAIGN_MISSIONS } from '../data/campaign';
+import { soundEngine } from '../game/audio';
+import { getRankTitle, xpRequiredForLevel } from '../game/progression';
+import type {
   CampaignSaveData,
   CareerProfile,
   ControllerLayout,
   GameModeId,
-  InputDeviceKind,
   LoadoutSlot,
 } from '../types/game';
-import { InputGlyph, PrestigeBadge } from './PrestigeEmblem';
-import { MapThumbnailSvg, VanguardEmblem } from './TitleEmblem';
+import { Insignia, MapThumbnailSvg } from './TitleEmblem';
+import './deployment.css';
 
 interface MainMenuProps {
+  muted: boolean;
+  onMute: () => void;
   callsign: string;
   onCallsignChange: (name: string) => void;
   selectedMapId: string;
@@ -62,7 +66,8 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   activeLoadout,
   profile,
   campaignProgress,
-  controllerLayout,
+  muted,
+  onMute,
   onQuickPlay,
   onOpenCampaign,
   onHostLobby,
@@ -71,359 +76,269 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   onOpenBarracks,
   onOpenSettings,
 }) => {
-  const [joinOpen, setJoinOpen] = useState(false);
-  const [roomInput, setRoomInput] = useState('');
-  const [joinError, setJoinError] = useState<string | null>(null);
-  const [activeDevice, setActiveDevice] = useState<InputDeviceKind>(() => {
-    const st = gamepadManager.getConnectionStatus();
-    return st.connected ? st.deviceKind : 'kbm';
-  });
-
-  useEffect(() => {
-    const syncConnected = () => {
-      const st = gamepadManager.getConnectionStatus();
-      if (st.connected) setActiveDevice(st.deviceKind);
-      else setActiveDevice('kbm');
-    };
-
-    const onKbm = () => setActiveDevice('kbm');
-
-    window.addEventListener('gamepadconnected', syncConnected);
-    window.addEventListener('gamepaddisconnected', syncConnected);
-    window.addEventListener('keydown', onKbm, { passive: true });
-    window.addEventListener('pointerdown', onKbm, { passive: true });
-
-    const pollId = window.setInterval(() => {
-      const gpState = gamepadManager.poll();
-      if (gpState.connected && gamepadManager.hasActiveInput(gpState)) {
-        setActiveDevice(gpState.deviceKind);
-      }
-    }, 180);
-
-    return () => {
-      window.removeEventListener('gamepadconnected', syncConnected);
-      window.removeEventListener('gamepaddisconnected', syncConnected);
-      window.removeEventListener('keydown', onKbm);
-      window.removeEventListener('pointerdown', onKbm);
-      window.clearInterval(pollId);
-    };
-  }, []);
-
+  const [panel, setPanel] = useState<'map' | 'mode' | 'join' | 'controls' | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
   const map = MAP_BY_ID[selectedMapId] ?? MAP_REGISTRY[0];
   const mode = GAME_MODE_MAP[selectedModeId];
-  const primaryWeapon = WEAPON_BY_ID[activeLoadout.primaryId];
-
-  const xpNeeded = xpRequiredForLevel(profile.level);
-  const xpPct = Math.max(0, Math.min(100, Math.round((profile.xp / Math.max(1, xpNeeded)) * 100)));
-  const prestigeReady = canEnterPrestige(profile);
-  const prestigeTier = getPrestigeTier(profile.prestige);
-  const rankTitle = getRankTitle(profile.level);
-
-  const completedMissions = CAMPAIGN_MISSIONS.filter(
-    (m) => campaignProgress.missions[m.id]?.completed,
-  ).length;
-  const totalStars = CAMPAIGN_MISSIONS.reduce(
-    (sum, m) => sum + (campaignProgress.missions[m.id]?.stars ?? 0),
-    0,
-  );
-
-  const handleJoinSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleaned = roomInput.trim().toUpperCase();
-    if (cleaned.length < 4) {
-      setJoinError('Enter a valid 5-character room code.');
-      return;
-    }
-    setJoinError(null);
-    onJoinRoom(cleaned);
-  };
-
+  const ix = MAP_REGISTRY.indexOf(map);
+  const cycle = (step: number) =>
+    onSelectMap(MAP_REGISTRY[(ix + step + MAP_REGISTRY.length) % MAP_REGISTRY.length].id);
+  useEffect(() => {
+    if (panel) dialog.current?.showModal();
+    else dialog.current?.close();
+  }, [panel]);
+  const completed = CAMPAIGN_MISSIONS.filter((m) => campaignProgress.missions[m.id]?.completed).length;
+  const [code, setCode] = useState('');
+  const xp = xpRequiredForLevel(profile.level);
+  const rank = getRankTitle(profile.level);
+  const number = (n: number) => String(n).padStart(2, '0');
   return (
-    <div className="fixed inset-0 z-20 flex flex-col justify-between p-4 sm:p-6 md:p-8 pointer-events-none select-none overflow-y-auto">
-      {/* Gritty left-edge tactical scrim over live 3D arena camera tour */}
-      <div
-        className="fixed inset-0 -z-10 pointer-events-none"
-        style={{
-          background:
-            'linear-gradient(96deg, rgba(11,13,14,0.95) 0%, rgba(11,13,14,0.78) 38%, rgba(11,13,14,0.2) 74%, rgba(11,13,14,0.48) 100%)',
-        }}
-      />
-
-      {/* Top Row: Emblem + Compact Operator Strip */}
-      <div className="flex flex-wrap items-start justify-between gap-3 pointer-events-auto shrink-0">
-        <VanguardEmblem />
-
-        <div className="tac-panel-subtle rounded-sm px-3 py-2 flex flex-wrap items-center gap-3 max-w-full">
-          <button
-            type="button"
-            onClick={onOpenBarracks}
-            aria-label="Open Barracks and Prestige"
-            className="group flex items-center gap-2.5 pr-3 border-r border-[rgba(214,205,184,0.14)] text-left cursor-pointer hover:bg-[#e8e4da]/[0.04] px-1.5 py-0.5 -my-0.5 rounded-sm transition-colors"
-          >
-            <PrestigeBadge prestige={profile.prestige} level={profile.level} size="md" />
-            <div className="min-w-[122px]">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-display text-sm font-bold uppercase tracking-wider text-[#e8e4da] group-hover:text-[#c98a2c] transition-colors">
-                  {prestigeTier ? `P${profile.prestige} · ${prestigeTier.name}` : rankTitle}
-                </span>
-                <span className="font-mono-num text-[11px] font-bold text-[#c98a2c]">
-                  LVL {profile.level}
-                </span>
-              </div>
-              <div className="mt-1 h-1 w-full bg-[#0b0d0e] border border-[rgba(214,205,184,0.12)] overflow-hidden">
-                <div
-                  className="h-full bg-[#c98a2c] transition-all duration-300"
-                  style={{ width: `${xpPct}%` }}
-                />
-              </div>
-              <div className="mt-0.5 flex items-center justify-between text-[10px] font-mono-num text-[#8e948f]">
-                <span>
-                  {profile.xp.toLocaleString()} / {xpNeeded.toLocaleString()} XP
-                </span>
-                {prestigeReady ? (
-                  <span className="text-[#c98a2c] font-bold flex items-center gap-0.5">
-                    <Sparkles className="w-2.5 h-2.5" />
-                    PRESTIGE
-                  </span>
-                ) : (
-                  <span className="group-hover:text-[#c8b58a]">Barracks →</span>
-                )}
-              </div>
-            </div>
+    <main
+      className="deploy"
+      onClickCapture={(e) => {
+        if ((e.target as Element).closest('button')?.closest('[data-tick]')) soundEngine.playUiClick();
+      }}
+    >
+      <div className="front-art" />
+      <div className="embers" aria-hidden>
+        {Array.from({ length: 26 }, (_, i) => (
+          <i
+            key={i}
+            style={{
+              left: ((i * 37) % 100) + '%',
+              animationDelay: -i * 1.43 + 's',
+              animationDuration: 6 + (i % 8) + 's',
+            }}
+          />
+        ))}
+      </div>
+      <header>
+        <Insignia />
+        <nav>
+          <button aria-current="page" onClick={() => setPanel('mode')}>
+            Play
           </button>
-
-          <div className="flex items-center gap-2">
-            <div className="flex flex-col gap-0.5">
-              <label
-                htmlFor="operator-callsign"
-                className="text-[9px] uppercase tracking-widest text-[#8e948f] font-semibold"
-              >
-                Callsign
-              </label>
-              <input
-                id="operator-callsign"
-                type="text"
-                value={callsign}
-                maxLength={16}
-                onChange={(e) => onCallsignChange(e.target.value)}
-                className="w-26 sm:w-32 bg-[#0b0d0e] border border-[rgba(214,205,184,0.18)] rounded-sm px-2 py-1 text-xs font-mono-num font-bold text-[#e8e4da] focus:outline-none focus:border-[#c98a2c]"
-                placeholder="OPERATOR"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              aria-label="Open Settings"
-              className="p-2 text-[#c8b58a] hover:text-[#e8e4da] bg-[#141716] hover:bg-[#1a1e1b] border border-[rgba(214,205,184,0.16)] rounded-sm transition-colors cursor-pointer"
-            >
-              <Settings className="w-4 h-4" />
+          <button
+            onClick={onOpenCampaign}
+            title={completed + ' of ' + CAMPAIGN_MISSIONS.length + ' missions complete'}
+          >
+            Campaign
+          </button>
+          <button onClick={onOpenArmory}>Armory</button>
+          <button onClick={onOpenBarracks}>Barracks</button>
+        </nav>
+        <div className="account">
+          <button
+            onClick={onOpenBarracks}
+            title={rank + ' · ' + profile.xp + ' / ' + xp + ' XP'}
+            className="level"
+          >
+            <Shield size={35} strokeWidth={1.4} />
+            <strong>{profile.level}</strong>
+          </button>
+          <label>
+            <input
+              aria-label="Callsign"
+              maxLength={16}
+              value={callsign}
+              onChange={(e) => onCallsignChange(e.target.value)}
+              placeholder="Operator"
+            />
+            <Pencil size={11} />
+            <progress max={xp} value={profile.xp} />
+          </label>
+          <button aria-label={muted ? 'Enable audio' : 'Mute audio'} onClick={onMute}>
+            {muted ? <VolumeX /> : <Volume2 />}
+          </button>
+          <button aria-label="Settings" onClick={onOpenSettings}>
+            <Settings />
+          </button>
+        </div>
+      </header>
+      <section className="stage">
+        <div className="start">
+          <div className="operation">
+            <i /> Operation Wildfront
+          </div>
+          <h1>
+            Vanguard
+            <br />
+            <span>Zero</span>
+          </h1>
+          <div className="queue">
+            <button className="selector" data-tick onClick={() => setPanel('mode')}>
+              <Swords />
+              <span>
+                <small>Game mode</small>
+                {mode.name}
+              </span>
+              <ChevronDown />
+            </button>
+            <button className="launch" onClick={onQuickPlay}>
+              <ChevronsRight strokeWidth={3} />
+              Quick play <kbd>Enter</kbd>
             </button>
           </div>
         </div>
-      </div>
-
-      {/* Main Command Column + Active Deployment Card */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 my-4 md:my-auto pointer-events-auto">
-        <div className="w-full max-w-[430px] flex flex-col gap-2.5">
-          {/* PROMINENT CAMPAIGN (10 MISSIONS) CTA */}
-          <button
-            type="button"
-            data-testid="menu-campaign-btn"
-            onClick={onOpenCampaign}
-            className="group w-full text-left px-4 py-3 bg-[#1a1e1b] hover:bg-[#222823] border border-[#c98a2c]/55 hover:border-[#c98a2c] rounded-sm transition-all cursor-pointer shadow-[0_12px_30px_-14px_rgba(0,0,0,0.85)]"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-2.5 font-display text-2xl font-bold tracking-wider uppercase text-[#e8e4da] group-hover:text-[#c98a2c] transition-colors">
-                <Target className="w-5 h-5 text-[#c98a2c] shrink-0" />
-                Campaign (10 Missions)
+        <aside data-tick>
+          <div className="location">
+            <small>
+              <MapPin size={15} />
+              Selected map
+            </small>
+            <span>
+              {number(ix + 1)} <b>/ {number(MAP_REGISTRY.length)}</b>
+            </span>
+          </div>
+          <div className="postcard" key={map.id} title={map.description}>
+            <button className="scene" onClick={() => setPanel('map')} aria-label="Browse maps">
+              <MapThumbnailSvg map={map} className="mapshot" />
+              <span>
+                <strong>{map.name}</strong>
+                <small>{map.location}</small>
               </span>
-              <span className="font-mono-num text-[11px] font-bold text-[#c8b58a] shrink-0">
-                {completedMissions}/{CAMPAIGN_MISSIONS.length}
-              </span>
+            </button>
+            <div className="arrows">
+              <button aria-label="Previous map" onClick={() => cycle(-1)}>
+                <ChevronLeft />
+              </button>
+              <button aria-label="Next map" onClick={() => cycle(1)}>
+                <ChevronRight />
+              </button>
             </div>
-            <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] font-mono-num text-[#8e948f]">
-              <span className="uppercase tracking-wider truncate">{CAMPAIGN_OPERATION_TITLE}</span>
-              <span className="shrink-0 text-[#c8b58a]">★ {totalStars}/30</span>
-            </div>
-          </button>
-
-          {/* Quick Play Playlist & Deploy */}
-          <div className="tac-panel-subtle rounded-sm p-3 flex flex-col gap-2">
-            <div className="flex items-center justify-between text-[10px] uppercase tracking-wider">
-              <span className="font-semibold text-[#c8b58a]">Quick Play</span>
-              <span className="text-[#8e948f] font-mono-num">Rank Progression Active</span>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <select
-                aria-label="Quick Play Mode"
-                value={selectedModeId}
-                onChange={(e) => onSelectMode(e.target.value as GameModeId)}
-                className="bg-[#0b0d0e] border border-[rgba(214,205,184,0.16)] rounded-sm px-2.5 py-1.5 text-xs font-semibold text-[#e8e4da] focus:outline-none focus:border-[#c98a2c] cursor-pointer"
-              >
-                {GAME_MODES.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label="Quick Play Map"
-                value={selectedMapId}
-                onChange={(e) => onSelectMap(e.target.value)}
-                className="bg-[#0b0d0e] border border-[rgba(214,205,184,0.16)] rounded-sm px-2.5 py-1.5 text-xs font-semibold text-[#e8e4da] focus:outline-none focus:border-[#c98a2c] cursor-pointer"
-              >
-                {MAP_REGISTRY.map((mp) => (
-                  <option key={mp.id} value={mp.id}>
-                    {mp.name} ({mp.size})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <button
-              type="button"
-              data-start="true"
-              onClick={onQuickPlay}
-              className="w-full flex items-center justify-between gap-2 px-4 py-3 bg-[#c98a2c] hover:bg-[#d89b3c] text-[#0b0d0e] font-display text-xl sm:text-2xl font-bold tracking-wider uppercase rounded-sm transition-colors cursor-pointer"
-            >
-              <span className="flex items-center gap-2 shrink-0 whitespace-nowrap">
-                <Play className="w-5 h-5 fill-current shrink-0" />
-                Quick Play
-              </span>
-              <span className="text-[11px] sm:text-xs font-sans font-bold tracking-normal opacity-90 truncate min-w-0">
-                {mode?.shortName} · {map?.name}
-              </span>
+          </div>
+        </aside>
+      </section>
+      <footer>
+        <button onClick={onHostLobby}>
+          <Plus />
+          Host lobby
+        </button>
+        <button data-tick onClick={() => setPanel('join')}>
+          <Users />
+          Join by code
+        </button>
+        <button className="kit" onClick={onOpenArmory}>
+          <Crosshair />
+          {WEAPON_BY_ID[activeLoadout.primaryId]?.name}
+        </button>
+        <button data-tick onClick={() => setPanel('controls')}>
+          <Keyboard />
+          Controls
+        </button>
+      </footer>
+      <dialog
+        ref={dialog}
+        onClose={() => setPanel(null)}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) setPanel(null);
+        }}
+        aria-label={panel ?? 'Options'}
+      >
+        <section className={'picker ' + panel} data-tick>
+          <div>
+            <h2>
+              {panel === 'map'
+                ? 'Select map'
+                : panel === 'mode'
+                  ? 'Game mode'
+                  : panel === 'join'
+                    ? 'Join lobby'
+                    : 'Field manual'}
+            </h2>
+            <button aria-label="Close" onClick={() => setPanel(null)}>
+              <X />
             </button>
           </div>
-
-          {/* Multiplayer: Host Live Party & Join by Code */}
-          <div className="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={onHostLobby}
-              className="tac-panel-subtle flex items-center justify-center gap-2 px-3.5 py-3 hover:border-[#c98a2c]/55 text-[#e8e4da] text-xs sm:text-sm font-semibold rounded-sm transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Radio className="w-4 h-4 text-[#c98a2c]" />
-              Host Party Lobby
-            </button>
-            <button
-              type="button"
-              onClick={() => setJoinOpen((v) => !v)}
-              className="tac-panel-subtle flex items-center justify-center gap-2 px-3.5 py-3 hover:border-[#c8b58a]/55 text-[#e8e4da] text-xs sm:text-sm font-semibold rounded-sm transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Users className="w-4 h-4 text-[#c8b58a]" />
-              Join by Code
-            </button>
-          </div>
-
-          {joinOpen && (
-            <form
-              onSubmit={handleJoinSubmit}
-              className="tac-panel rounded-sm p-3.5 flex flex-col gap-2"
-            >
-              <label htmlFor="join-room-code" className="text-xs text-[#c8b58a] font-medium">
-                Enter Friend&apos;s Room Code
-              </label>
-              <div className="flex gap-2">
-                <input
-                  id="join-room-code"
-                  type="text"
-                  value={roomInput}
-                  onChange={(e) => setRoomInput(e.target.value.toUpperCase())}
-                  placeholder="e.g. K7X9M"
-                  maxLength={8}
-                  className="flex-1 bg-[#0b0d0e] border border-[rgba(214,205,184,0.18)] rounded-sm px-3 py-1.5 text-sm font-mono-num tracking-widest text-[#e8e4da] uppercase focus:outline-none focus:border-[#c98a2c]"
-                />
+          {panel === 'map' && (
+            <article>
+              {MAP_REGISTRY.map((m) => (
                 <button
-                  type="submit"
-                  className="px-4 py-1.5 bg-[#5a6b4c] hover:bg-[#6c7f5c] text-[#e8e4da] text-xs font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer whitespace-nowrap"
+                  key={m.id}
+                  title={m.description}
+                  aria-pressed={m === map}
+                  onClick={() => {
+                    onSelectMap(m.id);
+                    setPanel(null);
+                  }}
                 >
-                  Connect
+                  <MapThumbnailSvg map={m} className="mapshot" />
+                  <span>
+                    {m.name}
+                    <small>
+                      {m.size} · {m.recommendedPlayers}
+                    </small>
+                  </span>
+                  {m === map && <Check />}
                 </button>
-              </div>
-              {joinError && <p className="text-xs text-[#d46255]">{joinError}</p>}
+              ))}
+            </article>
+          )}
+          {panel === 'mode' &&
+            GAME_MODES.map((m) => (
+              <button
+                key={m.id}
+                aria-pressed={mode === m}
+                onClick={() => {
+                  onSelectMode(m.id);
+                  setPanel(null);
+                }}
+              >
+                <span>
+                  {m.name}
+                  <p>{m.description}</p>
+                </span>
+                {mode === m ? <Check /> : <ChevronRight />}
+              </button>
+            ))}
+          {panel === 'join' && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                onJoinRoom(code);
+              }}
+            >
+              <p>Enter your host’s room code.</p>
+              <input
+                required
+                minLength={5}
+                maxLength={5}
+                aria-label="Room code"
+                placeholder="CODE"
+                value={code}
+                onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, ''))}
+              />
+              <button className="launch">
+                Join lobby <ArrowRight />
+              </button>
             </form>
           )}
-
-          {/* Armory & Barracks */}
-          <div className="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={onOpenArmory}
-              className="tac-panel-subtle flex items-center justify-center gap-2 px-3.5 py-3 hover:border-[#c98a2c]/55 text-[#e8e4da] text-xs sm:text-sm font-semibold rounded-sm transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Crosshair className="w-4 h-4 text-[#c98a2c]" />
-              Armory
-            </button>
-            <button
-              type="button"
-              onClick={onOpenBarracks}
-              className={`tac-panel-subtle flex items-center justify-center gap-2 px-3.5 py-3 text-xs sm:text-sm font-semibold rounded-sm transition-colors cursor-pointer whitespace-nowrap ${
-                prestigeReady
-                  ? 'border-[#c98a2c] text-[#e8e4da]'
-                  : 'text-[#e8e4da] hover:border-[#c98a2c]/55'
-              }`}
-            >
-              <Award className="w-4 h-4 text-[#c98a2c]" />
-              {prestigeReady ? 'Barracks · Prestige Ready' : 'Barracks'}
-            </button>
-          </div>
-        </div>
-
-        {/* Active Deployment Card (Bottom-Right) */}
-        <div className="hidden md:block w-full max-w-[290px] tac-panel-subtle rounded-sm overflow-hidden shrink-0">
-          {map && <MapThumbnailSvg map={map} className="w-full h-24 block" />}
-          <div className="p-3.5 flex flex-col gap-2">
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="font-display text-xl font-bold tracking-wide text-[#e8e4da] uppercase truncate">
-                {map?.name}
-              </span>
-              <span className="text-[11px] font-mono-num text-[#8e948f] shrink-0">
-                {map?.size} · {mode?.shortName}
-              </span>
-            </div>
-            <div className="flex items-center justify-between text-xs text-[#c8b58a] pt-2 border-t border-[rgba(214,205,184,0.12)] gap-2">
-              <span className="flex items-center gap-1.5 truncate">
-                <Shield className="w-3.5 h-3.5 text-[#c98a2c] shrink-0" />
-                <span className="truncate text-[#e8e4da]">{activeLoadout.name}</span>
-              </span>
-              <span className="font-mono-num text-[#c98a2c] shrink-0">{primaryWeapon?.name}</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Bottom Compact Control Reference */}
-      <div className="hidden sm:flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[rgba(214,205,184,0.12)] text-[11px] text-[#8e948f] pointer-events-none shrink-0">
-        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
-          {activeDevice !== 'kbm' && (
-            <span className="inline-flex items-center gap-1 text-[#c8b58a] font-mono-num text-[10px] font-bold uppercase">
-              <Gamepad2 className="w-3 h-3 text-[#c98a2c]" />
-              {activeDevice === 'playstation' ? 'PlayStation' : activeDevice === 'xbox' ? 'Xbox' : 'Gamepad'}
-            </span>
+          {panel === 'controls' && (
+            <>
+              <p>
+                Quick play starts a bot match. Host a lobby to change team sizes, score limits and match
+                rules, or invite friends.
+              </p>
+              <p>
+                Move with WASD. Left click to fire, right click to aim. Press 1 or 2 to swap weapons and Esc
+                to pause.
+              </p>
+              <p>
+                On Pinefall and Ember Shrine, approach a glowing supply case and hold Interact to collect a
+                field kit for the match.
+              </p>
+              <button
+                onClick={() => {
+                  setPanel(null);
+                  onOpenSettings();
+                }}
+              >
+                Settings &amp; bindings <ArrowRight />
+              </button>
+            </>
           )}
-          <ControlHint action="fire" label="Fire" device={activeDevice} layout={controllerLayout} />
-          <ControlHint action="ads" label="ADS" device={activeDevice} layout={controllerLayout} />
-          <ControlHint action="reload" label="Reload" device={activeDevice} layout={controllerLayout} />
-          <ControlHint action="crouch" label="Slide" device={activeDevice} layout={controllerLayout} />
-          <ControlHint action="swap" label="Swap" device={activeDevice} layout={controllerLayout} />
-          <ControlHint action="pause" label="Pause" device={activeDevice} layout={controllerLayout} />
-        </div>
-        <span className="font-mono-num text-[#8e948f] shrink-0">
-          10 Campaign Missions · {WEAPON_REGISTRY.length} Weapons · {MAP_REGISTRY.length} Maps
-        </span>
-      </div>
-    </div>
+        </section>
+      </dialog>
+    </main>
   );
 };
-
-const ControlHint: React.FC<{
-  action: Parameters<typeof InputGlyph>[0]['action'];
-  label: string;
-  device: InputDeviceKind;
-  layout: ControllerLayout;
-}> = ({ action, label, device, layout }) => (
-  <span className="inline-flex items-center gap-1.5 text-[#c8b58a]">
-    <InputGlyph action={action} device={device} layout={layout} />
-    <span className="text-[#8e948f]">{label}</span>
-  </span>
-);

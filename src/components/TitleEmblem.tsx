@@ -2,129 +2,23 @@ import React, { useEffect, useId, useState } from 'react';
 import { MapPreset } from '../types/game';
 import { hasMapCardAsset, onAssetManifestLoaded } from '../utils/assetManifest';
 
-/**
- * Gritty weathered-brass & gunmetal tactical crest for VANGUARD ZERO.
- * Uses per-instance SVG gradient IDs so multiple lockups never collide.
- */
-export const VanguardEmblem: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
-  const uid = useId().replace(/:/g, '');
-  const gradBrass = `vz-brass-${uid}`;
-  const gradMetal = `vz-metal-${uid}`;
-  const gradGlow = `vz-glow-${uid}`;
+export const Insignia = () => (
+  <svg className="sigil" aria-label="Vanguard Zero" viewBox="0 0 66 46" fill="currentColor">
+    <path d="M0 2h14l18 30-7 12zM21 2h13l6 10-7 11z" />
+    <path fill="#ff893c" d="M49 2h15L39 44H25z" />
+  </svg>
+);
 
-  if (compact) {
-    return (
-      <div className="flex items-center gap-2.5 select-none">
-        <svg viewBox="0 0 40 40" className="w-8 h-8 shrink-0" aria-hidden="true">
-          <defs>
-            <linearGradient id={gradBrass} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#dfd1b1" />
-              <stop offset="50%" stopColor="#c98a2c" />
-              <stop offset="100%" stopColor="#7a5219" />
-            </linearGradient>
-            <linearGradient id={gradMetal} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#202521" />
-              <stop offset="100%" stopColor="#0b0d0e" />
-            </linearGradient>
-          </defs>
-          <polygon
-            points="20,2 37,10.5 32,34 20,38.5 8,34 3,10.5"
-            fill={`url(#${gradMetal})`}
-            stroke={`url(#${gradBrass})`}
-            strokeWidth="1.6"
-            strokeLinejoin="miter"
-          />
-          <polygon
-            points="20,5.5 33,12 29,31.2 20,35 11,31.2 7,12"
-            fill="none"
-            stroke="rgba(214,205,184,0.2)"
-            strokeWidth="0.75"
-          />
-          <polygon points="20,9 30,15.2 20,32 10,15.2" fill={`url(#${gradBrass})`} />
-          <polygon points="20,13.8 24.4,16.8 20,25.2 15.6,16.8" fill="#0b0d0e" />
-          <line x1="6" y1="20" x2="10.5" y2="20" stroke="#c8b58a" strokeWidth="1.2" />
-          <line x1="29.5" y1="20" x2="34" y2="20" stroke="#c8b58a" strokeWidth="1.2" />
-        </svg>
-        <span className="font-display text-2xl font-bold tracking-[0.15em] text-[#e8e4da] uppercase whitespace-nowrap">
-          Vanguard <span className="text-[#c98a2c]">Zero</span>
-        </span>
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex items-center gap-3.5 select-none">
-      <svg
-        viewBox="0 0 72 72"
-        className="w-13 h-13 md:w-15 md:h-15 shrink-0 drop-shadow-[0_4px_14px_rgba(0,0,0,0.75)]"
-        aria-hidden="true"
-      >
-        <defs>
-          <linearGradient id={gradBrass} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#dfd1b1" />
-            <stop offset="48%" stopColor="#c98a2c" />
-            <stop offset="100%" stopColor="#754e16" />
-          </linearGradient>
-          <linearGradient id={gradMetal} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#232824" />
-            <stop offset="55%" stopColor="#141716" />
-            <stop offset="100%" stopColor="#0b0d0e" />
-          </linearGradient>
-          <radialGradient id={gradGlow} cx="50%" cy="35%" r="55%">
-            <stop offset="0%" stopColor="#c98a2c" stopOpacity="0.22" />
-            <stop offset="100%" stopColor="#c98a2c" stopOpacity="0" />
-          </radialGradient>
-        </defs>
-
-        <polygon
-          points="36,3 66,18.5 57.5,58 36,68.5 14.5,58 6,18.5"
-          fill={`url(#${gradMetal})`}
-          stroke={`url(#${gradBrass})`}
-          strokeWidth="2.1"
-        />
-        <polygon points="36,3 66,18.5 57.5,58 36,68.5 14.5,58 6,18.5" fill={`url(#${gradGlow})`} />
-
-        <polygon
-          points="36,9 59.5,21.5 52.5,53.5 36,62 19.5,53.5 12.5,21.5"
-          fill="none"
-          stroke="rgba(214,205,184,0.18)"
-          strokeWidth="1"
-        />
-
-        <polyline
-          points="16,20 26,15 36,19 46,15 56,20"
-          fill="none"
-          stroke="rgba(200,181,138,0.45)"
-          strokeWidth="1.1"
-        />
-
-        <polygon points="36,15.5 52,25.5 36,55 20,25.5" fill={`url(#${gradBrass})`} />
-        <polygon points="36,21.5 45,27 36,46.5 27,27" fill="#0b0d0e" />
-        <polygon points="36,26.5 40,29.5 36,38.5 32,29.5" fill={`url(#${gradBrass})`} opacity="0.92" />
-
-        <line x1="10" y1="36" x2="19.5" y2="36" stroke="#c8b58a" strokeWidth="1.4" />
-        <line x1="52.5" y1="36" x2="62" y2="36" stroke="#c8b58a" strokeWidth="1.4" />
-        <circle cx="19.5" cy="36" r="1.4" fill="#c8b58a" />
-        <circle cx="52.5" cy="36" r="1.4" fill="#c8b58a" />
-
-        <circle cx="36" cy="11.5" r="1.2" fill="#c8b58a" />
-        <circle cx="36" cy="59.5" r="1.2" fill="#c98a2c" />
-      </svg>
-
-      <div>
-        <h1 className="font-display text-4xl sm:text-5xl md:text-6xl font-bold tracking-[0.13em] leading-none text-[#e8e4da] uppercase drop-shadow-[0_2px_10px_rgba(0,0,0,0.75)]">
-          Vanguard <span className="text-[#c98a2c]">Zero</span>
-        </h1>
-        <div className="mt-1 flex items-center gap-2.5">
-          <span className="h-[1px] w-6 bg-[#c98a2c]/70" aria-hidden="true" />
-          <p className="text-[11px] sm:text-xs text-[#c8b58a] tracking-[0.18em] uppercase font-medium">
-            Black-Ops Tactical Combat
-          </p>
-        </div>
-      </div>
+export const VanguardEmblem: React.FC<{ compact?: boolean }> = ({ compact }) => (
+  <div className="flex items-center gap-3 select-none">
+    <div className={compact ? 'w-9' : 'w-14'}>
+      <Insignia />
     </div>
-  );
-};
+    <span className="font-display uppercase tracking-wide font-black text-2xl -skew-x-6 whitespace-nowrap">
+      Vanguard <span className="text-[#ff893c]">Zero</span>
+    </span>
+  </div>
+);
 
 export interface MapThumbnailProps {
   map: MapPreset;
@@ -135,10 +29,7 @@ export interface MapThumbnailProps {
  * Gritty military tactical map card preview.
  * Renders `/assets/maps/<id>.webp` if present in manifest.json, falling back to a military blueprint SVG.
  */
-export const MapThumbnailSvg: React.FC<MapThumbnailProps> = ({
-  map,
-  className = 'w-full h-24',
-}) => {
+export const MapThumbnailSvg: React.FC<MapThumbnailProps> = ({ map, className = 'w-full h-24' }) => {
   const uid = useId().replace(/:/g, '');
   const [manifestVersion, setManifestVersion] = useState(0);
   const [imgFailed, setImgFailed] = useState(false);
@@ -153,7 +44,10 @@ export const MapThumbnailSvg: React.FC<MapThumbnailProps> = ({
     });
   }, []);
 
-  const useWebpAsset = manifestVersion >= 0 && hasMapCardAsset(map.id) && !imgFailed;
+  const useWebpAsset =
+    manifestVersion >= 0 &&
+    (hasMapCardAsset(map.id) || map.id === 'pinefall' || map.id === 'ember_shrine') &&
+    !imgFailed;
 
   if (useWebpAsset) {
     return (
@@ -161,7 +55,7 @@ export const MapThumbnailSvg: React.FC<MapThumbnailProps> = ({
         <img
           src={`/assets/maps/${map.id}.webp`}
           alt={`${map.name} tactical preview`}
-          loading="lazy"
+          loading="eager"
           decoding="async"
           onError={() => setImgFailed(true)}
           className="w-full h-full object-cover saturate-[0.75] contrast-[1.06]"
@@ -216,10 +110,46 @@ export const MapThumbnailSvg: React.FC<MapThumbnailProps> = ({
     if (map.id === 'ironbox') {
       return (
         <g>
-          <rect x="58" y="23" width="24" height="36" fill="#7d2b22" stroke="#c8b58a" strokeOpacity="0.28" strokeWidth="0.9" />
-          <rect x="128" y="22" width="40" height="20" fill="#3a453f" stroke="#c8b58a" strokeOpacity="0.28" strokeWidth="0.9" />
-          <rect x="52" y="64" width="40" height="20" fill="#9a7230" stroke="#c8b58a" strokeOpacity="0.28" strokeWidth="0.9" />
-          <rect x="136" y="48" width="24" height="36" fill="#46553a" stroke="#c8b58a" strokeOpacity="0.28" strokeWidth="0.9" />
+          <rect
+            x="58"
+            y="23"
+            width="24"
+            height="36"
+            fill="#7d2b22"
+            stroke="#c8b58a"
+            strokeOpacity="0.28"
+            strokeWidth="0.9"
+          />
+          <rect
+            x="128"
+            y="22"
+            width="40"
+            height="20"
+            fill="#3a453f"
+            stroke="#c8b58a"
+            strokeOpacity="0.28"
+            strokeWidth="0.9"
+          />
+          <rect
+            x="52"
+            y="64"
+            width="40"
+            height="20"
+            fill="#9a7230"
+            stroke="#c8b58a"
+            strokeOpacity="0.28"
+            strokeWidth="0.9"
+          />
+          <rect
+            x="136"
+            y="48"
+            width="24"
+            height="36"
+            fill="#46553a"
+            stroke="#c8b58a"
+            strokeOpacity="0.28"
+            strokeWidth="0.9"
+          />
           <rect x="102" y="44" width="16" height="16" fill="#6b563c" stroke="#c98a2c" strokeWidth="1.1" />
         </g>
       );
@@ -227,20 +157,93 @@ export const MapThumbnailSvg: React.FC<MapThumbnailProps> = ({
     if (map.id === 'culdesac') {
       return (
         <g>
-          <rect x="30" y="34" width="32" height="36" fill="#343b36" stroke="#c8b58a" strokeOpacity="0.32" strokeWidth="0.9" />
-          <rect x="158" y="34" width="32" height="36" fill="#524535" stroke="#c8b58a" strokeOpacity="0.32" strokeWidth="0.9" />
-          <ellipse cx="110" cy="52" rx="28" ry="18" fill="none" stroke="rgba(201,138,44,0.48)" strokeWidth="1.1" strokeDasharray="3 2" />
-          <rect x="98" y="46" width="24" height="12" rx="1.5" fill="#9f6d24" fillOpacity="0.7" stroke="#c8b58a" strokeWidth="0.8" />
+          <rect
+            x="30"
+            y="34"
+            width="32"
+            height="36"
+            fill="#343b36"
+            stroke="#c8b58a"
+            strokeOpacity="0.32"
+            strokeWidth="0.9"
+          />
+          <rect
+            x="158"
+            y="34"
+            width="32"
+            height="36"
+            fill="#524535"
+            stroke="#c8b58a"
+            strokeOpacity="0.32"
+            strokeWidth="0.9"
+          />
+          <ellipse
+            cx="110"
+            cy="52"
+            rx="28"
+            ry="18"
+            fill="none"
+            stroke="rgba(201,138,44,0.48)"
+            strokeWidth="1.1"
+            strokeDasharray="3 2"
+          />
+          <rect
+            x="98"
+            y="46"
+            width="24"
+            height="12"
+            rx="1.5"
+            fill="#9f6d24"
+            fillOpacity="0.7"
+            stroke="#c8b58a"
+            strokeWidth="0.8"
+          />
         </g>
       );
     }
     if (map.id === 'bazaar') {
       return (
         <g>
-          <rect x="36" y="24" width="36" height="16" fill="#775d40" stroke="#c8b58a" strokeOpacity="0.3" strokeWidth="0.8" />
-          <rect x="148" y="24" width="36" height="16" fill="#775d40" stroke="#c8b58a" strokeOpacity="0.3" strokeWidth="0.8" />
-          <rect x="36" y="66" width="36" height="16" fill="#634b32" stroke="#c8b58a" strokeOpacity="0.3" strokeWidth="0.8" />
-          <rect x="148" y="66" width="36" height="16" fill="#634b32" stroke="#c8b58a" strokeOpacity="0.3" strokeWidth="0.8" />
+          <rect
+            x="36"
+            y="24"
+            width="36"
+            height="16"
+            fill="#775d40"
+            stroke="#c8b58a"
+            strokeOpacity="0.3"
+            strokeWidth="0.8"
+          />
+          <rect
+            x="148"
+            y="24"
+            width="36"
+            height="16"
+            fill="#775d40"
+            stroke="#c8b58a"
+            strokeOpacity="0.3"
+            strokeWidth="0.8"
+          />
+          <rect
+            x="36"
+            y="66"
+            width="36"
+            height="16"
+            fill="#634b32"
+            stroke="#c8b58a"
+            strokeOpacity="0.3"
+            strokeWidth="0.8"
+          />
+          <rect
+            x="148"
+            y="66"
+            width="36"
+            height="16"
+            fill="#634b32"
+            stroke="#c8b58a"
+            strokeOpacity="0.3"
+            strokeWidth="0.8"
+          />
           <circle cx="110" cy="52" r="13" fill="rgba(90,107,76,0.28)" stroke="#c98a2c" strokeWidth="1" />
         </g>
       );
@@ -261,17 +264,40 @@ export const MapThumbnailSvg: React.FC<MapThumbnailProps> = ({
               strokeWidth="0.85"
             />
           ))}
-          <line x1="20" y1="52" x2="200" y2="52" stroke="#c98a2c" strokeOpacity="0.45" strokeWidth="1.2" strokeDasharray="5 3" />
+          <line
+            x1="20"
+            y1="52"
+            x2="200"
+            y2="52"
+            stroke="#c98a2c"
+            strokeOpacity="0.45"
+            strokeWidth="1.2"
+            strokeDasharray="5 3"
+          />
         </g>
       );
     }
     if (map.id === 'neon_terminal') {
       return (
         <g>
-          <polygon points="56,30 164,30 176,52 164,74 56,74 44,52" fill="rgba(20,23,22,0.82)" stroke="#c8b58a" strokeOpacity="0.5" strokeWidth="1" />
+          <polygon
+            points="56,30 164,30 176,52 164,74 56,74 44,52"
+            fill="rgba(20,23,22,0.82)"
+            stroke="#c8b58a"
+            strokeOpacity="0.5"
+            strokeWidth="1"
+          />
           <line x1="20" y1="30" x2="56" y2="30" stroke="#5a6b4c" strokeWidth="2" strokeOpacity="0.7" />
           <line x1="164" y1="74" x2="200" y2="74" stroke="#c98a2c" strokeWidth="2" strokeOpacity="0.7" />
-          <rect x="96" y="42" width="28" height="20" fill="rgba(90,107,76,0.25)" stroke="#c8b58a" strokeWidth="0.9" />
+          <rect
+            x="96"
+            y="42"
+            width="28"
+            height="20"
+            fill="rgba(90,107,76,0.25)"
+            stroke="#c8b58a"
+            strokeWidth="0.9"
+          />
         </g>
       );
     }
@@ -341,18 +367,29 @@ export const MapThumbnailSvg: React.FC<MapThumbnailProps> = ({
 
         {renderPlanOverlay()}
 
-        <g fontFamily="JetBrains Mono, ui-monospace, monospace" fontSize="7.5" fontWeight="700" textAnchor="middle">
+        <g
+          fontFamily="JetBrains Mono, ui-monospace, monospace"
+          fontSize="7.5"
+          fontWeight="700"
+          textAnchor="middle"
+        >
           <circle cx="44" cy="52" r="9.5" fill="none" stroke="rgba(90,107,76,0.55)" strokeWidth="0.8" />
           <circle cx="44" cy="52" r="6.8" fill="#5a6b4c" fillOpacity="0.95" />
-          <text x="44" y="54.8" fill="#e8e4da">A</text>
+          <text x="44" y="54.8" fill="#e8e4da">
+            A
+          </text>
 
           <circle cx="110" cy="52" r="10.2" fill="none" stroke="rgba(201,138,44,0.55)" strokeWidth="0.85" />
           <circle cx="110" cy="52" r="7.2" fill="#c98a2c" fillOpacity="0.95" />
-          <text x="110" y="54.8" fill="#0b0d0e">B</text>
+          <text x="110" y="54.8" fill="#0b0d0e">
+            B
+          </text>
 
           <circle cx="176" cy="52" r="9.5" fill="none" stroke="rgba(184,58,45,0.55)" strokeWidth="0.8" />
           <circle cx="176" cy="52" r="6.8" fill="#b83a2d" fillOpacity="0.92" />
-          <text x="176" y="54.8" fill="#e8e4da">C</text>
+          <text x="176" y="54.8" fill="#e8e4da">
+            C
+          </text>
         </g>
 
         <g stroke="rgba(200,181,138,0.35)" strokeWidth="0.9" fill="none">

@@ -1,3 +1,4 @@
+import {fieldWeapons} from './fieldWeapons';
 import weaponsData from './weapons.json';
 import {
   BarrelId,
@@ -526,21 +527,21 @@ export const PERK3_OPTIONS: { id: Perk3Id; name: string; desc: string }[] = [
 ];
 
 export const LETHAL_OPTIONS: { id: LethalId; name: string; desc: string }[] = [
-  { id: 'frag', name: 'M67 Frag Grenade', desc: 'Cookable fragmentation grenade with lethal blast radius.' },
+  { id: 'frag', name: 'M67 Frag Grenade', desc: 'Bounces around cover with a 1.65 second fuse.' },
   { id: 'semtex', name: 'Sticky Charge', desc: 'Timed adhesive explosive with short fuse.' },
   { id: 'thermite', name: 'Thermite Flare', desc: 'High-heat incendiary impact charge.' },
-  { id: 'c4', name: 'Breach Satchel', desc: 'Heavy directional explosive pack.' },
+  { id: 'c4', name: 'Breach Satchel', desc: 'Sticks on impact. Press lethal again to detonate.' },
 ];
 
 export const TACTICAL_OPTIONS: { id: TacticalId; name: string; desc: string }[] = [
   { id: 'flashbang', name: 'M84 Flashbang', desc: 'Blinds nearby enemies with a blinding flash.' },
   { id: 'stun', name: 'Concussion Grenade', desc: 'Disorients and slows opposing operators.' },
   { id: 'smoke', name: 'Tactical Smoke', desc: 'Deploys a dense smoke screen to cross sightlines.' },
-  { id: 'stim', name: 'Combat Stim', desc: 'Instantly restores +55 HP and clears sprint fatigue.' },
+  { id: 'stim', name: 'Combat Stim', desc: 'Restores 55% health and clears concussion effects.' },
 ];
 
-// 40 curated, balance-simulated weapons across 8 classes (exported by scripts/weapon_balance_sim.py)
-export const WEAPON_REGISTRY: WeaponDef[] = weaponsData as WeaponDef[];
+// Imported models and procedural field builds share one armory.
+export const WEAPON_REGISTRY: WeaponDef[] = [...weaponsData as WeaponDef[], ...fieldWeapons];
 
 export const WEAPON_BY_ID: Record<string, WeaponDef> = Object.fromEntries(
   WEAPON_REGISTRY.map((w) => [w.id, w]),

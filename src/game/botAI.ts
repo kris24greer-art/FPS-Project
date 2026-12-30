@@ -1,3 +1,6 @@
+import {forestRoute} from './forestRoutes';
+import {isWildMap} from '../data/wildfront';
+import {smokeBlocks,type SmokeScreen} from './fieldGear';
 import { MapLayoutData } from '../data/maps';
 import { WEAPON_BY_ID } from '../data/weapons';
 import { BotDifficulty, GameModeId, TeamId, Vec3, WeaponDef } from '../types/game';
@@ -91,6 +94,7 @@ export interface BotEntity {
   shotsHit: number;
   score: number;
   // AI state
+  route?:{x:number;z:number}[];
   targetWaypoint: { x: number; z: number } | null;
   strafeDir: number;
   strafeTimer: number;
@@ -105,6 +109,7 @@ export interface BotEntity {
   walkPhase: number;
   hitFlashTimer: number;
   flashBlindTimer: number;
+  stunTimer?:number;
   isBoss?: 'hvt' | 'juggernaut';
   bossLabel?: string;
 }
@@ -236,6 +241,7 @@ export function stepBotAI(
   gracePeriodActive: boolean,
   difficulty: BotDifficulty = 'regular',
   jammedByCounterUav = false,
+  smoke:SmokeScreen[]=[],
 ): BotShotEvent | null {
   const diff = getBotDifficultyProfile(difficulty);
   if (!bot.alive) {
@@ -274,7 +280,7 @@ export function stepBotAI(
       const maxSight = (bot.archetype === 'overwatch' ? 48 : bot.archetype === 'anchor' ? 36 : 26) * jamSightMult;
       if (d < maxSight && d < bestDist) {
         const targetEye: Vec3 = { x: t.x, y: t.y + 1.35, z: t.z };
-        if (hasLineOfSight(botEye, targetEye, layout.colliders)) {
+        if (!smokeBlocks(botEye,targetEye,smoke)&&hasLineOfSight(botEye, targetEye, layout.colliders)) {
           bestDist = d;
           bestTarget = t;
         }
@@ -291,6 +297,7 @@ export function stepBotAI(
   let speedScale = 1.0;
 
   if (bestTarget) {
+    if(bot.route){bot.route=undefined;bot.targetWaypoint=null;}
     // Face target smoothly
     const dx = bestTarget.x - bot.x;
     const dz = bestTarget.z - bot.z;
@@ -336,8 +343,12 @@ export function stepBotAI(
     bot.aimWarmup = Math.min(0.42, bot.aimWarmup + dt * 0.6);
 
     // Pick objective or waypoint
-    if (!bot.targetWaypoint || Math.hypot(bot.targetWaypoint.x - bot.x, bot.targetWaypoint.z - bot.z) < 2.2) {
-      bot.targetWaypoint = pickBotDestination(bot, layout, modeId, modeState);
+    const navigate=isWildMap(layout.preset.id);
+    if (!bot.targetWaypoint || Math.hypot(bot.targetWaypoint.x - bot.x, bot.targetWaypoint.z - bot.z) < (navigate?.34:2.2)) {
+      if(navigate){
+        if(!bot.route?.length)bot.route=forestRoute(layout,bot,pickBotDestination(bot,layout,modeId,modeState));
+        bot.targetWaypoint=bot.route.shift()??null;
+      }else bot.targetWaypoint = pickBotDestination(bot, layout, modeId, modeState);
     }
 
     if (bot.targetWaypoint) {
@@ -354,6 +365,7 @@ export function stepBotAI(
   }
 
   // Normalize movement vector & apply collision resolution
+  if(bot.stunTimer){bot.stunTimer=Math.max(0,bot.stunTimer-dt);speedScale*=.24}
   const moveLen = Math.hypot(moveX, moveZ);
   if (moveLen > 0.01 && speedScale > 0) {
     bot.vx = (moveX / moveLen) * baseSpeed * speedScale;
@@ -379,11 +391,12 @@ export function stepBotAI(
   bot.walkPhase += movedDist * 2.4;
 
   // Stuck detection — pick a new waypoint if blocked
-  if (movedDist < 0.02 && !bestTarget) {
+  if (movedDist < dt*.55 && !bestTarget) {
     bot.stuckTimer += dt;
     if (bot.stuckTimer > 0.9) {
       bot.stuckTimer = 0;
-      bot.targetWaypoint = pickRandomWaypoint(layout);
+      bot.route=undefined;
+      bot.targetWaypoint = isWildMap(layout.preset.id)?null:pickRandomWaypoint(layout);
     }
   } else {
     bot.stuckTimer = 0;

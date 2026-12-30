@@ -1,3 +1,5 @@
+import {buildWilderness} from "./wilderness";
+import {isWildMap} from "../data/wildfront";
 import * as THREE from 'three';
 import {
   DEFAULT_OPERATOR_ID,
@@ -274,6 +276,7 @@ export function buildMap3D(
   dynamicLighting = true,
   fogParticles = true,
 ): BuiltMapScene {
+  if (isWildMap(layout.preset.id)) return buildWilderness(layout,maxAnisotropy,enableShadows);
   const group = new THREE.Group();
   const matBundle: MaterialBundle = createProceduralMaterials(maxAnisotropy);
   const geometries: THREE.BufferGeometry[] = [];

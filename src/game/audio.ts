@@ -516,11 +516,57 @@ export class TacticalAudioEngine {
   // ---------------------------------------------------------------------------
   // Combat SFX Bus (sfxBus)
   // ---------------------------------------------------------------------------
+  private landscape='';
+  private gustCooldown=0;
+
+  // Short envelopes use simulation time to schedule gusts, so pausing stops new sounds.
+  public stepForest(map:string,dt:number):void{
+    this.landscape=map==='pinefall'||map==='ember_shrine'?map:'';
+    if(!this.landscape)return;
+    this.gustCooldown-=dt;
+    if(this.gustCooldown>0)return;
+    this.gustCooldown=2+Math.random()*2;
+    this.playFieldEffect(this.landscape==='pinefall'?'wind':'leaves',0);
+  }
+
+  public playFieldEffect(kind:'smoke'|'flash'|'stun'|'thermite'|'wind'|'leaves',distance:number){
+    if(!this.hasAudibleBus('sfx'))return;
+    const ctx=this.ensureGraph();
+    if(!ctx||!this.noiseBuffer||!this.sfxBus)return;
+    const ambient=kind==='wind'||kind==='leaves';
+    const [hz,seconds,level]={
+      smoke:[2400,2.1,.23],flash:[4200,.52,.34],stun:[210,.83,.65],
+      thermite:[3500,4,.28],wind:[530,4.6,.087],leaves:[1680,3.5,.045]
+    }[kind];
+    const now=ctx.currentTime,stop=now+seconds;
+    const noise=ctx.createBufferSource();noise.buffer=this.noiseBuffer;noise.loop=true;
+    noise.playbackRate.value=.75+Math.random()*.45;
+    const eq=ctx.createBiquadFilter();eq.type='bandpass';
+    eq.frequency.setValueAtTime(hz,now);eq.frequency.exponentialRampToValueAtTime(hz*.32,stop);
+    eq.Q.value=kind==='flash'?5:.68;
+    const env=ctx.createGain(),pan=ctx.createStereoPanner();
+    pan.pan.value=ambient?Math.random()-.5:0;
+    env.gain.setValueAtTime(0,now);
+    env.gain.linearRampToValueAtTime(level/(1+distance*.12),now+(ambient?seconds*.4:.012));
+    env.gain.exponentialRampToValueAtTime(.0001,stop);
+    noise.connect(eq).connect(env).connect(pan).connect(this.sfxBus);
+    noise.start(now);noise.stop(stop);
+    if(kind==='stun'||kind==='flash')this.playExplosion(distance+5);
+    if(kind==='thermite'){
+      for(let i=0;i<25;i++){
+        const click=ctx.createBufferSource();
+        click.buffer=this.noiseBuffer;
+        click.connect(env);click.start(now+i*.15+Math.random()*.12,Math.random(),.014);
+      }
+    }
+  }
+
   public playGunshot(
     weaponClass: WeaponClass,
     suppressed = false,
     distance = 0,
     weaponId?: string,
+    pan=0,
   ): void {
     if (!this.hasAudibleBus('sfx')) return;
     const ctx = this.ensureGraph();
@@ -625,7 +671,7 @@ export class TacticalAudioEngine {
       base.bodyHz = 78;
       base.drive = 3.3;
       base.actionDelay = 0.34;
-    } else if (weaponId === 'sg_aa12') {
+    } else if (weaponId === 'sg_aa12'||weaponId==='sg_hail') {
       base.actionDelay = undefined;
       base.bodyHz = 96;
     } else if (weaponId === 'hg_deagle' || weaponId === 'hg_revolver') {
@@ -644,7 +690,17 @@ export class TacticalAudioEngine {
     airFilter.type = 'lowpass';
     airFilter.frequency.setValueAtTime(airLowpassHz, now);
     airFilter.Q.value = 0.6;
-    airFilter.connect(this.sfxBus);
+    const stereo=ctx.createStereoPanner();
+    stereo.pan.value=Math.max(-1,Math.min(1,pan));
+    airFilter.connect(stereo).connect(this.sfxBus);
+    if(this.landscape&&!suppressed&&distance<18){
+      // A shorter first reflection in the courtyard, longer across the open lake.
+      const echo=ctx.createDelay(.4);
+      echo.delayTime.value=this.landscape==='pinefall'?.192:.087;
+      const tail=ctx.createBiquadFilter();tail.frequency.value=1300;
+      const gain=ctx.createGain();gain.gain.value=.135;
+      airFilter.connect(echo).connect(tail).connect(gain).connect(this.sfxBus);
+    }
 
     const shaper = ctx.createWaveShaper();
     const drive = suppressed ? Math.max(1.1, base.drive * 0.45) : base.drive;

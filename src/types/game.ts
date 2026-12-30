@@ -389,6 +389,7 @@ export interface MatchMvpSummary {
 }
 
 export interface TouchControlState {
+  interact?:boolean;
   moveX: number; // -1..1 (right positive)
   moveY: number; // -1..1 (forward positive)
   sprint: boolean;
@@ -632,7 +633,7 @@ export interface CampaignMissionProgress {
 }
 
 export interface CampaignSaveData {
-  unlockedMissionIndex: number; // 0..9 (highest sequentially unlocked index)
+  unlockedMissionIndex: number; // 0..11 (highest sequentially unlocked index)
   unlockAllMissions: boolean;
   missions: Record<string, CampaignMissionProgress>;
 }
@@ -664,6 +665,9 @@ export interface CampaignHudState {
 }
 
 export interface HudSnapshot {
+  remoteReady?:boolean;
+  fieldOrder?:{label:string;count:number;target:number;xp:number};
+  supplyCases?:{x:number;z:number;ready:boolean}[];
   health: number;
   maxHealth: number;
   alive: boolean;

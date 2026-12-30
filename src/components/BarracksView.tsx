@@ -118,10 +118,10 @@ export const BarracksView: React.FC<BarracksViewProps> = ({
   };
 
   const statCards: { label: string; value: string; sub?: string; accent?: string }[] = [
-    { label: 'Total Kills', value: profile.stats.kills.toLocaleString(), accent: 'text-[#c98a2c]' },
+    { label: 'Total Kills', value: profile.stats.kills.toLocaleString(), accent: 'text-[#ff893c]' },
     { label: 'Total Deaths', value: profile.stats.deaths.toLocaleString() },
-    { label: 'K/D Ratio', value: derived.kd, accent: 'text-[#c8b58a]' },
-    { label: 'Wins', value: profile.stats.wins.toLocaleString(), accent: 'text-[#8ca478]' },
+    { label: 'K/D Ratio', value: derived.kd, accent: 'text-[#d8e2e6]' },
+    { label: 'Wins', value: profile.stats.wins.toLocaleString(), accent: 'text-[#70ceb8]' },
     { label: 'Losses', value: profile.stats.losses.toLocaleString() },
     { label: 'Win %', value: derived.winRate, sub: `${profile.stats.matchesPlayed} matches` },
     {
@@ -138,7 +138,7 @@ export const BarracksView: React.FC<BarracksViewProps> = ({
       label: 'Favorite Weapon',
       value: favoriteWeapon ? favoriteWeapon.name : '—',
       sub: favoriteWeapon ? `${favoriteWeaponKills.toLocaleString()} eliminations` : 'No kills recorded yet',
-      accent: 'text-[#c98a2c]',
+      accent: 'text-[#ff893c]',
     },
     { label: 'Time Played', value: derived.formattedTime, sub: `${profile.stats.assists} assists` },
     {
@@ -151,23 +151,23 @@ export const BarracksView: React.FC<BarracksViewProps> = ({
   ];
 
   return (
-    <div className="fixed inset-0 z-30 flex flex-col bg-[#0b0d0e]/98 text-[#e8e4da] overflow-hidden">
+    <div className="fixed inset-0 z-30 flex flex-col bg-[#081115]/98 text-[#e8e4da] overflow-hidden">
       {/* Top Bar */}
-      <div className="flex items-center justify-between gap-4 px-5 py-2.5 border-b border-[rgba(214,205,184,0.14)] bg-[#141716] shrink-0">
+      <div className="flex items-center justify-between gap-4 px-5 py-2.5 border-b border-[rgba(214,205,184,0.14)] bg-[#101c22] shrink-0">
         <div className="flex items-center gap-3.5">
           <button
             type="button"
             onClick={onBack}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#e8e4da] bg-[#1a1e1b] hover:bg-[#242a25] border border-[rgba(214,205,184,0.16)] rounded-sm transition-colors cursor-pointer whitespace-nowrap"
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#e8e4da] bg-[#192c33] hover:bg-[#242a25] border border-[rgba(214,205,184,0.16)] rounded-sm transition-colors cursor-pointer whitespace-nowrap"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             Back
           </button>
           <VanguardEmblem compact />
         </div>
-        <div className="flex items-center gap-3 text-xs font-mono-num text-[#8e948f]">
+        <div className="flex items-center gap-3 text-xs font-mono-num text-[#a3b3ba]">
           <span className="hidden sm:inline uppercase tracking-wider">Service Record &amp; Prestige</span>
-          <span className="text-[#c98a2c] font-semibold">
+          <span className="text-[#ff893c] font-semibold">
             {profile.totalXp.toLocaleString()} TOTAL XP
           </span>
         </div>
@@ -181,17 +181,17 @@ export const BarracksView: React.FC<BarracksViewProps> = ({
             {/* Career Rank & XP */}
             <div className="lg:col-span-7 tac-panel-subtle rounded-sm p-5 flex flex-col justify-between gap-5">
               <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-                <div className="p-2.5 rounded-sm bg-[#0b0d0e] border border-[rgba(214,205,184,0.14)] self-start">
+                <div className="p-2.5 rounded-sm bg-[#081115] border border-[rgba(214,205,184,0.14)] self-start">
                   <PrestigeBadge prestige={profile.prestige} level={profile.level} size="xl" />
                 </div>
 
                 <div className="flex-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[11px] font-mono-num uppercase tracking-[0.16em] text-[#c98a2c]">
+                    <span className="text-[11px] font-mono-num uppercase tracking-[0.16em] text-[#ff893c]">
                       {currentTier ? `Prestige ${currentTier.tier} · ${currentTier.name}` : 'Active Duty Progression'}
                     </span>
                     {prestigeReady && (
-                      <span className="text-[10px] font-mono-num font-bold uppercase text-[#c8b58a]">
+                      <span className="text-[10px] font-mono-num font-bold uppercase text-[#d8e2e6]">
                         · Prestige Ready
                       </span>
                     )}
@@ -199,16 +199,16 @@ export const BarracksView: React.FC<BarracksViewProps> = ({
                   <h2 className="font-display text-3xl md:text-4xl font-bold tracking-[0.08em] uppercase text-[#e8e4da] leading-tight mt-0.5 truncate">
                     {callsign || 'OPERATOR'}
                   </h2>
-                  <p className="text-xs text-[#c8b58a] mt-1 flex flex-wrap items-center gap-2">
+                  <p className="text-xs text-[#d8e2e6] mt-1 flex flex-wrap items-center gap-2">
                     <span className="font-semibold text-[#e8e4da]">{rankTitle}</span>
-                    <span className="text-[#8e948f]">·</span>
-                    <span className="font-mono-num text-[#c98a2c]">
+                    <span className="text-[#a3b3ba]">·</span>
+                    <span className="font-mono-num text-[#ff893c]">
                       Level {profile.level} / {MAX_LEVEL}
                     </span>
                     {currentTier && (
                       <>
-                        <span className="text-[#8e948f]">·</span>
-                        <span className="text-[#8e948f]">{currentTier.subtitle}</span>
+                        <span className="text-[#a3b3ba]">·</span>
+                        <span className="text-[#a3b3ba]">{currentTier.subtitle}</span>
                       </>
                     )}
                   </p>
@@ -217,18 +217,18 @@ export const BarracksView: React.FC<BarracksViewProps> = ({
 
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between text-xs font-mono-num">
-                  <span className="text-[#c8b58a] font-medium">
+                  <span className="text-[#d8e2e6] font-medium">
                     {profile.level >= MAX_LEVEL
                       ? 'Prestige Cap Progress (LVL 55)'
                       : `Progress to Level ${profile.level + 1}`}
                   </span>
-                  <span className="text-[#c98a2c] font-semibold">
+                  <span className="text-[#ff893c] font-semibold">
                     {profile.xp.toLocaleString()} / {xpNeeded.toLocaleString()} XP ({Math.round(xpPct)}%)
                   </span>
                 </div>
-                <div className="h-2.5 w-full bg-[#0b0d0e] border border-[rgba(214,205,184,0.14)] overflow-hidden">
+                <div className="h-2.5 w-full bg-[#081115] border border-[rgba(214,205,184,0.14)] overflow-hidden">
                   <div
-                    className="h-full bg-[#c98a2c] transition-all duration-300"
+                    className="h-full bg-[#ff893c] transition-all duration-300"
                     style={{ width: `${Math.max(2, xpPct)}%` }}
                   />
                 </div>
@@ -239,7 +239,7 @@ export const BarracksView: React.FC<BarracksViewProps> = ({
                   <div className="text-xs font-semibold text-[#e8e4da]">
                     Show Prestige Insignia in Lobby, Scoreboard &amp; Kill Feed
                   </div>
-                  <div className="text-[11px] text-[#8e948f]">
+                  <div className="text-[11px] text-[#a3b3ba]">
                     Display your Rank &amp; Prestige emblem beside your callsign across menus and matches.
                   </div>
                 </div>
@@ -250,8 +250,8 @@ export const BarracksView: React.FC<BarracksViewProps> = ({
                   onClick={() => onToggleShowPrestige(!profile.showPrestigeBadge)}
                   className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
                     profile.showPrestigeBadge
-                      ? 'bg-[#c98a2c] border-[#c8b58a]'
-                      : 'bg-[#0b0d0e] border-[rgba(214,205,184,0.2)]'
+                      ? 'bg-[#ff893c] border-[#d8e2e6]'
+                      : 'bg-[#081115] border-[rgba(214,205,184,0.2)]'
                   }`}
                 >
                   <span className="sr-only">Toggle Show Prestige Icon</span>
@@ -267,12 +267,12 @@ export const BarracksView: React.FC<BarracksViewProps> = ({
             {/* Enter Prestige Action Card */}
             <div
               className={`lg:col-span-5 tac-panel-subtle rounded-sm p-5 flex flex-col justify-between gap-4 ${
-                prestigeReady ? 'border-[#c98a2c]' : ''
+                prestigeReady ? 'border-[#ff893c]' : ''
               }`}
             >
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <span className="text-[10px] font-mono-num uppercase tracking-[0.16em] text-[#c98a2c] flex items-center gap-1.5">
+                  <span className="text-[10px] font-mono-num uppercase tracking-[0.16em] text-[#ff893c] flex items-center gap-1.5">
                     <Award className="w-3.5 h-3.5" />
                     {isMaxPrestige ? 'Maximum Prestige Reached' : 'Prestige Command'}
                   </span>
@@ -281,7 +281,7 @@ export const BarracksView: React.FC<BarracksViewProps> = ({
                       ? 'Prestige Master'
                       : `Next: Prestige ${nextTier?.tier ?? 1} · ${nextTier?.name ?? ''}`}
                   </h3>
-                  <p className="text-xs text-[#8e948f] mt-1">
+                  <p className="text-xs text-[#a3b3ba] mt-1">
                     {isMaxPrestige
                       ? 'You have unlocked every Prestige emblem in Vanguard Zero.'
                       : 'Reach Level 55 max XP to ascend while keeping camos, settings, and career records.'}
@@ -289,11 +289,11 @@ export const BarracksView: React.FC<BarracksViewProps> = ({
                 </div>
 
                 {nextTier ? (
-                  <div className="p-2 rounded-sm bg-[#0b0d0e] border border-[rgba(214,205,184,0.14)] shrink-0">
+                  <div className="p-2 rounded-sm bg-[#081115] border border-[rgba(214,205,184,0.14)] shrink-0">
                     <PrestigeBadge prestige={nextTier.tier} level={1} size="lg" />
                   </div>
                 ) : (
-                  <div className="p-2 rounded-sm bg-[#0b0d0e] border border-[#c98a2c]/50 shrink-0">
+                  <div className="p-2 rounded-sm bg-[#081115] border border-[#ff893c]/50 shrink-0">
                     <PrestigeBadge prestige={MAX_PRESTIGE} level={profile.level} size="lg" />
                   </div>
                 )}
@@ -301,7 +301,7 @@ export const BarracksView: React.FC<BarracksViewProps> = ({
 
               <div className="flex flex-col gap-2">
                 {isMaxPrestige ? (
-                  <div className="flex items-center justify-center gap-2 px-4 py-3 rounded-sm bg-[#c98a2c]/15 border border-[#c98a2c]/50 text-xs font-mono-num font-bold uppercase tracking-wider text-[#c98a2c]">
+                  <div className="flex items-center justify-center gap-2 px-4 py-3 rounded-sm bg-[#ff893c]/15 border border-[#ff893c]/50 text-xs font-mono-num font-bold uppercase tracking-wider text-[#ff893c]">
                     <Trophy className="w-4 h-4" />
                     Prestige 10 Master Achieved
                   </div>
@@ -313,8 +313,8 @@ export const BarracksView: React.FC<BarracksViewProps> = ({
                       onClick={() => setConfirmOpen(true)}
                       className={`w-full flex items-center justify-center gap-2 px-4 py-3 rounded-sm font-display text-lg font-bold tracking-[0.12em] uppercase transition-all ${
                         prestigeReady
-                          ? 'bg-[#c98a2c] hover:bg-[#d89b3c] text-[#0b0d0e] cursor-pointer'
-                          : 'bg-[#141716] border border-[rgba(214,205,184,0.14)] text-[#8e948f] cursor-not-allowed'
+                          ? 'bg-[#ff893c] hover:bg-[#d89b3c] text-[#081115] cursor-pointer'
+                          : 'bg-[#101c22] border border-[rgba(214,205,184,0.14)] text-[#a3b3ba] cursor-not-allowed'
                       }`}
                     >
                       {prestigeReady ? (
@@ -330,7 +330,7 @@ export const BarracksView: React.FC<BarracksViewProps> = ({
                       )}
                     </button>
                     {!prestigeReady && (
-                      <p className="text-[11px] font-mono-num text-center text-[#8e948f]">
+                      <p className="text-[11px] font-mono-num text-center text-[#a3b3ba]">
                         {profile.level < MAX_LEVEL
                           ? `${MAX_LEVEL - profile.level} levels remaining before Prestige ${profile.prestige + 1}`
                           : `${Math.max(0, xpNeeded - profile.xp).toLocaleString()} XP needed to cap Level 55`}
@@ -346,13 +346,13 @@ export const BarracksView: React.FC<BarracksViewProps> = ({
           <section className="tac-panel-subtle rounded-sm p-5">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <div className="flex items-center gap-2">
-                <Shield className="w-4 h-4 text-[#c98a2c]" />
+                <Shield className="w-4 h-4 text-[#ff893c]" />
                 <h3 className="font-display text-xl font-bold uppercase tracking-wider text-[#e8e4da]">
                   10-Tier Prestige Emblem Gallery
                 </h3>
               </div>
-              <span className="text-xs font-mono-num text-[#8e948f]">
-                Unlocked: <span className="text-[#c98a2c] font-semibold">{profile.prestige}</span> / {MAX_PRESTIGE}
+              <span className="text-xs font-mono-num text-[#a3b3ba]">
+                Unlocked: <span className="text-[#ff893c] font-semibold">{profile.prestige}</span> / {MAX_PRESTIGE}
               </span>
             </div>
 
@@ -365,24 +365,24 @@ export const BarracksView: React.FC<BarracksViewProps> = ({
                     key={tier.tier}
                     className={`relative rounded-sm border p-3.5 flex flex-col items-center text-center gap-2 transition-colors ${
                       isCurrent
-                        ? 'bg-[#1a1e1b] border-[#c98a2c]'
+                        ? 'bg-[#192c33] border-[#ff893c]'
                         : isUnlocked
-                        ? 'bg-[#141716] border-[#5a6b4c]/60'
-                        : 'bg-[#0b0d0e] border-[rgba(214,205,184,0.1)]'
+                        ? 'bg-[#101c22] border-[#5a6b4c]/60'
+                        : 'bg-[#081115] border-[rgba(214,205,184,0.1)]'
                     }`}
                   >
                     <div className="w-full flex items-center justify-between text-[10px] font-mono-num">
-                      <span className={isUnlocked ? 'text-[#c8b58a] font-semibold' : 'text-[#8e948f]/60'}>
+                      <span className={isUnlocked ? 'text-[#d8e2e6] font-semibold' : 'text-[#a3b3ba]/60'}>
                         P{tier.tier}
                       </span>
                       {isCurrent ? (
-                        <span className="text-[9px] font-bold uppercase text-[#c98a2c]">
+                        <span className="text-[9px] font-bold uppercase text-[#ff893c]">
                           Active
                         </span>
                       ) : isUnlocked ? (
-                        <Check className="w-3.5 h-3.5 text-[#8ca478]" />
+                        <Check className="w-3.5 h-3.5 text-[#70ceb8]" />
                       ) : (
-                        <Lock className="w-3 h-3 text-[#8e948f]/50" />
+                        <Lock className="w-3 h-3 text-[#a3b3ba]/50" />
                       )}
                     </div>
 
@@ -391,13 +391,13 @@ export const BarracksView: React.FC<BarracksViewProps> = ({
                     <div>
                       <div
                         className={`text-xs font-bold leading-tight ${
-                          isUnlocked ? 'text-[#e8e4da]' : 'text-[#8e948f]'
+                          isUnlocked ? 'text-[#e8e4da]' : 'text-[#a3b3ba]'
                         }`}
                         style={isUnlocked ? { color: tier.accentColor } : undefined}
                       >
                         {tier.name}
                       </div>
-                      <div className="text-[10px] text-[#8e948f] mt-0.5">{tier.subtitle}</div>
+                      <div className="text-[10px] text-[#a3b3ba] mt-0.5">{tier.subtitle}</div>
                     </div>
                   </div>
                 );
@@ -409,14 +409,14 @@ export const BarracksView: React.FC<BarracksViewProps> = ({
           <section className="tac-panel-subtle rounded-sm p-5">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <div className="flex items-center gap-2">
-                <Target className="w-4 h-4 text-[#c8b58a]" />
+                <Target className="w-4 h-4 text-[#d8e2e6]" />
                 <h3 className="font-display text-xl font-bold uppercase tracking-wider text-[#e8e4da]">
                   Career Service Record
                 </h3>
               </div>
-              <div className="flex items-center gap-4 text-[11px] font-mono-num text-[#8e948f]">
+              <div className="flex items-center gap-4 text-[11px] font-mono-num text-[#a3b3ba]">
                 <span className="flex items-center gap-1">
-                  <Crosshair className="w-3.5 h-3.5 text-[#c98a2c]" />
+                  <Crosshair className="w-3.5 h-3.5 text-[#ff893c]" />
                   K/D {derived.kd}
                 </span>
                 <span className="flex items-center gap-1">
@@ -424,7 +424,7 @@ export const BarracksView: React.FC<BarracksViewProps> = ({
                   {profile.stats.multiKills} Multi-Kills
                 </span>
                 <span className="flex items-center gap-1">
-                  <Clock className="w-3.5 h-3.5 text-[#c8b58a]" />
+                  <Clock className="w-3.5 h-3.5 text-[#d8e2e6]" />
                   {derived.formattedTime}
                 </span>
               </div>
@@ -434,9 +434,9 @@ export const BarracksView: React.FC<BarracksViewProps> = ({
               {statCards.map((stat) => (
                 <div
                   key={stat.label}
-                  className="bg-[#0b0d0e] border border-[rgba(214,205,184,0.12)] rounded-sm px-3.5 py-3 flex flex-col justify-between gap-1"
+                  className="bg-[#081115] border border-[rgba(214,205,184,0.12)] rounded-sm px-3.5 py-3 flex flex-col justify-between gap-1"
                 >
-                  <span className="text-[10px] font-mono-num uppercase tracking-wider text-[#8e948f]">
+                  <span className="text-[10px] font-mono-num uppercase tracking-wider text-[#a3b3ba]">
                     {stat.label}
                   </span>
                   <span
@@ -446,7 +446,7 @@ export const BarracksView: React.FC<BarracksViewProps> = ({
                   >
                     {stat.value}
                   </span>
-                  {stat.sub && <span className="text-[10px] text-[#8e948f] truncate">{stat.sub}</span>}
+                  {stat.sub && <span className="text-[10px] text-[#a3b3ba] truncate">{stat.sub}</span>}
                 </div>
               ))}
             </div>
@@ -459,12 +459,12 @@ export const BarracksView: React.FC<BarracksViewProps> = ({
         ref={confirmDialogRef}
         aria-labelledby={confirmTitleId}
         {...({ closedby: 'any' } as Record<string, string>)}
-        className="m-auto w-[min(94vw,520px)] bg-[#141716] text-[#e8e4da] border border-[#c98a2c]/60 rounded-sm p-0 shadow-2xl open:flex open:flex-col overflow-hidden"
+        className="m-auto w-[min(94vw,520px)] bg-[#101c22] text-[#e8e4da] border border-[#ff893c]/60 rounded-sm p-0 shadow-2xl open:flex open:flex-col overflow-hidden"
       >
-        <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-[rgba(214,205,184,0.14)] bg-[#0b0d0e]">
+        <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-[rgba(214,205,184,0.14)] bg-[#081115]">
           <h1
             id={confirmTitleId}
-            className="font-display text-2xl font-bold uppercase tracking-wider text-[#c98a2c] leading-none"
+            className="font-display text-2xl font-bold uppercase tracking-wider text-[#ff893c] leading-none"
           >
             Confirm Prestige {profile.prestige + 1}
           </h1>
@@ -472,22 +472,22 @@ export const BarracksView: React.FC<BarracksViewProps> = ({
             type="button"
             onClick={() => confirmDialogRef.current?.close()}
             aria-label="Close Prestige confirmation"
-            className="p-1.5 rounded-sm text-[#8e948f] hover:text-[#e8e4da] hover:bg-[#1a1e1b] transition-colors cursor-pointer"
+            className="p-1.5 rounded-sm text-[#a3b3ba] hover:text-[#e8e4da] hover:bg-[#192c33] transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <div className="p-5 flex flex-col gap-4">
-          <div className="flex items-center justify-center gap-6 py-3 px-4 rounded-sm bg-[#0b0d0e] border border-[rgba(214,205,184,0.12)]">
+          <div className="flex items-center justify-center gap-6 py-3 px-4 rounded-sm bg-[#081115] border border-[rgba(214,205,184,0.12)]">
             <div className="flex flex-col items-center gap-1.5">
               <PrestigeBadge prestige={profile.prestige} level={profile.level} size="lg" />
-              <span className="text-[10px] font-mono-num uppercase text-[#8e948f]">
+              <span className="text-[10px] font-mono-num uppercase text-[#a3b3ba]">
                 {profile.prestige > 0 ? `Prestige ${profile.prestige}` : `Level ${profile.level}`}
               </span>
             </div>
 
-            <span className="font-display text-2xl font-bold text-[#c98a2c]">→</span>
+            <span className="font-display text-2xl font-bold text-[#ff893c]">→</span>
 
             {nextTier && (
               <div className="flex flex-col items-center gap-1.5">
@@ -502,11 +502,11 @@ export const BarracksView: React.FC<BarracksViewProps> = ({
             )}
           </div>
 
-          <div className="rounded-sm bg-[#1a1e1b] border border-[#c98a2c]/40 px-4 py-3 text-xs text-[#e8e4da] leading-relaxed">
-            <p className="font-semibold text-[#c98a2c]">
+          <div className="rounded-sm bg-[#192c33] border border-[#ff893c]/40 px-4 py-3 text-xs text-[#e8e4da] leading-relaxed">
+            <p className="font-semibold text-[#ff893c]">
               Resets Level to 1 · Keeps all unlocked camos, settings, and Career Stats.
             </p>
-            <p className="text-[#c8b58a] mt-1">
+            <p className="text-[#d8e2e6] mt-1">
               Your permanent Prestige emblem upgrades immediately across Lobby, Scoreboard, and Kill Feed.
             </p>
           </div>
@@ -516,7 +516,7 @@ export const BarracksView: React.FC<BarracksViewProps> = ({
               type="button"
               autoFocus
               onClick={() => confirmDialogRef.current?.close()}
-              className="px-4 py-2 rounded-sm bg-[#1a1e1b] hover:bg-[#242a25] border border-[rgba(214,205,184,0.16)] text-xs font-semibold text-[#e8e4da] transition-colors cursor-pointer"
+              className="px-4 py-2 rounded-sm bg-[#192c33] hover:bg-[#242a25] border border-[rgba(214,205,184,0.16)] text-xs font-semibold text-[#e8e4da] transition-colors cursor-pointer"
             >
               Cancel
             </button>
@@ -524,7 +524,7 @@ export const BarracksView: React.FC<BarracksViewProps> = ({
               type="button"
               disabled={!prestigeReady}
               onClick={handleConfirmPrestige}
-              className="px-5 py-2 rounded-sm bg-[#c98a2c] hover:bg-[#d89b3c] text-[#0b0d0e] text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-40"
+              className="px-5 py-2 rounded-sm bg-[#ff893c] hover:bg-[#d89b3c] text-[#081115] text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-40"
             >
               Enter Prestige {profile.prestige + 1}
             </button>

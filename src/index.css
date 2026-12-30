@@ -12,12 +12,12 @@
     --tac-sand: #c8b58a;
     --tac-olive: #5a6b4c;
     --tac-rust: #b83a2d;
-    --tac-brass: #c98a2c;
+    --tac-brass: #ff893c;
     --tac-bone: #e8e4da;
     --tac-steel: #8e948f;
     --tac-obsidian: #0b0d0e;
     --tac-surface: #141716;
-    --tac-accent: #c98a2c;
+    --tac-accent: #ff893c;
   }
 
   html,
@@ -135,7 +135,7 @@ dialog[open].tac-dialog-enter {
 
 /* Native checkboxes & switches */
 input[type="checkbox"] {
-  accent-color: #c98a2c;
+  accent-color: #ff893c;
 }
 
 /* Crisp military-brass range slider */
@@ -145,9 +145,9 @@ input[type="range"] {
   --slider-track-radius: 2px;
   --slider-thumb-radius: 2px;
   --slider-track-color: rgba(142, 148, 143, 0.32);
-  --slider-fill-color: #c98a2c;
+  --slider-fill-color: #ff893c;
   --slider-thumb-color: #e8e4da;
-  --slider-thumb-border: #c98a2c;
+  --slider-thumb-border: #ff893c;
   --slider-direction: to right;
 
   --attr-min: attr(min type(<number>), 0);
@@ -159,7 +159,7 @@ input[type="range"] {
 
   appearance: none;
   -webkit-appearance: none;
-  accent-color: #c98a2c;
+  accent-color: #ff893c;
   inline-size: 100%;
   block-size: 26px;
   margin: 0;
@@ -184,7 +184,7 @@ input[type="range"]:disabled {
 }
 
 input[type="range"]:focus-visible {
-  outline: 2px solid #c98a2c;
+  outline: 2px solid #ff893c;
   outline-offset: 3px;
   border-radius: 3px;
 }
@@ -366,3 +366,21 @@ input[type="range"]::-moz-range-thumb {
     animation: none;
   }
 }
+
+/* Combat plates keep the center of the field clear. */
+.order-strip,.weapon-strip,.vitals-strip,.score-strip,[data-testid="hud-minimap"]{
+  background:linear-gradient(112deg,#071218ed,#071217ba);
+  color:#fff;border:1px solid #b6e9ff38;border-radius:0;
+  box-shadow:0 5px 22px #030d1326;
+}
+.weapon-strip,.vitals-strip,.score-strip{border-bottom:2px solid #ff893c}
+.vitals-strip{border-bottom-color:#6cdcc4}
+.score-strip{clip-path:polygon(0 0,100% 0,calc(100% - 10px) 100%,10px 100%)}
+[data-testid="hud-ammo"],[data-testid="hud-health"]{font:700 40px/.92 var(--font-display)}
+[data-testid="hud-minimap"]{clip-path:polygon(0 0,100% 0,100% calc(100% - 15px),calc(100% - 15px) 100%,0 100%)}
+.ammo-meter{width:78px;height:14px;background:linear-gradient(90deg,#ff923e var(--rounds),#bacad447 var(--rounds));mask:repeating-linear-gradient(90deg,#000 0 3px,transparent 3px 5px);transform:skewX(-12deg);order:-1;margin-right:6px}
+.order-strip{font:600 11px var(--font-sans);padding:8px 12px;width:200px}
+.order-strip strong{display:flex;justify-content:space-between;color:#ffa65b;font:700 10px var(--font-mono);margin-bottom:3px;letter-spacing:.07em}
+.order-strip progress{display:block;height:3px;width:100%;margin-top:7px;accent-color:#ff893c}
+.touch-kit{width:44px;height:44px;font:700 12px var(--font-mono);border-radius:50%;background:#101e22d9;border:1px solid #ff893c98;color:#ffd0aa;touch-action:none}
+@media(max-height:540px),(max-width:680px){.order-strip,.ammo-meter{display:none}[data-testid="hud-ammo"],[data-testid="hud-health"]{font-size:26px}}

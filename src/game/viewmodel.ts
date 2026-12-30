@@ -1,3 +1,4 @@
+import {fieldWeapons} from '../data/fieldWeapons';
 import * as THREE from 'three';
 import {
   getUpgradedWeaponVisual,
@@ -80,6 +81,7 @@ export interface WeaponModelOverride {
  * for all 12 sculpted 3D GLB weapons (locked in from Gunsmith Calibration Sandbox export).
  */
 export const WEAPON_MODEL_OVERRIDES: Record<string, WeaponModelOverride> = {
+  ...Object.fromEntries(fieldWeapons.map(w=>[w.id,computeAutoWeaponOverride(w.weaponClass)])),
   ar_vx4: {
     targetLength: 0.72,
     hipOffset: [0.168, -0.156, -0.41],

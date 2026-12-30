@@ -105,8 +105,8 @@ import {
   tuningToWeaponModelOverride,
 } from '../utils/sightAlignmentStorage';
 
-test('Weapon Registry contains all 12 curated unique GLB weapons across classes', () => {
-  assert.equal(WEAPON_REGISTRY.length, 12);
+test('Weapon Registry contains 12 GLB weapons and 6 procedural builds across eight classes', () => {
+  assert.equal(WEAPON_REGISTRY.length, 18);
   const ids = new Set(WEAPON_REGISTRY.map((w) => w.id));
   const names = new Set(WEAPON_REGISTRY.map((w) => w.name));
   assert.equal(ids.size, WEAPON_REGISTRY.length, 'Every weapon must have a unique ID');
@@ -115,12 +115,12 @@ test('Weapon Registry contains all 12 curated unique GLB weapons across classes'
   assert.ok(ids.has('fn_502_tactical_.22_lr'), 'fn_502_tactical_.22_lr must be registered');
 
   const classes = new Set(WEAPON_REGISTRY.map((w) => w.weaponClass));
-  for (const cls of ['AR', 'SMG', 'LMG', 'Handgun', 'Launcher']) {
+  for (const cls of ['AR', 'SMG', 'LMG', 'Handgun', 'Launcher', 'Sniper', 'Shotgun', 'Marksman']) {
     assert.ok(classes.has(cls as WeaponDef['weaponClass']), `Missing class ${cls}`);
   }
 });
 
-test('Map Registry contains 11 curated presets (>= 5 featured) and every layout loads cleanly with open spawns', () => {
+test('Map Registry contains 14 curated presets (>= 5 featured) and every layout loads cleanly with open spawns', () => {
   assert.ok(MAP_REGISTRY.length >= 10, 'At least 10 curated maps required');
   const handcrafted = MAP_REGISTRY.filter((m) => m.handcrafted);
   assert.ok(handcrafted.length >= 4, 'At least 4 handcrafted launch maps required');
@@ -616,10 +616,10 @@ test('computeMatchMvp selects Top Killer, Highest Accuracy, and Longest Killstre
   assert.match(mvp.longestStreak?.valueLabel ?? '', /9/);
 });
 
-test('Story Campaign defines 10 valid Operation Iron Veil missions with valid maps, weapons, and boss encounters', () => {
-  assert.equal(CAMPAIGN_MISSIONS.length, 10);
+test('Story Campaign defines 12 valid Operation Iron Veil missions with valid maps, weapons, and boss encounters', () => {
+  assert.equal(CAMPAIGN_MISSIONS.length, 12);
   const ids = new Set(CAMPAIGN_MISSIONS.map((m) => m.id));
-  assert.equal(ids.size, 10, 'Every campaign mission must have a unique ID');
+  assert.equal(ids.size, 12, 'Every campaign mission must have a unique ID');
 
   for (let i = 0; i < CAMPAIGN_MISSIONS.length; i++) {
     const m = CAMPAIGN_MISSIONS[i];
