@@ -6124,6 +6124,32 @@ export class VanguardFPSEngine {
     this.onHudUpdate(this.buildHudSnapshot());
   }
 
+  /** One short line on where the player is, for notes taken while testing (see public/playlot-link.js). */
+  public describePlace(): string {
+    const { x, z } = this.playerPos;
+    const near = this.layout.zones
+      .filter((zone) => zone.label.length > 2 || zone.id.length === 1)
+      .map((zone) => ({ label: zone.label.length > 2 ? zone.label : `point ${zone.id}`, d: Math.hypot(zone.x - x, zone.z - z) }))
+      .sort((a, b) => a.d - b.d)[0];
+    const spot = near ? (near.d < 5 ? `at ${near.label}` : `${Math.round(near.d)} m from ${near.label}`) : '';
+    const turn = ((Math.round((this.playerYaw * 180) / Math.PI) % 360) + 360) % 360;
+    const mission = this.campaignMission;
+    const wave = mission?.waveCounts && this.campaignRuntime ? `wave ${this.campaignRuntime.waveIndex + 1}` : '';
+    return [
+      mission ? `Mission ${mission.number}, ${mission.title}` : this.modeState.modeId.toUpperCase(),
+      wave,
+      this.layout.preset.name,
+      spot,
+      `position x ${x.toFixed(1)} z ${z.toFixed(1)}, facing ${turn} degrees`,
+    ]
+      .filter(Boolean)
+      .join(', ');
+  }
+
+  public get canvas(): HTMLCanvasElement {
+    return this.renderer.domElement;
+  }
+
   public dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.frameId);

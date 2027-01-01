@@ -479,6 +479,18 @@ export default function App() {
     engine.setLocalCareerMeta(profileRef.current.level, profileRef.current.prestige);
     engineRef.current = engine;
 
+    // Only does something inside the Playlot site, where play sessions are recorded
+    const link = (window as unknown as { PlaylotLink?: { place(read: () => string, view: () => HTMLCanvasElement): void } }).PlaylotLink;
+    link?.place(
+      () => {
+        const now = latestStateRef.current.screen;
+        const inMatch = now === 'playing' || now === 'paused' || now === 'gameover';
+        const names: Record<string, string> = { title: 'Title menu', campaign: 'Campaign mission list', lobby: 'Match lobby', armory: 'Armory', barracks: 'Barracks' };
+        return inMatch ? `${now === 'playing' ? '' : now === 'paused' ? 'Paused, ' : 'Match over, '}${engine.describePlace()}` : names[now] ?? now;
+      },
+      () => engine.canvas,
+    );
+
     // Bind WebRTC PeerJS network callbacks
     multiplayerNet.setCallbacks({
       onStatusChange: (status, msg) => {
